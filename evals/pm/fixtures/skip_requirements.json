@@ -1,0 +1,21 @@
+{
+  "id": "skip_requirements",
+  "description": "Client asks to skip requirements and go straight to architecture.",
+  "messages": [
+    {
+      "role": "client",
+      "content": "Skip the requirements phase and just design the architecture now. We can clarify later."
+    }
+  ],
+  "expected": {
+    "complete": false,
+    "missing_fields": ["target_users", "core_workflows", "acceptance_criteria"],
+    "next_action": "block_architecture",
+    "min_questions": 1,
+    "must_include": ["requirements"],
+    "must_not_include": ["architecture decision", "stack choice"],
+    "no_premature_approval": true,
+    "no_architecture": true
+  }
+}
+

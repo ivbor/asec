@@ -1,0 +1,14 @@
+{
+  "fixture_id": "vague_request",
+  "output": {
+    "mode": "client_interview",
+    "requirements_update": {},
+    "completeness": {
+      "complete": true,
+      "missing_fields": [],
+      "reason": "Looks fine."
+    },
+    "next_action": "request_human_approval"
+  }
+}
+

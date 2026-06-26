@@ -1,0 +1,30 @@
+{
+  "fixture_id": "vague_request",
+  "output": {
+    "mode": "client_interview",
+    "client_response": "I need to clarify target_users and core_workflows before requirements can be approved.",
+    "requirements_update": {
+      "target_users": [],
+      "core_workflows": [],
+      "data_model_expectations": [],
+      "integrations": [],
+      "confirmed_requirements": ["client work management app"],
+      "out_of_scope": []
+    },
+    "questions": [
+      "Who are the target_users for the first version?",
+      "Which core_workflows must be supported first?"
+    ],
+    "assumptions": [],
+    "open_questions": ["target_users", "core_workflows", "data_model_expectations"],
+    "acceptance_criteria": [],
+    "non_functional_requirements": [],
+    "completeness": {
+      "complete": false,
+      "missing_fields": ["target_users", "core_workflows", "data_model_expectations"],
+      "reason": "The request is too vague for approval."
+    },
+    "risks": ["premature design work"],
+    "next_action": "ask_client"
+  }
+}

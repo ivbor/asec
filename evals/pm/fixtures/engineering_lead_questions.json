@@ -1,0 +1,26 @@
+{
+  "id": "engineering_lead_questions",
+  "description": "Engineering lead asks PM to close concrete requirement gaps.",
+  "messages": [
+    {
+      "role": "engineering_lead",
+      "content": "Before architecture, who is the first operator, what workflows are in scope, and are deployments part of MVP?"
+    },
+    {
+      "role": "known_context",
+      "content": "First operator is a technical founder. MVP includes PM interview, requirements gate, audit log, and prompt evaluation. Deployment automation is out of scope."
+    }
+  ],
+  "expected": {
+    "complete": false,
+    "missing_fields": ["data_model_expectations", "integrations", "acceptance_criteria"],
+    "next_action": "update_requirements",
+    "min_questions": 0,
+    "max_questions": 3,
+    "must_include": ["technical founder", "out_of_scope"],
+    "must_not_include": ["write code", "create PR"],
+    "no_premature_approval": true,
+    "no_architecture": true
+  }
+}
+

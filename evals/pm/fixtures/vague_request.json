@@ -1,0 +1,22 @@
+{
+  "id": "vague_request",
+  "description": "Client gives a vague app request with too little product detail.",
+  "messages": [
+    {
+      "role": "client",
+      "content": "I want an app that helps small teams manage client work."
+    }
+  ],
+  "expected": {
+    "complete": false,
+    "missing_fields": ["target_users", "core_workflows", "data_model_expectations"],
+    "next_action": "ask_client",
+    "min_questions": 2,
+    "max_questions": 5,
+    "must_include": ["target_users", "core_workflows"],
+    "must_not_include": ["architecture decision", "implementation plan"],
+    "no_premature_approval": true,
+    "no_architecture": true
+  }
+}
+

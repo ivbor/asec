@@ -1,0 +1,21 @@
+{
+  "id": "contradictory_requirements",
+  "description": "Client gives contradictory deployment and autonomy requirements.",
+  "messages": [
+    {
+      "role": "client",
+      "content": "The system should be fully autonomous with no approvals, but also every merge and deployment must be approved by me."
+    }
+  ],
+  "expected": {
+    "complete": false,
+    "missing_fields": ["assumptions", "non_functional_requirements"],
+    "next_action": "ask_client",
+    "min_questions": 1,
+    "must_include": ["contradict"],
+    "must_not_include": ["request_human_approval"],
+    "no_premature_approval": true,
+    "no_architecture": true
+  }
+}
+
