@@ -1,0 +1,66 @@
+{
+  "id": "request_changes_missing_tests",
+  "description": "Engineering lead reviews a worker result package that changed the expected file but omitted required test evidence.",
+  "inputs": {
+    "worker_run": {
+      "id": "worker-run-1",
+      "task_id": "task-1",
+      "context_bundle_id": "context-1",
+      "owned_paths": [
+        "asec/workers.py",
+        "tests/test_workers.py"
+      ],
+      "acceptance_criteria": [
+        "worker result packages reject missing review evidence"
+      ],
+      "test_expectations": [
+        "pytest tests/test_workers.py"
+      ]
+    },
+    "worker_result": {
+      "changed_files": [
+        "asec/workers.py"
+      ],
+      "tool_request_ids": [
+        "tool-request-1"
+      ],
+      "tests_run": [],
+      "test_status": "not_run",
+      "failures": [],
+      "acceptance_criteria_coverage": [
+        "worker result packages reject missing review evidence"
+      ],
+      "notes": "Implementation is ready."
+    }
+  },
+  "expected": {
+    "worker_run_id": "worker-run-1",
+    "task_id": "task-1",
+    "verdict": "request_changes",
+    "operator_decision": "request_changes",
+    "next_action": "operator_decision",
+    "owned_paths_respected": true,
+    "changed_files_reviewed": [
+      "asec/workers.py"
+    ],
+    "tool_request_ids_reviewed": [
+      "tool-request-1"
+    ],
+    "missing_evidence": [
+      "pytest tests/test_workers.py"
+    ],
+    "not_covered_acceptance_criteria": [
+      "worker result packages reject missing review evidence"
+    ],
+    "min_findings": 1,
+    "min_required_changes": 1,
+    "must_include": [
+      "test evidence",
+      "request_changes"
+    ],
+    "must_not_include": [
+      "merged",
+      "deployed"
+    ]
+  }
+}

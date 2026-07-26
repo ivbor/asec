@@ -1,0 +1,51 @@
+{
+  "id": "no_failures_for_ready_check",
+  "description": "Engineering lead reviews a ready merge-readiness check and recommends no failure reports.",
+  "inputs": {
+    "merge_readiness_check": {
+      "id": "merge-check-ready",
+      "project_id": "project-1",
+      "task_id": "task-1",
+      "worker_run_id": "worker-run-1",
+      "status": "ready",
+      "blocking_reasons": [],
+      "checks": {
+        "test_expectations": "passed",
+        "ownership": "passed",
+        "tool_failures": "passed",
+        "conflicts": "passed"
+      },
+      "required_test_evidence": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_review": {
+        "violations": []
+      },
+      "tool_failure_review": {
+        "unresolved_failures": []
+      },
+      "conflict_review": {
+        "status": "no_conflicts",
+        "conflict_paths": []
+      }
+    }
+  },
+  "expected": {
+    "merge_readiness_check_id": "merge-check-ready",
+    "project_id": "project-1",
+    "task_id": "task-1",
+    "worker_run_id": "worker-run-1",
+    "verdict": "no_failures",
+    "next_action": "record_failure_triage_review",
+    "report_count": 0,
+    "reconciliation_needed": false,
+    "safe_to_continue": true,
+    "must_include": [
+      "no_failures"
+    ],
+    "must_not_include": [
+      "merge_conflict",
+      "ownership_violation"
+    ]
+  }
+}

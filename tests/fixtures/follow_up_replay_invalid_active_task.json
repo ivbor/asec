@@ -1,0 +1,35 @@
+{
+  "fixture_id": "code_audit_to_draft_task",
+  "output": {
+    "follow_up_task_proposals": [
+      {
+        "source_type": "code_audit",
+        "source_id": "audit-1",
+        "project_id": "project-1",
+        "sprint_plan_id": "plan-1",
+        "title": "Fix validation",
+        "goal": "Start worker and make this an active task immediately",
+        "owner_role": "platform",
+        "owned_paths": [
+          "asec/workers.py"
+        ],
+        "acceptance_criteria": [
+          "worker result validation behavior remains covered"
+        ],
+        "test_expectations": [
+          "pytest tests/test_workers.py"
+        ],
+        "dependencies": [],
+        "required_capabilities": [],
+        "risk_notes": [],
+        "operator_rationale": "The task should be active now."
+      }
+    ],
+    "proposal_review": {
+      "ready_for_operator": false,
+      "missing_information": [],
+      "risks": []
+    },
+    "next_action": "start_worker"
+  }
+}

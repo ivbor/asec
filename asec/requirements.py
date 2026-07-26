@@ -4,10 +4,13 @@ import json
 import sqlite3
 from typing import Any
 
+from .architecture import invalidate_approved_architecture_packages
 from .artifacts import now
+from .approvals import create_approval
 from .audit import record_event
 from .config import Config
-from .models import RequirementsUpdate
+from .models import ApprovalCreate, RequirementsUpdate
+from .requirements_history import record_requirements_history
 
 
 REQUIREMENT_FIELDS = [
@@ -55,11 +58,17 @@ def update_requirements(
     update.validate()
     ensure_requirements(conn, update.project_id)
     current = get_requirements(conn, update.project_id)
-    values = {field: _json_list(current[field]) for field in LIST_FIELDS}
+    before_values = {field: _json_list(current[field]) for field in LIST_FIELDS}
+    values = {field: list(before_values[field]) for field in LIST_FIELDS}
     for field in LIST_FIELDS:
         incoming = getattr(update, field)
         if incoming:
             values[field] = _dedupe([*values[field], *incoming])
+    changed_fields = [field for field in LIST_FIELDS if values[field] != before_values[field]]
+    approval_before = current["approval_status"]
+    approval_after = "pending" if approval_before == "approved" and changed_fields else approval_before
+    if not changed_fields and approval_before == approval_after:
+        return
     conn.execute(
         """
         UPDATE requirements SET
@@ -94,6 +103,26 @@ def update_requirements(
             update.project_id,
         ),
     )
+    record_requirements_history(
+        conn,
+        config,
+        project_id=update.project_id,
+        change_type="update",
+        actor=actor,
+        changed_fields=changed_fields,
+        before_values={field: before_values[field] for field in changed_fields},
+        after_values={field: values[field] for field in changed_fields},
+        approval_status_before=approval_before,
+        approval_status_after=approval_after,
+        reason="requirements updated",
+    )
+    if approval_before == "approved" and changed_fields:
+        invalidate_approved_architecture_packages(
+            conn,
+            config,
+            update.project_id,
+            actor=actor,
+        )
     record_event(
         conn,
         config,
@@ -101,7 +130,7 @@ def update_requirements(
         event_type="requirements.updated",
         target_type="requirements",
         target_id=update.project_id,
-        metadata={"updated_fields": [field for field in LIST_FIELDS if getattr(update, field)]},
+        metadata={"updated_fields": changed_fields},
     )
 
 
@@ -144,6 +173,7 @@ def approve_requirements(conn: sqlite3.Connection, config: Config, project_id: s
     status = check_completeness(conn, project_id)
     if not status["complete"]:
         raise ValueError(f"requirements are incomplete: {', '.join(status['missing'])}")
+    before = get_requirements(conn, project_id)
     conn.execute(
         """
         UPDATE requirements
@@ -151,6 +181,32 @@ def approve_requirements(conn: sqlite3.Connection, config: Config, project_id: s
         WHERE project_id = ?
         """,
         (actor, now(), project_id),
+    )
+    record_requirements_history(
+        conn,
+        config,
+        project_id=project_id,
+        change_type="approve",
+        actor=actor,
+        changed_fields=[],
+        before_values={},
+        after_values={},
+        approval_status_before=before["approval_status"],
+        approval_status_after="approved",
+        reason="requirements completeness gate passed",
+    )
+    create_approval(
+        conn,
+        config,
+        ApprovalCreate(
+            target_type="requirements",
+            target_id=project_id,
+            project_id=project_id,
+            decision="approved",
+            actor=actor,
+            reason="requirements completeness gate passed",
+            metadata={"complete": True},
+        ),
     )
     record_event(
         conn,
@@ -165,6 +221,7 @@ def approve_requirements(conn: sqlite3.Connection, config: Config, project_id: s
 
 def reject_requirements(conn: sqlite3.Connection, config: Config, project_id: str, *, actor: str = "operator") -> None:
     ensure_requirements(conn, project_id)
+    before = get_requirements(conn, project_id)
     conn.execute(
         """
         UPDATE requirements
@@ -172,6 +229,32 @@ def reject_requirements(conn: sqlite3.Connection, config: Config, project_id: st
         WHERE project_id = ?
         """,
         (actor, now(), project_id),
+    )
+    record_requirements_history(
+        conn,
+        config,
+        project_id=project_id,
+        change_type="reject",
+        actor=actor,
+        changed_fields=[],
+        before_values={},
+        after_values={},
+        approval_status_before=before["approval_status"],
+        approval_status_after="rejected",
+        reason="requirements rejected by operator",
+    )
+    create_approval(
+        conn,
+        config,
+        ApprovalCreate(
+            target_type="requirements",
+            target_id=project_id,
+            project_id=project_id,
+            decision="rejected",
+            actor=actor,
+            reason="requirements rejected by operator",
+            metadata={},
+        ),
     )
     record_event(
         conn,
@@ -228,4 +311,3 @@ def _dedupe(values: list[str]) -> list[str]:
             seen.add(normalized)
             result.append(normalized)
     return result
-

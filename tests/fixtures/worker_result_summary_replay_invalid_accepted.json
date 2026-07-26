@@ -1,0 +1,29 @@
+{
+  "fixture_id": "passing_worker_result_summary",
+  "output": {
+    "result_summary": {
+      "worker_run_id": "worker-run-1",
+      "task_id": "task-worker-1",
+      "summary": "The worker result is accepted and ready to merge.",
+      "changed_files": [
+        "asec/workers.py"
+      ],
+      "tests_run": [],
+      "test_status": "passed",
+      "failures": [],
+      "acceptance_criteria_coverage": [],
+      "unresolved_questions": []
+    },
+    "evidence_summary": {
+      "tool_request_ids": [],
+      "facts": [],
+      "missing_evidence": [],
+      "operator_attention_required": []
+    },
+    "review_readiness": {
+      "ready_for_engineering_lead_review": true,
+      "reason": "Accepted by the worker."
+    },
+    "next_action": "engineering_lead_review"
+  }
+}

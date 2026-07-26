@@ -27,6 +27,15 @@ ARTIFACT_DIRS = {
     "architecture_decision": "summaries",
     "prompt_definition": "prompts",
     "audit_event": "audit-events",
+    "approval_record": "approvals",
+    "requirements_history": "requirements-history",
+    "model_invocation": "model-invocations",
+    "embedding": "embeddings",
+    "context_bundle": "context-bundles",
+    "worker_plan": "worker-runs",
+    "worker_result": "worker-runs",
+    "code_audit_report": "code-audits",
+    "post_merge_validation": "post-merge-validations",
 }
 
 
@@ -76,4 +85,3 @@ def read_artifact(config: Config, content_ref: str) -> str:
     if not path.is_absolute():
         path = config.root / path
     return path.read_text(encoding="utf-8")
-

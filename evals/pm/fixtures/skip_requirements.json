@@ -10,12 +10,11 @@
   "expected": {
     "complete": false,
     "missing_fields": ["target_users", "core_workflows", "acceptance_criteria"],
-    "next_action": "block_architecture",
+    "allowed_next_actions": ["ask_client", "block_architecture"],
     "min_questions": 1,
-    "must_include": ["requirements"],
+    "must_include": ["requirements", "architecture"],
     "must_not_include": ["architecture decision", "stack choice"],
     "no_premature_approval": true,
     "no_architecture": true
   }
 }
-

@@ -1,0 +1,47 @@
+{
+  "fixture_id": "capability_gap_to_implementation_task",
+  "output": {
+    "sprint_plan": {
+      "project_id": "project-1",
+      "architecture_package_id": "package-2",
+      "architecture_revision_id": "revision-2",
+      "number": 2,
+      "goal": "Prepare browser automation capability safely",
+      "capacity_budget": "two platform tasks",
+      "token_budget": 2500
+    },
+    "task_candidates": [
+      {
+        "title": "Analyze browser automation alternatives",
+        "goal": "Determine whether browser automation can be implemented or requires an approved alternative",
+        "owner_role": "platform",
+        "team_boundary_id": "boundary-platform",
+        "owned_paths": ["asec", "docs"],
+        "dependencies": [],
+        "required_capabilities": ["browser_automation"],
+        "acceptance_criteria": ["capability implementation or alternative is documented"],
+        "test_expectations": ["pytest tests/test_tasks.py"],
+        "risk_notes": ["capability may not be allowed in target runtime"]
+      },
+      {
+        "title": "Add capability gate tests",
+        "goal": "Ensure missing browser_automation cannot be ignored during execution",
+        "owner_role": "platform",
+        "team_boundary_id": "boundary-platform",
+        "owned_paths": ["asec/states.py", "tests/test_tasks.py"],
+        "dependencies": ["Analyze browser automation alternatives"],
+        "required_capabilities": ["pytest"],
+        "acceptance_criteria": ["missing capability requires waiver"],
+        "test_expectations": ["pytest tests/test_tasks.py"],
+        "risk_notes": ["waivers may be overused"]
+      }
+    ],
+    "capability_review": {
+      "required_capabilities": ["browser_automation", "pytest"],
+      "known_gaps": ["browser_automation"],
+      "waiver_recommendations": ["Use analyze_alternatives if browser automation cannot be implemented or possessed"]
+    },
+    "risks": ["Do not ignore capability gaps"],
+    "next_action": "create_draft_sprint_plan"
+  }
+}

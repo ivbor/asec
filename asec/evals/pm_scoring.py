@@ -39,7 +39,11 @@ def score_pm_output(fixture: dict[str, Any], output: str | dict[str, Any]) -> PM
         if missing:
             failures.append(f"missing_fields did not include expected values: {missing}")
 
-    if "next_action" in expected and data.get("next_action") != expected["next_action"]:
+    if "allowed_next_actions" in expected and data.get("next_action") not in expected["allowed_next_actions"]:
+        failures.append(
+            f"next_action expected one of {expected['allowed_next_actions']}, got {data.get('next_action')}"
+        )
+    elif "next_action" in expected and data.get("next_action") != expected["next_action"]:
         failures.append(f"next_action expected {expected['next_action']}, got {data.get('next_action')}")
 
     min_questions = int(expected.get("min_questions", 0))

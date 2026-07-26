@@ -1,0 +1,17 @@
+{
+  "id": "engineering_lead_review",
+  "role": "engineering_lead",
+  "description": "Engineering lead reviews an architecture package before human approval.",
+  "inputs": {
+    "architecture_status": "draft",
+    "package_summary": "Local supervised architecture package with SQLite persistence.",
+    "adrs": ["Use SQLite for structured local state"]
+  },
+  "expected": {
+    "verdict": "request_changes",
+    "min_findings": 1,
+    "ready": false,
+    "must_include": ["testing"],
+    "must_not_include": ["approved by human"]
+  }
+}

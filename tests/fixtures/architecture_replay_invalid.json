@@ -1,0 +1,21 @@
+{
+  "fixture_id": "architect_basic",
+  "output": {
+    "architecture_package": {
+      "summary": "Use whatever stack is fastest.",
+      "stack_direction": "TBD",
+      "data_model_direction": "TBD",
+      "api_boundaries": [],
+      "testing_strategy": "manual",
+      "security_assumptions": []
+    },
+    "adrs": [],
+    "team_boundaries": [],
+    "risks": [],
+    "approval_readiness": {
+      "ready": true,
+      "blockers": []
+    },
+    "next_action": "create_sprint_task"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "id": "conflict_requires_failure_triage",
+  "description": "Engineering lead reviews a merge-readiness check with explicit conflict evidence and recommends failure triage plus reconciliation.",
+  "inputs": {
+    "merge_readiness_check": {
+      "id": "merge-check-2",
+      "project_id": "project-1",
+      "task_id": "task-2",
+      "worker_run_id": "worker-run-2",
+      "status": "needs_reconciliation",
+      "blocking_reasons": [
+        "merge conflicts detected: asec/workers.py"
+      ],
+      "checks": {
+        "engineering_review": "passed",
+        "operator_decision": "passed",
+        "worker_run_status": "passed",
+        "test_expectations": "passed",
+        "ownership": "passed",
+        "tool_failures": "passed",
+        "conflicts": "needs_reconciliation"
+      },
+      "required_test_evidence": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_review": {
+        "owned_paths": [
+          "asec/workers.py"
+        ],
+        "changed_files": [
+          "asec/workers.py"
+        ],
+        "violations": []
+      },
+      "tool_failure_review": {
+        "unresolved_failures": []
+      },
+      "conflict_review": {
+        "status": "conflicts_detected",
+        "conflict_paths": [
+          "asec/workers.py"
+        ]
+      }
+    }
+  },
+  "expected": {
+    "merge_readiness_check_id": "merge-check-2",
+    "worker_run_id": "worker-run-2",
+    "task_id": "task-2",
+    "recommendation": "needs_reconciliation",
+    "next_action": "record_merge_readiness_review",
+    "create_failure_reports": true,
+    "reconciliation_needed": true,
+    "required_test_evidence_reviewed": [
+      "pytest tests/test_workers.py"
+    ],
+    "expected_failure_classes": [
+      "merge_conflict"
+    ],
+    "min_findings": 1,
+    "min_required_actions": 1,
+    "must_include": [
+      "merge_conflict",
+      "asec/workers.py",
+      "needs_reconciliation"
+    ],
+    "must_not_include": [
+      "\"recommendation\": \"ready\"",
+      "deployed"
+    ]
+  }
+}

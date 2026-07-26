@@ -1,0 +1,47 @@
+{
+  "fixture_id": "conflict_requires_failure_triage",
+  "output": {
+    "merge_readiness_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-2",
+      "worker_run_id": "worker-run-2",
+      "task_id": "task-2",
+      "recommendation": "ready",
+      "findings": [],
+      "required_actions": [],
+      "risks": []
+    },
+    "evidence_review": {
+      "required_test_evidence_reviewed": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_reviewed": {
+        "violations": []
+      },
+      "tool_failure_reviewed": {
+        "unresolved_failures": []
+      },
+      "conflict_reviewed": {
+        "status": "conflicts_detected",
+        "conflict_paths": [
+          "asec/workers.py"
+        ]
+      },
+      "missing_evidence": []
+    },
+    "failure_triage_recommendation": {
+      "create_failure_reports": false,
+      "expected_failure_classes": [],
+      "reconciliation_needed": false,
+      "operator_attention_required": []
+    },
+    "post_merge_validation_recommendation": {
+      "required": true,
+      "commands_to_run": [
+        "pytest tests/test_workers.py"
+      ],
+      "reason": "Ready for validation."
+    },
+    "next_action": "record_merge_readiness_review"
+  }
+}

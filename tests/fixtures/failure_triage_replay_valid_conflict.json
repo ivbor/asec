@@ -1,0 +1,51 @@
+{
+  "fixture_id": "merge_conflict_report",
+  "output": {
+    "failure_triage_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-conflict",
+      "project_id": "project-1",
+      "task_id": "task-2",
+      "worker_run_id": "worker-run-2",
+      "verdict": "create_reports",
+      "summary": "Merge readiness found a conflict that requires a failure report and reconciliation proposal.",
+      "findings": [
+        "asec/workers.py has deterministic conflict evidence."
+      ],
+      "risks": [
+        "Continuing without reconciliation would ignore the merge_conflict."
+      ]
+    },
+    "recommended_failure_reports": [
+      {
+        "source_type": "merge",
+        "failure_class": "merge_conflict",
+        "severity": "high",
+        "summary": "Merge readiness detected a conflict in asec/workers.py.",
+        "root_cause": "asec/workers.py",
+        "evidence_refs": [
+          "merge_readiness_check:merge-check-conflict",
+          "worker_run:worker-run-2"
+        ],
+        "recommended_action": "create_reconciliation_task",
+        "operator_attention_required": [
+          "Review merge conflict before creating reconciliation work."
+        ]
+      }
+    ],
+    "reconciliation_review": {
+      "needed": true,
+      "conflict_paths": [
+        "asec/workers.py"
+      ],
+      "reason": "Conflict paths are present."
+    },
+    "operator_review": {
+      "attention_required": [
+        "Review merge conflict before creating reconciliation work."
+      ],
+      "safe_to_continue": false
+    },
+    "next_action": "record_failure_triage_review"
+  }
+}

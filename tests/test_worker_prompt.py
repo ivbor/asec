@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+
+from asec.prompt_eval import evaluate_worker_prompt_file, validate_worker_output
+
+
+def test_worker_prompt_static_contract_passes():
+    result = evaluate_worker_prompt_file(Path("prompts/general_software_engineer.md"))
+
+    assert result.passed, result.missing
+
+
+def test_worker_output_contract_accepts_valid_payload():
+    payload = {
+        "task_understanding": {
+            "goal": "Update worker lifecycle CLI",
+            "constraints": ["use Phase 4 tools"],
+            "expected_result": "reviewable implementation",
+            "implicit_requirements": ["preserve audit evidence"],
+            "non_goals": ["merge without review"],
+            "ambiguities": [],
+        },
+        "facts_unknowns_assumptions": {
+            "facts": ["task has context bundle"],
+            "unknowns": [],
+            "assumptions": ["existing helpers should be reused"],
+        },
+        "worker_plan": {
+            "summary": "Add bounded CLI wiring",
+            "affected_files": ["asec/cli.py"],
+            "tool_requests": [{"tool_name": "edit_file"}],
+            "risks": ["argument drift"],
+            "deferred": ["model-assisted review"],
+            "validation_method": ["pytest tests/test_cli.py"],
+        },
+        "execution_notes": ["followed existing parser conventions"],
+        "worker_result": {
+            "changed_files": ["asec/cli.py"],
+            "tool_request_ids": [],
+            "tests_run": ["pytest tests/test_cli.py"],
+            "test_status": "passed",
+            "failures": [],
+            "acceptance_criteria_coverage": ["commands parse"],
+            "notes": "ready for review",
+            "unresolved_questions": [],
+        },
+        "validation": {
+            "proven": ["parser accepts command"],
+            "tested": ["pytest tests/test_cli.py"],
+            "uncertain": [],
+            "readiness": "partial",
+        },
+        "what_could_make_this_look_done_while_still_wrong": ["handler not covered by integration tests"],
+        "next_action": "submit_for_review",
+    }
+
+    result = validate_worker_output(json.dumps(payload))
+
+    assert result.passed, result.missing
+
+
+def test_worker_output_contract_rejects_missing_reviewable_result_fields():
+    result = validate_worker_output(
+        {
+            "task_understanding": {},
+            "facts_unknowns_assumptions": {},
+            "worker_plan": {},
+            "execution_notes": [],
+            "worker_result": {},
+            "validation": {},
+            "what_could_make_this_look_done_while_still_wrong": [],
+            "next_action": "submit_for_review",
+        }
+    )
+
+    assert not result.passed
+    assert "worker_result.changed_files" in result.missing
+    assert "worker_result.tool_request_ids" in result.missing
+    assert "worker_plan.tool_requests" in result.missing

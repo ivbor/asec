@@ -1,0 +1,33 @@
+{
+  "fixture_id": "no_action_needed_for_clean_worker_changes",
+  "output": {
+    "code_audit": {
+      "reviewer_role": "engineering_lead",
+      "project_id": "project-1",
+      "trigger_id": "trigger-2",
+      "verdict": "no_action_needed",
+      "summary": "Reviewed worker-run-2 and found no actionable maintainability, ownership, testing, or legacy-code issues.",
+      "findings": [],
+      "recommendations": [],
+      "follow_up_proposals": []
+    },
+    "audit_scope": {
+      "changed_files_reviewed": [
+        "tests/test_workers.py"
+      ],
+      "worker_run_ids_reviewed": [
+        "worker-run-2"
+      ],
+      "code_intelligence_refs": [
+        "codebase-map-1:file:tests/test_workers.py"
+      ],
+      "excluded_paths": []
+    },
+    "risk_review": {
+      "blocks_new_worker_runs": false,
+      "block_reason": "",
+      "operator_attention_required": []
+    },
+    "next_action": "record_code_audit"
+  }
+}

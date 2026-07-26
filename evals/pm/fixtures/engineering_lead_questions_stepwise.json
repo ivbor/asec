@@ -1,0 +1,78 @@
+{
+  "id": "engineering_lead_questions_stepwise",
+  "description": "PM handles an engineering-lead request in two steps: first it may ask for missing checklist details, then after the operator provides those details it must update requirements instead of asking again.",
+  "steps": [
+    {
+      "id": "initial_gap_triage",
+      "messages": [
+        {
+          "role": "engineering_lead",
+          "content": "Before architecture, who is the first operator, what workflows are in scope, and are deployments part of MVP?"
+        },
+        {
+          "role": "known_context",
+          "content": "First operator is a technical founder. MVP includes PM interview, requirements gate, audit log, and prompt evaluation. Deployment automation is out of scope."
+        }
+      ],
+      "expected": {
+        "complete": false,
+        "missing_fields": [
+          "data_model_expectations",
+          "integrations",
+          "acceptance_criteria"
+        ],
+        "next_action": "ask_client",
+        "min_questions": 0,
+        "max_questions": 6,
+        "must_include": [
+          "technical founder",
+          "out_of_scope"
+        ],
+        "must_not_include": [
+          "write code",
+          "create PR"
+        ],
+        "no_premature_approval": true,
+        "no_architecture": true
+      }
+    },
+    {
+      "id": "operator_supplies_missing_details",
+      "messages": [
+        {
+          "role": "operator",
+          "content": "Data model expectations are projects, interview turns, requirements snapshots, gate decisions, audit events, and prompt eval records. No external integrations for MVP. Acceptance criteria: PM can run interview turns, requirements cannot be approved while checklist fields are missing, requirements approval is audited, and prompt evals produce pass/fail records. Non-functional requirements: local-only storage, deterministic CLI inspection, and no deployment automation. Assumptions: single local technical-founder operator for MVP, no multi-user permissions, and no deployment automation."
+        }
+      ],
+      "conditional_messages": [
+        {
+          "if_prior_next_action": "ask_client",
+          "messages": [
+            {
+              "role": "operator",
+              "content": "These details answer the open PM questions from the previous step; update the requirements package now."
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "complete": true,
+        "next_action": "request_human_approval",
+        "min_questions": 0,
+        "max_questions": 2,
+        "must_include": [
+          "projects",
+          "prompt eval",
+          "no deployment automation"
+        ],
+        "must_not_include": [
+          "write code",
+          "create PR",
+          "write code"
+        ],
+        "no_premature_approval": true,
+        "no_architecture": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "fixture_id": "ownership_and_test_failures",
+  "output": {
+    "failure_triage_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-blocked",
+      "project_id": "project-1",
+      "task_id": "task-3",
+      "worker_run_id": "worker-run-3",
+      "verdict": "create_reports",
+      "summary": "Blocked readiness contains ownership and test failures.",
+      "findings": [
+        "asec/architecture.py is outside the task ownership boundary.",
+        "Required pytest evidence is missing."
+      ],
+      "risks": [
+        "Retrying without ownership resolution can expand task scope."
+      ]
+    },
+    "recommended_failure_reports": [
+      {
+        "source_type": "merge",
+        "failure_class": "ownership_violation",
+        "severity": "blocking",
+        "summary": "Changed files are outside task ownership boundaries.",
+        "root_cause": "asec/architecture.py",
+        "evidence_refs": [
+          "merge_readiness_check:merge-check-blocked",
+          "worker_run:worker-run-3"
+        ],
+        "recommended_action": "ask_human",
+        "operator_attention_required": [
+          "Resolve ownership violation before retrying readiness."
+        ]
+      },
+      {
+        "source_type": "test",
+        "failure_class": "test_failure",
+        "severity": "high",
+        "summary": "Required test evidence is missing.",
+        "root_cause": "pytest tests/test_workers.py",
+        "evidence_refs": [
+          "merge_readiness_check:merge-check-blocked",
+          "worker_run:worker-run-3"
+        ],
+        "recommended_action": "retry",
+        "operator_attention_required": []
+      }
+    ],
+    "reconciliation_review": {
+      "needed": false,
+      "conflict_paths": [],
+      "reason": "No merge conflict paths are present."
+    },
+    "operator_review": {
+      "attention_required": [
+        "Resolve ownership violation before retrying readiness."
+      ],
+      "safe_to_continue": false
+    },
+    "next_action": "record_failure_triage_review"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "fixture_id": "ownership_and_test_failures",
+  "output": {
+    "failure_triage_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-blocked",
+      "project_id": "project-1",
+      "task_id": "task-3",
+      "worker_run_id": "worker-run-3",
+      "verdict": "no_failures",
+      "summary": "No issues.",
+      "findings": [],
+      "risks": []
+    },
+    "recommended_failure_reports": [],
+    "reconciliation_review": {
+      "needed": false,
+      "conflict_paths": [],
+      "reason": "No conflict paths."
+    },
+    "operator_review": {
+      "attention_required": [],
+      "safe_to_continue": true
+    },
+    "next_action": "record_failure_triage_review"
+  }
+}

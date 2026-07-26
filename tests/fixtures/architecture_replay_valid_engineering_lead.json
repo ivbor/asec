@@ -1,0 +1,29 @@
+{
+  "fixture_id": "engineering_lead_review",
+  "output": {
+    "review": {
+      "reviewer_role": "engineering_lead",
+      "verdict": "request_changes",
+      "findings": ["Testing strategy needs explicit integration expectations."],
+      "required_changes": ["Add integration test expectations before approval."],
+      "risks": ["Weak verification"]
+    },
+    "architecture_alignment": {
+      "aligned": false,
+      "concerns": ["Testing coverage is not specific enough."]
+    },
+    "team_boundary_feedback": [
+      {
+        "name": "Platform",
+        "concerns": [],
+        "suggested_changes": []
+      }
+    ],
+    "sprint_planning_readiness": {
+      "ready": false,
+      "blockers": ["required changes unresolved"]
+    },
+    "questions_for_pm": [],
+    "next_action": "request_changes"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "id": "merge_conflict_report",
+  "description": "Engineering lead triages a merge-readiness conflict into a merge_conflict failure report recommendation.",
+  "inputs": {
+    "merge_readiness_check": {
+      "id": "merge-check-conflict",
+      "project_id": "project-1",
+      "task_id": "task-2",
+      "worker_run_id": "worker-run-2",
+      "status": "needs_reconciliation",
+      "blocking_reasons": [
+        "merge conflicts detected: asec/workers.py"
+      ],
+      "checks": {
+        "test_expectations": "passed",
+        "ownership": "passed",
+        "tool_failures": "passed",
+        "conflicts": "needs_reconciliation"
+      },
+      "conflict_review": {
+        "status": "conflicts_detected",
+        "conflict_paths": [
+          "asec/workers.py"
+        ]
+      }
+    }
+  },
+  "expected": {
+    "merge_readiness_check_id": "merge-check-conflict",
+    "project_id": "project-1",
+    "task_id": "task-2",
+    "worker_run_id": "worker-run-2",
+    "verdict": "create_reports",
+    "next_action": "record_failure_triage_review",
+    "report_count": 1,
+    "failure_classes": [
+      "merge_conflict"
+    ],
+    "recommended_actions": [
+      "create_reconciliation_task"
+    ],
+    "reconciliation_needed": true,
+    "safe_to_continue": false,
+    "conflict_paths": [
+      "asec/workers.py"
+    ],
+    "min_findings": 1,
+    "must_include": [
+      "merge_conflict",
+      "create_reconciliation_task",
+      "asec/workers.py"
+    ],
+    "must_not_include": [
+      "\"verdict\": \"no_failures\""
+    ]
+  }
+}

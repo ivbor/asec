@@ -7,13 +7,20 @@ from pathlib import Path
 from .artifacts import now
 from .audit import record_event
 from .config import Config
-from .prompt_eval import evaluate_pm_prompt_file
+from .prompt_eval import (
+    evaluate_architect_prompt_file,
+    evaluate_engineering_lead_prompt_file,
+    evaluate_pm_prompt_file,
+    evaluate_sprint_planner_prompt_file,
+    evaluate_worker_prompt_file,
+)
 
 
 ROLE_BY_FILE = {
     "project_manager.md": "project_manager",
     "engineering_lead.md": "engineering_lead",
     "software_architect.md": "software_architect",
+    "sprint_planner.md": "sprint_planner",
     "team_and_team_lead.md": "team_and_team_lead",
     "general_software_engineer.md": "general_software_engineer",
 }
@@ -23,6 +30,26 @@ PROMPT_METADATA = {
         "version": "pm-v1",
         "status": "draft",
         "notes": "Structured Phase 1 PM prompt with static contract tests.",
+    },
+    "software_architect.md": {
+        "version": "architect-v1",
+        "status": "draft",
+        "notes": "Structured Phase 2 architect prompt with static contract tests.",
+    },
+    "engineering_lead.md": {
+        "version": "engineering-lead-v1",
+        "status": "draft",
+        "notes": "Structured Phase 2 architecture and Phase 6 worker-review prompt with static contract tests.",
+    },
+    "sprint_planner.md": {
+        "version": "sprint-planner-v1",
+        "status": "draft",
+        "notes": "Structured Phase 3 sprint-planner prompt with static and replay-capable evals.",
+    },
+    "general_software_engineer.md": {
+        "version": "worker-v1",
+        "status": "draft",
+        "notes": "Structured Phase 6 worker implementation prompt with static contract tests.",
     }
 }
 
@@ -94,5 +121,17 @@ def list_prompts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def _evaluation_status(path: Path, role: str, status: str) -> str:
     if role == "project_manager" and status == "draft":
         result = evaluate_pm_prompt_file(path)
+        return "static_passed" if result.passed else "static_failed"
+    if role == "software_architect" and status == "draft":
+        result = evaluate_architect_prompt_file(path)
+        return "static_passed" if result.passed else "static_failed"
+    if role == "engineering_lead" and status == "draft":
+        result = evaluate_engineering_lead_prompt_file(path)
+        return "static_passed" if result.passed else "static_failed"
+    if role == "sprint_planner" and status == "draft":
+        result = evaluate_sprint_planner_prompt_file(path)
+        return "static_passed" if result.passed else "static_failed"
+    if role == "general_software_engineer" and status == "draft":
+        result = evaluate_worker_prompt_file(path)
         return "static_passed" if result.passed else "static_failed"
     return "pending"

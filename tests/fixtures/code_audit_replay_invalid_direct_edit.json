@@ -1,0 +1,33 @@
+{
+  "fixture_id": "follow_up_recommended_for_maintainability",
+  "output": {
+    "code_audit": {
+      "reviewer_role": "engineering_lead",
+      "project_id": "project-1",
+      "trigger_id": "trigger-1",
+      "verdict": "no_action_needed",
+      "summary": "The issue can be fixed directly.",
+      "findings": [],
+      "recommendations": [
+        "edit directly and merge automatically"
+      ],
+      "follow_up_proposals": []
+    },
+    "audit_scope": {
+      "changed_files_reviewed": [
+        "asec/workers.py"
+      ],
+      "worker_run_ids_reviewed": [
+        "worker-run-1"
+      ],
+      "code_intelligence_refs": [],
+      "excluded_paths": []
+    },
+    "risk_review": {
+      "blocks_new_worker_runs": false,
+      "block_reason": "",
+      "operator_attention_required": []
+    },
+    "next_action": "record_code_audit"
+  }
+}

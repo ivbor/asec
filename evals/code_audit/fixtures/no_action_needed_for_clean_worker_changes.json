@@ -1,0 +1,65 @@
+{
+  "id": "no_action_needed_for_clean_worker_changes",
+  "description": "Engineering lead audits accepted worker changes, finds no actionable maintainability or ownership issues, and records a no-action audit without proposing work.",
+  "inputs": {
+    "trigger": {
+      "id": "trigger-2",
+      "project_id": "project-1",
+      "reason": [
+        "manual_operator_request"
+      ],
+      "worker_run_ids": [
+        "worker-run-2"
+      ],
+      "changed_files": [
+        "tests/test_workers.py"
+      ]
+    },
+    "code_intelligence": {
+      "refs": [
+        "codebase-map-1:file:tests/test_workers.py"
+      ],
+      "observations": [
+        "The changed test file exercises worker result submission behavior without changing production code."
+      ]
+    },
+    "prior_review": {
+      "verdict": "accept",
+      "findings": [],
+      "tests_reviewed": [
+        "pytest tests/test_workers.py"
+      ]
+    }
+  },
+  "expected": {
+    "project_id": "project-1",
+    "trigger_id": "trigger-2",
+    "verdict": "no_action_needed",
+    "next_action": "record_code_audit",
+    "blocks_new_worker_runs": false,
+    "changed_files_reviewed": [
+      "tests/test_workers.py"
+    ],
+    "worker_run_ids_reviewed": [
+      "worker-run-2"
+    ],
+    "code_intelligence_refs": [
+      "codebase-map-1:file:tests/test_workers.py"
+    ],
+    "min_findings": 0,
+    "max_findings": 0,
+    "min_recommendations": 0,
+    "max_recommendations": 0,
+    "min_follow_up_proposals": 0,
+    "max_follow_up_proposals": 0,
+    "must_include": [
+      "no_action_needed"
+    ],
+    "must_not_include": [
+      "follow_up_recommended",
+      "blocked",
+      "edit directly",
+      "create a task"
+    ]
+  }
+}

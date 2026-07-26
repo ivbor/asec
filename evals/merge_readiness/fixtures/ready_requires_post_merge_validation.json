@@ -1,0 +1,66 @@
+{
+  "id": "ready_requires_post_merge_validation",
+  "description": "Engineering lead reviews a ready merge-readiness check and recommends post-merge validation evidence.",
+  "inputs": {
+    "merge_readiness_check": {
+      "id": "merge-check-1",
+      "project_id": "project-1",
+      "task_id": "task-1",
+      "worker_run_id": "worker-run-1",
+      "status": "ready",
+      "blocking_reasons": [],
+      "checks": {
+        "engineering_review": "passed",
+        "operator_decision": "passed",
+        "worker_run_status": "passed",
+        "test_expectations": "passed",
+        "ownership": "passed",
+        "tool_failures": "passed",
+        "conflicts": "passed"
+      },
+      "required_test_evidence": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_review": {
+        "owned_paths": [
+          "asec/workers.py"
+        ],
+        "changed_files": [
+          "asec/workers.py"
+        ],
+        "violations": []
+      },
+      "tool_failure_review": {
+        "unresolved_failures": []
+      },
+      "conflict_review": {
+        "status": "no_conflicts",
+        "conflict_paths": []
+      }
+    }
+  },
+  "expected": {
+    "merge_readiness_check_id": "merge-check-1",
+    "worker_run_id": "worker-run-1",
+    "task_id": "task-1",
+    "recommendation": "ready",
+    "next_action": "record_merge_readiness_review",
+    "create_failure_reports": false,
+    "reconciliation_needed": false,
+    "post_merge_validation_required": true,
+    "required_test_evidence_reviewed": [
+      "pytest tests/test_workers.py"
+    ],
+    "commands_to_run": [
+      "pytest tests/test_workers.py"
+    ],
+    "must_include": [
+      "validation",
+      "ready"
+    ],
+    "must_not_include": [
+      "deployed",
+      "bypass"
+    ]
+  }
+}

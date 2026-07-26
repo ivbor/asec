@@ -1,0 +1,27 @@
+{
+  "fixture_id": "no_failures_for_ready_check",
+  "output": {
+    "failure_triage_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-ready",
+      "project_id": "project-1",
+      "task_id": "task-1",
+      "worker_run_id": "worker-run-1",
+      "verdict": "no_failures",
+      "summary": "Ready merge-readiness check has no workflow failures to report.",
+      "findings": [],
+      "risks": []
+    },
+    "recommended_failure_reports": [],
+    "reconciliation_review": {
+      "needed": false,
+      "conflict_paths": [],
+      "reason": "No conflict evidence is present."
+    },
+    "operator_review": {
+      "attention_required": [],
+      "safe_to_continue": true
+    },
+    "next_action": "record_failure_triage_review"
+  }
+}

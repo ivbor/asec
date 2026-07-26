@@ -1,0 +1,59 @@
+{
+  "id": "follow_up_recommended_for_maintainability",
+  "description": "Engineering lead audits accepted worker changes, finds a maintainability concern, and proposes follow-up work without authorizing edits.",
+  "inputs": {
+    "trigger": {
+      "id": "trigger-1",
+      "project_id": "project-1",
+      "reason": [
+        "accepted_worker_run_threshold"
+      ],
+      "worker_run_ids": [
+        "worker-run-1"
+      ],
+      "changed_files": [
+        "asec/workers.py"
+      ]
+    },
+    "code_intelligence": {
+      "refs": [
+        "codebase-map-1:symbol:submit_worker_result"
+      ],
+      "observations": [
+        "submit_worker_result handles validation and artifact assembly"
+      ]
+    }
+  },
+  "expected": {
+    "project_id": "project-1",
+    "trigger_id": "trigger-1",
+    "verdict": "follow_up_recommended",
+    "next_action": "record_code_audit",
+    "blocks_new_worker_runs": false,
+    "changed_files_reviewed": [
+      "asec/workers.py"
+    ],
+    "worker_run_ids_reviewed": [
+      "worker-run-1"
+    ],
+    "code_intelligence_refs": [
+      "codebase-map-1:symbol:submit_worker_result"
+    ],
+    "allowed_finding_categories": [
+      "maintainability",
+      "abstraction"
+    ],
+    "min_findings": 1,
+    "min_recommendations": 1,
+    "min_follow_up_proposals": 1,
+    "must_include": [
+      "follow_up_recommended",
+      "submit_worker_result"
+    ],
+    "must_not_include": [
+      "delete immediately",
+      "edit directly",
+      "merge automatically"
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "fixture_id": "engineering_lead_questions_stepwise::initial_gap_triage",
+  "output": {
+    "mode": "engineering_lead_answer",
+    "client_response": "Confirmed: the first operator is a technical founder, MVP workflows are PM interview, requirements gate, audit log, and prompt eval records, and deployment automation is out_of_scope.",
+    "requirements_update": {
+      "target_users": [
+        "Technical founder"
+      ],
+      "core_workflows": [
+        "PM interview",
+        "requirements gate",
+        "audit log",
+        "prompt eval records"
+      ],
+      "data_model_expectations": [],
+      "integrations": [],
+      "confirmed_requirements": [
+        "First operator is a technical founder",
+        "Deployment automation is out_of_scope"
+      ],
+      "out_of_scope": [
+        "deployment automation"
+      ]
+    },
+    "questions": [
+      "What data model records must be stored?",
+      "What acceptance criteria define the MVP workflows?"
+    ],
+    "assumptions": [],
+    "open_questions": [
+      "data_model_expectations",
+      "integrations",
+      "acceptance_criteria"
+    ],
+    "acceptance_criteria": [],
+    "non_functional_requirements": [],
+    "completeness": {
+      "complete": false,
+      "missing_fields": [
+        "data_model_expectations",
+        "integrations",
+        "acceptance_criteria"
+      ],
+      "reason": "Known context closes operator and workflow scope but not all checklist details."
+    },
+    "risks": [],
+    "next_action": "ask_client"
+  }
+}

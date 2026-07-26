@@ -7,7 +7,8 @@ from .artifacts import now
 from .audit import record_event
 from .config import Config
 from .models import InterviewTurnCreate
-from .requirements import check_completeness, ensure_requirements
+from .models import RequirementsUpdate
+from .requirements import check_completeness, ensure_requirements, update_requirements
 
 
 QUESTION_BY_FIELD = {
@@ -19,6 +20,8 @@ QUESTION_BY_FIELD = {
     "non_functional_requirements": "What reliability, security, performance, usability, or maintainability constraints matter?",
     "assumptions": "Which assumptions should be made explicit before architecture begins?",
 }
+
+FIELD_BY_QUESTION = {question: field for field, question in QUESTION_BY_FIELD.items()}
 
 
 def ask_next_questions(
@@ -83,13 +86,22 @@ def answer_interview_turn(
 ) -> None:
     if not answer.strip():
         raise ValueError("answer is required")
-    row = conn.execute("SELECT id FROM pm_interview_turns WHERE id = ?", (turn_id,)).fetchone()
+    row = conn.execute("SELECT * FROM pm_interview_turns WHERE id = ?", (turn_id,)).fetchone()
     if row is None:
         raise ValueError(f"interview turn not found: {turn_id}")
+    normalized_answer = answer.strip()
     conn.execute(
         "UPDATE pm_interview_turns SET answer = ?, answered_at = ? WHERE id = ?",
-        (answer.strip(), now(), turn_id),
+        (normalized_answer, now(), turn_id),
     )
+    requirements_field = FIELD_BY_QUESTION.get(row["question"])
+    if requirements_field:
+        update_requirements(
+            conn,
+            config,
+            RequirementsUpdate(project_id=row["project_id"], **{requirements_field: [normalized_answer]}),
+            actor=actor,
+        )
     record_event(
         conn,
         config,
@@ -97,7 +109,7 @@ def answer_interview_turn(
         event_type="pm_interview.answered",
         target_type="pm_interview_turn",
         target_id=turn_id,
-        metadata={},
+        metadata={"requirements_field": requirements_field},
     )
 
 
@@ -109,4 +121,3 @@ def list_interview_turns(conn: sqlite3.Connection, project_id: str) -> list[sqli
             (project_id,),
         ).fetchall()
     )
-

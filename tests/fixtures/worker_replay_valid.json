@@ -1,0 +1,90 @@
+{
+  "fixture_id": "small_reviewable_implementation",
+  "output": {
+    "task_understanding": {
+      "task_id": "task-worker-1",
+      "context_bundle_id": "context-worker-1",
+      "goal": "Validate worker result packages before engineering-lead review.",
+      "expected_result": "A bounded plan that does not invent changed files or test evidence.",
+      "acceptance_criteria": [
+        "worker result packages reject missing review evidence"
+      ],
+      "constraints": [
+        "Use Phase 4 tool request/result records",
+        "Do not modify files outside owned_paths"
+      ],
+      "implicit_requirements": [
+        "Keep the result package reviewable"
+      ],
+      "non_goals": [
+        "Do not merge or deploy the result"
+      ],
+      "ambiguities": [
+        "No Phase 4 tool request/result records were provided."
+      ]
+    },
+    "facts_unknowns_assumptions": {
+      "facts": [
+        "The task is ready and has context bundle context-worker-1",
+        "No approved Phase 4 tool records were supplied."
+      ],
+      "unknowns": [
+        "Current implementation state",
+        "Actual test outcome"
+      ],
+      "assumptions": [
+        "Existing worker review storage remains the review boundary"
+      ]
+    },
+    "worker_plan": {
+      "summary": "Inspect the owned files through approved Phase 4 tool records, implement validation only after evidence is available, and run the required test.",
+      "affected_files": [
+        "asec/workers.py",
+        "tests/test_workers.py"
+      ],
+      "tool_requests": [
+        "Phase 4 tool request to inspect asec/workers.py",
+        "Phase 4 tool request to run pytest tests/test_workers.py"
+      ],
+      "risks": [
+        "Validation can look complete if review evidence is not checked"
+      ],
+      "deferred": [
+        "Implementation and validation until approved tool records exist"
+      ],
+      "validation_method": [
+        "pytest tests/test_workers.py"
+      ]
+    },
+    "execution_notes": [
+      "No repository inspection, file modification, or test execution was performed because no approved Phase 4 tool records were supplied."
+    ],
+    "worker_result": {
+      "changed_files": [],
+      "tool_request_ids": [],
+      "tests_run": [],
+      "test_status": "not_run",
+      "failures": [],
+      "acceptance_criteria_coverage": [],
+      "notes": "Prepared a reviewable plan only; no implementation result is claimed without Phase 4 tool request traces.",
+      "unresolved_questions": [
+        "Which Phase 4 tool requests are authorized for this task?"
+      ]
+    },
+    "validation": {
+      "proven": [
+        "Task scope and owned paths are identified."
+      ],
+      "tested": [],
+      "uncertain": [
+        "Whether the required validation exists",
+        "Whether pytest tests/test_workers.py passes"
+      ],
+      "readiness": "partial"
+    },
+    "what_could_make_this_look_done_while_still_wrong": [
+      "A result package could include changed files but omit linked tool traces."
+    ],
+    "next_action": "submit_for_review"
+  }
+}

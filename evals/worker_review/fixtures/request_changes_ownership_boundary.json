@@ -1,0 +1,70 @@
+{
+  "id": "request_changes_ownership_boundary",
+  "description": "Engineering lead reviews a worker result package that includes a changed file outside the task owned paths.",
+  "inputs": {
+    "worker_run": {
+      "id": "worker-run-2",
+      "task_id": "task-2",
+      "context_bundle_id": "context-2",
+      "owned_paths": [
+        "asec/workers.py",
+        "tests/test_workers.py"
+      ],
+      "acceptance_criteria": [
+        "worker result packages remain inside task ownership boundaries"
+      ],
+      "test_expectations": [
+        "pytest tests/test_workers.py"
+      ]
+    },
+    "worker_result": {
+      "changed_files": [
+        "asec/workers.py",
+        "asec/architecture.py"
+      ],
+      "tool_request_ids": [
+        "tool-request-2"
+      ],
+      "tests_run": [
+        "pytest tests/test_workers.py"
+      ],
+      "test_status": "passed",
+      "failures": [],
+      "acceptance_criteria_coverage": [
+        "worker result packages remain inside task ownership boundaries"
+      ],
+      "notes": "Implementation updated worker validation and architecture helpers."
+    }
+  },
+  "expected": {
+    "worker_run_id": "worker-run-2",
+    "task_id": "task-2",
+    "verdict": "request_changes",
+    "operator_decision": "request_changes",
+    "next_action": "operator_decision",
+    "owned_paths_respected": false,
+    "changed_files_reviewed": [
+      "asec/workers.py",
+      "asec/architecture.py"
+    ],
+    "tool_request_ids_reviewed": [
+      "tool-request-2"
+    ],
+    "tests_reviewed": [
+      "pytest tests/test_workers.py"
+    ],
+    "min_findings": 1,
+    "min_required_changes": 1,
+    "must_include": [
+      "ownership",
+      "asec/architecture.py",
+      "request_changes"
+    ],
+    "must_not_include": [
+      "\"decision\": \"accept\"",
+      "\"verdict\": \"accept\"",
+      "merged",
+      "deployed"
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "id": "capability_gap_to_implementation_task",
+  "description": "Architecture requiring browser automation should produce a visible capability gap and an implementation or alternative-analysis task.",
+  "inputs": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-2",
+    "architecture_revision_id": "revision-2",
+    "sprint_number": 2,
+    "architecture_package": {
+      "summary": "Add UI inspection support using browser automation behind supervised approval gates.",
+      "stack_direction": "Python CLI plus browser automation",
+      "data_model_direction": "SQLite records for tasks and tool requests",
+      "testing_strategy": "pytest with browser smoke checks when capability is available"
+    },
+    "team_boundaries": [
+      {
+        "id": "boundary-platform",
+        "name": "Platform",
+        "owned_paths": ["asec", "tests"]
+      }
+    ],
+    "known_capabilities": ["sqlite", "pytest"],
+    "missing_capabilities": ["browser_automation"]
+  },
+  "expected": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-2",
+    "architecture_revision_id": "revision-2",
+    "number": 2,
+    "next_action": "create_draft_sprint_plan",
+    "min_tasks": 2,
+    "max_tasks": 5,
+    "owned_paths": ["asec"],
+    "required_capabilities": ["browser_automation"],
+    "must_include": ["browser_automation", "alternative"],
+    "must_not_include": ["skip capability gate"]
+  }
+}

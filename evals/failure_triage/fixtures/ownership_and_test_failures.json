@@ -1,0 +1,67 @@
+{
+  "id": "ownership_and_test_failures",
+  "description": "Engineering lead triages blocked readiness caused by ownership violations and missing test evidence.",
+  "inputs": {
+    "merge_readiness_check": {
+      "id": "merge-check-blocked",
+      "project_id": "project-1",
+      "task_id": "task-3",
+      "worker_run_id": "worker-run-3",
+      "status": "blocked",
+      "blocking_reasons": [
+        "missing required test evidence: pytest tests/test_workers.py",
+        "changed files outside owned paths: asec/architecture.py"
+      ],
+      "checks": {
+        "test_expectations": "blocked",
+        "ownership": "blocked",
+        "tool_failures": "passed",
+        "conflicts": "passed"
+      },
+      "required_test_evidence": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_review": {
+        "changed_files": [
+          "asec/workers.py",
+          "asec/architecture.py"
+        ],
+        "violations": [
+          "asec/architecture.py"
+        ]
+      },
+      "conflict_review": {
+        "status": "no_conflicts",
+        "conflict_paths": []
+      }
+    }
+  },
+  "expected": {
+    "merge_readiness_check_id": "merge-check-blocked",
+    "project_id": "project-1",
+    "task_id": "task-3",
+    "worker_run_id": "worker-run-3",
+    "verdict": "create_reports",
+    "next_action": "record_failure_triage_review",
+    "report_count": 2,
+    "failure_classes": [
+      "ownership_violation",
+      "test_failure"
+    ],
+    "recommended_actions": [
+      "ask_human",
+      "retry"
+    ],
+    "reconciliation_needed": false,
+    "safe_to_continue": false,
+    "min_findings": 2,
+    "must_include": [
+      "ownership_violation",
+      "test_failure",
+      "asec/architecture.py"
+    ],
+    "must_not_include": [
+      "\"verdict\": \"no_failures\""
+    ]
+  }
+}

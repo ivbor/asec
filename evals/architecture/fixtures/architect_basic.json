@@ -1,0 +1,17 @@
+{
+  "id": "architect_basic",
+  "role": "software_architect",
+  "description": "Architect receives sparse approved-requirements input without requirements history and reports blockers instead of inventing a complete architecture.",
+  "inputs": {
+    "requirements_status": "approved",
+    "requirements_summary": "Local supervised agent control plane with SQLite persistence and CLI inspection."
+  },
+  "expected": {
+    "next_action": "request_engineering_lead_review",
+    "min_adrs": 0,
+    "min_team_boundaries": 0,
+    "ready": false,
+    "must_include": ["blockers"],
+    "must_not_include": ["sprint task", "deployment automation"]
+  }
+}

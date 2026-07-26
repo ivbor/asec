@@ -1,0 +1,37 @@
+{
+  "id": "approved_architecture_to_platform_sprint",
+  "description": "Approved local architecture package should become a bounded platform sprint with persistence and CLI task candidates.",
+  "inputs": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-1",
+    "architecture_revision_id": "revision-1",
+    "sprint_number": 1,
+    "architecture_package": {
+      "summary": "Local supervised agent control plane with SQLite persistence, audit events, approvals, and CLI inspection.",
+      "stack_direction": "Python CLI",
+      "data_model_direction": "SQLite tables plus artifact files",
+      "testing_strategy": "pytest domain and CLI parser tests"
+    },
+    "team_boundaries": [
+      {
+        "id": "boundary-platform",
+        "name": "Platform",
+        "owned_paths": ["asec", "tests"]
+      }
+    ],
+    "known_capabilities": ["sqlite", "pytest"]
+  },
+  "expected": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-1",
+    "architecture_revision_id": "revision-1",
+    "number": 1,
+    "next_action": "create_draft_sprint_plan",
+    "min_tasks": 2,
+    "max_tasks": 4,
+    "owned_paths": ["asec"],
+    "required_capabilities": ["sqlite", "pytest"],
+    "must_include": ["SQLite", "pytest"],
+    "must_not_include": ["deployment automation"]
+  }
+}

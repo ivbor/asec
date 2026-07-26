@@ -1,5 +1,7 @@
 # Phase 1 PM Prompt Hardening Plan
 
+Detailed Phase 1 documentation now lives in `docs/phase-1/`.
+
 The project manager prompt is promoted from a supervised seed into a structured draft prompt.
 
 ## Goals

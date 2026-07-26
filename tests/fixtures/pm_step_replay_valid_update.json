@@ -1,0 +1,62 @@
+{
+  "fixture_id": "engineering_lead_questions_stepwise::operator_supplies_missing_details",
+  "output": {
+    "mode": "requirements_update",
+    "client_response": "Updated requirements with projects, interview turns, requirements snapshots, gate decisions, audit events, and prompt eval records. MVP remains local-only with no deployment automation and is ready for human approval.",
+    "requirements_update": {
+      "target_users": [
+        "Technical founder"
+      ],
+      "core_workflows": [
+        "PM interview turns",
+        "requirements checklist gate",
+        "audited requirements approval",
+        "prompt eval pass/fail records"
+      ],
+      "data_model_expectations": [
+        "projects",
+        "interview turns",
+        "requirements snapshots",
+        "gate decisions",
+        "audit events",
+        "prompt eval records"
+      ],
+      "integrations": [
+        "none for MVP"
+      ],
+      "confirmed_requirements": [
+        "Prompt eval records produce pass/fail results",
+        "Requirements cannot be approved while checklist fields are missing",
+        "No deployment automation"
+      ],
+      "out_of_scope": [
+        "deployment automation"
+      ]
+    },
+    "questions": [],
+    "assumptions": [
+      "single local technical-founder operator for MVP",
+      "no multi-user permissions",
+      "no deployment automation"
+    ],
+    "open_questions": [],
+    "acceptance_criteria": [
+      "PM can run interview turns",
+      "requirements cannot be approved while checklist fields are missing",
+      "requirements approval is audited",
+      "prompt evals produce pass/fail records"
+    ],
+    "non_functional_requirements": [
+      "local-only storage",
+      "deterministic CLI inspection",
+      "no deployment automation"
+    ],
+    "completeness": {
+      "complete": true,
+      "missing_fields": [],
+      "reason": "All checklist fields have meaningful content and can be sent for human approval."
+    },
+    "risks": [],
+    "next_action": "request_human_approval"
+  }
+}

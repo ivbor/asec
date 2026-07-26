@@ -1,2 +1,1 @@
-SUPPORTED_TOOLS = {"dry_run", "read_file", "list_files", "git_status", "test_command"}
-
+SUPPORTED_TOOLS = {"dry_run", "read_file", "list_files", "git_status", "test_command", "write_file", "edit_file"}

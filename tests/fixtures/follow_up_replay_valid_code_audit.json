@@ -1,0 +1,42 @@
+{
+  "fixture_id": "code_audit_to_draft_task",
+  "output": {
+    "follow_up_task_proposals": [
+      {
+        "source_type": "code_audit",
+        "source_id": "audit-1",
+        "project_id": "project-1",
+        "sprint_plan_id": "plan-1",
+        "title": "Review worker result validation split",
+        "goal": "Keep worker validation maintainable while preserving existing behavior",
+        "owner_role": "platform",
+        "owned_paths": [
+          "asec/workers.py",
+          "tests/test_workers.py"
+        ],
+        "acceptance_criteria": [
+          "worker result validation behavior remains covered"
+        ],
+        "test_expectations": [
+          "pytest tests/test_workers.py"
+        ],
+        "dependencies": [],
+        "required_capabilities": [
+          "pytest"
+        ],
+        "risk_notes": [
+          "Keep the proposal as a draft until operator review"
+        ],
+        "operator_rationale": "The code audit found a maintainability issue with evidence, so this should become a draft task proposal for operator review."
+      }
+    ],
+    "proposal_review": {
+      "ready_for_operator": true,
+      "missing_information": [],
+      "risks": [
+        "Operator should avoid widening the scope beyond the audited finding."
+      ]
+    },
+    "next_action": "operator_review_follow_up_proposals"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "fixture_id": "passing_worker_result_summary",
+  "output": {
+    "result_summary": {
+      "worker_run_id": "worker-run-1",
+      "task_id": "task-worker-1",
+      "summary": "Prepared a reviewable worker result package with validation changes and matching regression coverage.",
+      "changed_files": [
+        "asec/workers.py",
+        "tests/test_workers.py"
+      ],
+      "tests_run": [
+        "pytest tests/test_workers.py"
+      ],
+      "test_status": "passed",
+      "failures": [],
+      "acceptance_criteria_coverage": [
+        "worker result packages reject missing review evidence"
+      ],
+      "unresolved_questions": []
+    },
+    "evidence_summary": {
+      "tool_request_ids": [
+        "tool-request-1"
+      ],
+      "facts": [
+        "tool-request-1 succeeded",
+        "pytest tests/test_workers.py passed"
+      ],
+      "missing_evidence": [],
+      "operator_attention_required": []
+    },
+    "review_readiness": {
+      "ready_for_engineering_lead_review": true,
+      "reason": "Changed files, tool trace, passing test evidence, and acceptance coverage are present."
+    },
+    "next_action": "engineering_lead_review"
+  }
+}

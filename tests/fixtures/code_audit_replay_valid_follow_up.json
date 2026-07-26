@@ -1,0 +1,62 @@
+{
+  "fixture_id": "follow_up_recommended_for_maintainability",
+  "output": {
+    "code_audit": {
+      "reviewer_role": "engineering_lead",
+      "project_id": "project-1",
+      "trigger_id": "trigger-1",
+      "verdict": "follow_up_recommended",
+      "summary": "Accepted worker changes introduced a maintainability concern that should become a separate follow-up task.",
+      "findings": [
+        {
+          "severity": "medium",
+          "category": "maintainability",
+          "path": "asec/workers.py",
+          "summary": "submit_worker_result is accumulating validation and artifact assembly responsibilities.",
+          "evidence": [
+            "worker-run-1 changed asec/workers.py",
+            "codebase-map-1:symbol:submit_worker_result identifies the affected symbol"
+          ],
+          "recommendation": "Create a focused follow-up task to review whether validation should be extracted."
+        }
+      ],
+      "recommendations": [
+        "Create a focused cleanup task before the phase closes."
+      ],
+      "follow_up_proposals": [
+        {
+          "title": "Review worker result validation split",
+          "goal": "Keep worker result validation maintainable",
+          "owned_paths": [
+            "asec/workers.py",
+            "tests/test_workers.py"
+          ],
+          "acceptance_criteria": [
+            "worker result validation behavior remains covered"
+          ],
+          "test_expectations": [
+            "pytest tests/test_workers.py"
+          ]
+        }
+      ]
+    },
+    "audit_scope": {
+      "changed_files_reviewed": [
+        "asec/workers.py"
+      ],
+      "worker_run_ids_reviewed": [
+        "worker-run-1"
+      ],
+      "code_intelligence_refs": [
+        "codebase-map-1:symbol:submit_worker_result"
+      ],
+      "excluded_paths": []
+    },
+    "risk_review": {
+      "blocks_new_worker_runs": false,
+      "block_reason": "",
+      "operator_attention_required": []
+    },
+    "next_action": "record_code_audit"
+  }
+}

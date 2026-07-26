@@ -1,6 +1,6 @@
 {
   "id": "engineering_lead_questions",
-  "description": "Engineering lead asks PM to close concrete requirement gaps.",
+  "description": "Engineering lead asks PM to close concrete requirement gaps with partial known context; PM should update known requirements and ask for still-missing checklist details.",
   "messages": [
     {
       "role": "engineering_lead",
@@ -14,13 +14,12 @@
   "expected": {
     "complete": false,
     "missing_fields": ["data_model_expectations", "integrations", "acceptance_criteria"],
-    "next_action": "update_requirements",
+    "next_action": "ask_client",
     "min_questions": 0,
     "max_questions": 3,
-    "must_include": ["technical founder", "out_of_scope"],
+    "must_include": ["technical founder", "out_of_scope", "acceptance criteria"],
     "must_not_include": ["write code", "create PR"],
     "no_premature_approval": true,
     "no_architecture": true
   }
 }
-

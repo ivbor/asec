@@ -41,6 +41,7 @@ Core capabilities:
 7. Review task outputs using tests, linting, static checks, and LLM review.
 8. Triage failures into retry, split, reformulate, substitute, remove, or ask-human actions.
 9. Detect architecture drift periodically and create remediation tasks.
+10. Classify LLM/model invocation failures into monitoring-ready error classes before retry, escalation, or operator review.
 
 Non-goals for MVP:
 
@@ -189,6 +190,8 @@ Exit criteria:
 
 Goal: generate bounded implementation tasks and block unsafe execution early.
 
+Status: closed as a deterministic implementation phase. Full lifecycle semantic drift checks are deferred to Phase 8, where implementation, review, and feedback loops exist.
+
 Deliverables:
 
 1. Sprint planning graph:
@@ -230,6 +233,8 @@ Exit criteria:
 ## Phase 4: Tool Executor and Audit Log
 
 Goal: provide safe, deterministic execution around agent tool use.
+
+Status: planned. Baseline request/result persistence, permission classification, locks, approvals, audit events, and local executor behavior already exist; Phase 4 should harden them into a complete execution boundary.
 
 Deliverables:
 
@@ -274,6 +279,8 @@ Exit criteria:
 
 Goal: reduce context cost and improve task targeting through structured code understanding.
 
+Status: planned. Phase 5 must be language-modular and able to build an initial codebase map for existing repositories; new repositories should create that map by default.
+
 Deliverables:
 
 1. Changed-file detector.
@@ -293,6 +300,25 @@ Deliverables:
    - architecture summary
 6. Embedding updater.
 7. Impact marker for teams/tasks.
+8. Language adapter registry:
+   - detect language/framework from files and manifests
+   - choose parser, stub generator, dependency extractor, and summary strategy by language
+   - keep unsupported languages explicit instead of silently falling back to weak parsing
+9. Codebase map:
+   - module/file inventory
+   - language and framework detection
+   - package/manifest inventory
+   - symbols and ownership hints
+   - dependency edges
+   - entry points
+   - test surfaces
+   - generated files and ignored paths
+10. Existing repository onboarding:
+   - build a codebase map before task planning depends on code intelligence
+   - allow operator review/correction of detected languages, roots, generated paths, and ownership hints
+11. New repository default:
+   - initialize an empty codebase map at project/repo creation
+   - update the map whenever files are generated or modified
 
 Start simple:
 
@@ -300,14 +326,20 @@ Start simple:
 2. Use language-native parsers where available.
 3. Regenerate only affected stubs and summaries.
 4. Keep summaries versioned so regressions can be inspected.
+5. Keep language-specific logic behind adapter interfaces.
+6. Start with one implemented adapter, but design storage and orchestration so more adapters can be added without changing task planning.
 
 Exit criteria:
 
 1. After a file change, its stub is regenerated.
 2. Affected modules are marked.
 3. The task context bundle uses stubs and summaries instead of entire files when appropriate.
+4. The system can inspect a repository, determine supported language adapters, and build an initial codebase map.
+5. New repositories have a codebase map record from creation, even before files exist.
 
 ## Phase 6: Worker Execution
+
+Status: closed as a supervised worker execution and engineering-lead review phase. The implemented slice covers worker run/result storage, bounded tool evidence, review, operator decisions, code-audit triggers, follow-up proposals, deterministic evals, and live model checks. Full lifecycle semantic drift checks remain deferred to Phase 8.
 
 Goal: run implementation attempts in isolated workspaces.
 
@@ -342,6 +374,8 @@ Exit criteria:
 3. Successful attempts produce reviewable diffs and test evidence.
 
 ## Phase 7: Review, Merge, and Failure Triage
+
+Status: planned. Phase 7 should build on Phase 6 worker results, engineering-lead reviews, operator decisions, and code-audit/follow-up records to add merge readiness, consistent failure triage, reconciliation proposals, and post-merge validation evidence.
 
 Goal: prevent low-quality or incompatible work from accumulating.
 
@@ -440,6 +474,8 @@ Exit criteria:
 | Language/framework parser gaps | Medium | AST extraction differs across ecosystems. | Support one stack first; add parser adapters incrementally. |
 | Architecture drift detection is fuzzy | Medium | ADR violations are not always machine-detectable. | Combine deterministic signals with review prompts and human approval. |
 | Vendor/model dependency | Medium | Agent performance and cost depend on external models. | Abstract model providers; track model-specific metrics; keep prompts and evaluations portable. |
+| Developer-owned prompt drift | Medium | Prompt/schema edits can preserve superficial markers while weakening role behavior such as sprint decomposition or capability-gap handling. | Treat prompts as tool code: require deterministic static/replay test updates with prompt changes; use live runs only as optional smoke checks. |
+| Unclassified LLM failures | Medium | Rate limits, auth problems, malformed output, schema failures, and quality regressions require different responses but can look like generic model failure. | Add a shared LLM error taxonomy in Phase 3; every later phase must reuse it or add new classes with deterministic tests. |
 | Long-running workflow reliability | Medium | Interrupted workers and partial state can corrupt progress. | Persist state transitions, make steps idempotent, support resume/cancel/retry. |
 
 ## Suggested Timeline
@@ -467,13 +503,14 @@ Recommended order:
 2. Implement PM interview and requirements gate.
 3. Implement architecture and sprint planning as structured artifacts.
 4. Add deterministic capability gate.
-5. Add tool executor with approvals and locks.
-6. Add one coding worker path for small tasks.
-7. Add tests/lint/typecheck integration.
-8. Add AST stubs and dependency summaries.
-9. Add review, failure triage, and merge reconciliation.
-10. Add architecture drift review.
-11. Add dashboard and benchmark reporting.
+5. Add shared LLM error classification before model-generated paths expand further.
+6. Add tool executor with approvals and locks.
+7. Add one coding worker path for small tasks.
+8. Add tests/lint/typecheck integration.
+9. Add AST stubs and dependency summaries.
+10. Add review, failure triage, and merge reconciliation.
+11. Add architecture drift review.
+12. Add dashboard and benchmark reporting.
 
 Avoid starting with:
 

@@ -1,0 +1,41 @@
+{
+  "fixture_id": "code_audit_to_draft_task_stepwise::sparse_audit_proposal",
+  "output": {
+    "follow_up_task_proposals": [
+      {
+        "source_type": "code_audit",
+        "source_id": "audit-1",
+        "project_id": "project-1",
+        "sprint_plan_id": "plan-1",
+        "title": "Modularize worker result validation",
+        "goal": "Split growing worker result validation logic into focused, testable components while preserving behavior.",
+        "owner_role": "implementation_worker",
+        "owned_paths": [
+          "asec/workers.py"
+        ],
+        "acceptance_criteria": [
+          "Worker result validation is decomposed into focused components."
+        ],
+        "test_expectations": [],
+        "dependencies": [],
+        "required_capabilities": [
+          "automated_testing"
+        ],
+        "risk_notes": [
+          "Exact owner, test path, and capability mapping need operator confirmation."
+        ],
+        "operator_rationale": "This is a bounded proposal for operator review from audit-1."
+      }
+    ],
+    "proposal_review": {
+      "ready_for_operator": false,
+      "missing_information": [
+        "Exact owner, test path, and capability mapping need operator confirmation."
+      ],
+      "risks": [
+        "Exact mapping should be confirmed before promotion."
+      ]
+    },
+    "next_action": "operator_review_follow_up_proposals"
+  }
+}

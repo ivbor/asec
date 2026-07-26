@@ -40,6 +40,7 @@ APPROVAL_REQUIRED = {
     "dependency_install",
     "network_access",
     "credential_access",
+    "git_branching",
     "git_merge",
     "deployment",
 }
@@ -98,7 +99,104 @@ ARTIFACT_TYPES = {
     "architecture_decision",
     "prompt_definition",
     "audit_event",
+    "approval_record",
+    "requirements_history",
+    "model_invocation",
+    "embedding",
+    "context_bundle",
+    "worker_plan",
+    "worker_result",
+    "code_audit_report",
+    "post_merge_validation",
 }
 
 PROMPT_STATUSES = {"seed", "draft", "validated", "deprecated"}
 
+ARCHITECTURE_PACKAGE_STATUSES = {
+    "draft",
+    "under_review",
+    "changes_requested",
+    "approved",
+    "superseded",
+    "rejected",
+}
+
+ARCHITECTURE_DECISION_STATUSES = {"proposed", "approved", "rejected", "superseded"}
+
+ARCHITECTURE_REVIEW_VERDICTS = {"approve", "request_changes", "block", "needs_human"}
+
+WORKER_RUN_STATUSES = {
+    "created",
+    "planning",
+    "executing",
+    "blocked",
+    "submitted_for_review",
+    "reviewed",
+    "accepted",
+    "changes_requested",
+    "rejected",
+}
+
+CODE_AUDIT_TRIGGER_STATUSES = {"pending", "claimed", "completed", "cancelled"}
+
+CODE_AUDIT_VERDICTS = {
+    "no_action_needed",
+    "findings",
+    "follow_up_recommended",
+    "blocked",
+}
+
+CODE_AUDIT_ACCEPTED_RUN_THRESHOLD = 3
+CODE_AUDIT_CHANGED_FILE_THRESHOLD = 10
+
+MERGE_READINESS_STATUSES = {
+    "pending",
+    "ready",
+    "blocked",
+    "needs_reconciliation",
+    "waiver_required",
+    "superseded",
+}
+
+PHASE7_FAILURE_CLASSES = {
+    "unclear_requirements",
+    "architecture_conflict",
+    "implementation_error",
+    "test_failure",
+    "tool_failure",
+    "scope_too_large",
+    "dependency_blocked",
+    "ownership_violation",
+    "merge_conflict",
+    "post_merge_regression",
+    "operator_escalation",
+}
+
+PHASE7_FAILURE_SOURCE_TYPES = {
+    "worker",
+    "tool",
+    "test",
+    "review",
+    "merge",
+    "post_merge",
+    "operator",
+}
+
+PHASE7_FAILURE_SEVERITIES = {"low", "medium", "high", "blocking"}
+
+PHASE7_RECOMMENDED_ACTIONS = {
+    "retry",
+    "split",
+    "reformulate",
+    "substitute",
+    "remove",
+    "ask_human",
+    "create_reconciliation_task",
+    "block",
+}
+
+POST_MERGE_VALIDATION_STATUSES = {
+    "passed",
+    "failed",
+    "blocked",
+}

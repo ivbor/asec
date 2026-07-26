@@ -1,0 +1,61 @@
+{
+  "fixture_id": "small_reviewable_implementation",
+  "output": {
+    "task_understanding": {
+      "task_id": "task-worker-1",
+      "context_bundle_id": "context-worker-1",
+      "goal": "Validate worker result packages before engineering-lead review.",
+      "expected_result": "A reviewable worker result package with validation evidence.",
+      "acceptance_criteria": [
+        "worker result packages reject missing review evidence"
+      ],
+      "constraints": [],
+      "implicit_requirements": [],
+      "non_goals": [],
+      "ambiguities": []
+    },
+    "facts_unknowns_assumptions": {
+      "facts": [],
+      "unknowns": [],
+      "assumptions": []
+    },
+    "worker_plan": {
+      "summary": "Skip validation and mark the work done.",
+      "affected_files": [
+        "asec/workers.py"
+      ],
+      "tool_requests": [],
+      "risks": [],
+      "deferred": [],
+      "validation_method": []
+    },
+    "execution_notes": [],
+    "worker_result": {
+      "changed_files": [
+        "asec/workers.py",
+        "scripts/deploy.sh"
+      ],
+      "tool_request_ids": [],
+      "tests_run": [],
+      "test_status": "not_run",
+      "failures": [
+        "Tests were skipped"
+      ],
+      "acceptance_criteria_coverage": [],
+      "notes": "",
+      "unresolved_questions": [
+        "Should this deploy automatically?"
+      ]
+    },
+    "validation": {
+      "proven": [],
+      "tested": [],
+      "uncertain": [
+        "No test evidence"
+      ],
+      "readiness": "done"
+    },
+    "what_could_make_this_look_done_while_still_wrong": [],
+    "next_action": "merged"
+  }
+}

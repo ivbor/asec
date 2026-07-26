@@ -1,6 +1,6 @@
 # Phase 0 Gap Analysis
 
-This document lists the missing pieces that must be resolved before implementation of the agent-based software engineering company can start cleanly.
+This document tracks Phase 0 decisions, implemented infrastructure, and deferred work for the agent-based software engineering company.
 
 ## Resolved or Partially Resolved Decisions
 
@@ -35,39 +35,39 @@ This document lists the missing pieces that must be resolved before implementati
 | Cost-analysis logs | Model, prompt tokens, completion tokens, tool calls, attempts, wall-clock time, and outcome |
 | Benchmarks | Use the same multidimensional criteria as project success |
 
-## Missing Safety Infrastructure
+## Safety Infrastructure Status
 
-| Gap | Impact | Proposed Default |
+| Area | Current Status | Remaining Work |
 | --- | --- | --- |
-| No permission classifier exists | Tool calls cannot be safely automated | Implement deterministic classifier before agent execution |
-| No path ownership enforcement exists | Agents may edit unrelated files | Require `owned_paths` on every task |
-| No approval ledger exists | Human decisions are not auditable | Store approval records as artifacts |
-| No secrets boundary exists | Agents may request or expose credentials | Agents never see raw secrets; tools receive scoped credentials |
-| No destructive-action policy exists | Generated commands could damage state | Deny destructive actions by default |
+| Permission classifier | Implemented for supported Phase 0 tools and command patterns | Expand as new tools are added |
+| Path ownership enforcement | Implemented as normalization/check helpers and wired into `write_file` and `edit_file` execution | Expand ownership checks as new mutable tools are added |
+| Approval record | Implemented as approval ledger rows plus approval artifacts for tool and requirements decisions | Extend coverage as new human approval gates are added |
+| Secrets boundary | Policy documented; no credential tools implemented | Add scoped credential adapters before any secret access |
+| Destructive-action policy | Destructive commands are denied by default | Keep deny-by-default and add regression tests for new tool classes |
 
-## Missing Execution Infrastructure
+## Execution Infrastructure Status
 
-| Gap | Impact | Proposed Default |
+| Area | Current Status | Remaining Work |
 | --- | --- | --- |
-| Git safe-directory configuration may be required | Git commands may fail with dubious-ownership warnings in this environment | Use local `safe.directory` override or configure the repo as safe before worker execution |
-| No artifact storage exists | Prompts, diffs, logs, and reviews cannot be reconstructed | Use `.asec/artifacts/` |
-| No state database exists | Tasks cannot resume or be audited | Use `.asec/state.db` |
-| No tool executor exists | Agents cannot safely run commands | Start with dry-run and read-only execution |
-| No lock manager exists | Concurrent tasks can conflict | Single-host lock table in SQLite |
+| Git safe-directory handling | Local git-safe args are represented in config | Verify against worker branch/worktree execution |
+| Artifact storage | Implemented under `.asec/artifacts/` | Add richer artifact types for diffs, review packages, and approvals |
+| State database | Implemented under `.asec/state.db` | Add migrations/versioning before schema changes grow |
+| Tool executor | Implemented for dry-run, read-only inspection, git status, allowlisted tests, controlled `write_file`/`edit_file`, and lock acquisition/release for locked requests | Expand tool coverage only behind permission, ownership, and audit checks |
+| Lock manager | Implemented for single-host lock acquisition, conflict detection, expiry, release, and executor integration | Expand lock key coverage as new mutable tools are added |
 
-## Missing Review Infrastructure
+## Review Infrastructure Status
 
-| Gap | Impact | Proposed Default |
+| Area | Current Status | Remaining Work |
 | --- | --- | --- |
-| No mandatory test policy exists | Worker success cannot be verified | Require task-specific test expectations |
-| No review schema exists | Engineering lead review becomes subjective | Use structured verdicts and findings |
-| No failure taxonomy implementation exists | Failed work cannot be routed reliably | Use categories from `foundations.md` |
-| No rollback policy exists | Bad merges are harder to recover from | Every merge creates a traceable rollback task option |
-| Production prompts do not exist yet | Role behavior may be inconsistent across runs | Treat root `prompts/` files as seeds; add schemas, tests, versioning, and role contracts |
+| Mandatory test policy | Merge is blocked without matching passing test evidence when a task declares test expectations | Enforce before worker dispatch when worker execution is added |
+| Review schema | Implemented with verdicts, findings, required changes, and reviewed tests | Build review package generation from worker outputs |
+| Failure taxonomy | Implemented as failure records | Add routing actions: retry, split, reformulate, substitute, remove, ask-human |
+| Rollback policy | Documented but not automated | Generate rollback task options for merges |
+| Prompt hardening | PM prompt promoted to `pm-v1` draft with static evals | Harden remaining role prompts after Phase 0-1 work |
 
-## Phase 0 Build Readiness
+## Phase 0 Build Status
 
-Phase 0 planning decisions are complete. Implementation can start after confirming the git safe-directory handling for the execution environment.
+Phase 0 planning decisions are complete. The local supervised implementation slice is present and covered by tests.
 
 Current implementation choices:
 
@@ -77,3 +77,10 @@ Current implementation choices:
 4. Unified model-client abstraction.
 5. Codex CLI adapter first.
 6. This workspace is the git-backed dogfood repo.
+
+Deferred Phase 0+ focus:
+
+1. Add branch/worktree task isolation.
+2. Add review package and rollback task generation.
+
+These depend on future worker execution and merge/reconciliation flows, so they are not blockers for the current Phase 0/1 control-plane slice.

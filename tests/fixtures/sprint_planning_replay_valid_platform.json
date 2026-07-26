@@ -1,0 +1,47 @@
+{
+  "fixture_id": "approved_architecture_to_platform_sprint",
+  "output": {
+    "sprint_plan": {
+      "project_id": "project-1",
+      "architecture_package_id": "package-1",
+      "architecture_revision_id": "revision-1",
+      "number": 1,
+      "goal": "Build deterministic sprint planning persistence and CLI inspection",
+      "capacity_budget": "three bounded platform tasks",
+      "token_budget": 3000
+    },
+    "task_candidates": [
+      {
+        "title": "Persist sprint plans",
+        "goal": "Store draft sprint plans linked to architecture revisions",
+        "owner_role": "platform",
+        "team_boundary_id": "boundary-platform",
+        "owned_paths": ["asec/sprint_plans.py", "asec/schema.sql"],
+        "dependencies": [],
+        "required_capabilities": ["sqlite"],
+        "acceptance_criteria": ["sprint plans can be created and listed"],
+        "test_expectations": ["pytest tests/test_sprint_plans.py"],
+        "risk_notes": ["schema drift"]
+      },
+      {
+        "title": "Expose sprint CLI",
+        "goal": "Allow operators to inspect sprint plans and task candidates",
+        "owner_role": "platform",
+        "team_boundary_id": "boundary-platform",
+        "owned_paths": ["asec/cli.py", "tests/test_cli.py"],
+        "dependencies": ["Persist sprint plans"],
+        "required_capabilities": ["pytest"],
+        "acceptance_criteria": ["sprint commands parse"],
+        "test_expectations": ["pytest tests/test_cli.py"],
+        "risk_notes": ["argument drift"]
+      }
+    ],
+    "capability_review": {
+      "required_capabilities": ["sqlite", "pytest"],
+      "known_gaps": [],
+      "waiver_recommendations": []
+    },
+    "risks": ["Keep sprint approval human-gated"],
+    "next_action": "create_draft_sprint_plan"
+  }
+}

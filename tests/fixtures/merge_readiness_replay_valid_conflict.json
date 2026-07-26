@@ -1,0 +1,55 @@
+{
+  "fixture_id": "conflict_requires_failure_triage",
+  "output": {
+    "merge_readiness_review": {
+      "reviewer_role": "engineering_lead",
+      "merge_readiness_check_id": "merge-check-2",
+      "worker_run_id": "worker-run-2",
+      "task_id": "task-2",
+      "recommendation": "needs_reconciliation",
+      "findings": [
+        "Merge readiness reports a merge_conflict on asec/workers.py."
+      ],
+      "required_actions": [
+        "Create a failure report and reconciliation proposal for asec/workers.py before retrying readiness."
+      ],
+      "risks": [
+        "Proceeding as ready would ignore deterministic conflict evidence."
+      ]
+    },
+    "evidence_review": {
+      "required_test_evidence_reviewed": [
+        "pytest tests/test_workers.py"
+      ],
+      "ownership_reviewed": {
+        "violations": []
+      },
+      "tool_failure_reviewed": {
+        "unresolved_failures": []
+      },
+      "conflict_reviewed": {
+        "status": "conflicts_detected",
+        "conflict_paths": [
+          "asec/workers.py"
+        ]
+      },
+      "missing_evidence": []
+    },
+    "failure_triage_recommendation": {
+      "create_failure_reports": true,
+      "expected_failure_classes": [
+        "merge_conflict"
+      ],
+      "reconciliation_needed": true,
+      "operator_attention_required": [
+        "Review conflict evidence before creating reconciliation work."
+      ]
+    },
+    "post_merge_validation_recommendation": {
+      "required": false,
+      "commands_to_run": [],
+      "reason": "Post-merge validation waits until reconciliation clears merge readiness."
+    },
+    "next_action": "record_merge_readiness_review"
+  }
+}

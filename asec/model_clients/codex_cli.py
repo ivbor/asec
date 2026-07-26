@@ -11,6 +11,7 @@ from .base import ModelRequest, ModelResponse
 class CodexCliClient:
     executable: str = "codex"
     dry_run: bool = True
+    sandbox: str = "read-only"
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         if self.dry_run:
@@ -20,10 +21,15 @@ class CodexCliClient:
                 model="codex-cli",
             )
         cwd = Path(request.working_directory or ".").resolve()
-        command = [self.executable]
+        command = [self.executable, "exec", "--sandbox", self.sandbox, "-"]
+        prompt = (
+            f"{request.system_prompt}\n\n"
+            "Use the role instructions above and answer the evaluation request below.\n\n"
+            f"{request.prompt}"
+        )
         completed = subprocess.run(
             command,
-            input=request.prompt,
+            input=prompt,
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -35,4 +41,3 @@ class CodexCliClient:
             stderr=completed.stderr,
             model="codex-cli",
         )
-
