@@ -11,7 +11,7 @@
 | P7-R007 | Post-merge regressions are not captured | High | Pre-merge checks pass but integrated state fails | Add post-merge validation records | Platform |
 | P7-R008 | Phase 7 drifts into Phase 8 architecture review | Medium | Merge review starts judging broad architectural direction | Keep Phase 7 focused on merge quality and direct conflicts; defer drift review to Phase 8 | Product |
 | P7-R009 | Git integration becomes premature | Medium | Early work depends on branch/worktree automation before gates are stable | Start with deterministic records and conflict signals; add git-backed merge simulation later | Platform |
-| P7-R010 | Model-assisted triage invents fixes | Medium | Prompt returns active work instead of recommendation | Use output contracts, replay evals, and proposal-only remediation | Engineering Lead |
+| P7-R010 | Model-assisted triage invents fixes | Medium | Prompt returns active work instead of recommendation | Use output contracts, replay model-call tests, and proposal-only remediation | Engineering Lead |
 
 ## Phase 7 Guardrails
 

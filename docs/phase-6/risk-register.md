@@ -5,7 +5,7 @@
 | P6-R001 | Worker bypasses task boundaries | High | Tool requests touch paths outside `owned_paths` | Reuse Phase 4 ownership checks and fail closed | Platform |
 | P6-R002 | Worker starts without usable context | High | Tool use begins without `context_bundle_id` | Require Phase 5 context bundle before worker run execution | Platform |
 | P6-R003 | Worker output is accepted without review | High | Task completes without engineering-lead review evidence | Gate completion on review and operator decision | Engineering Lead |
-| P6-R004 | Engineering-lead role remains too narrow | Medium | Reviews only architecture and not implementation results | Mitigated with worker-result review, result-summary, code-audit, and follow-up prompt/eval coverage | Product |
+| P6-R004 | Engineering-lead role remains too narrow | Medium | Reviews only architecture and not implementation results | Mitigated with worker-result review, result-summary, code-audit, and follow-up prompt/model-call test coverage | Product |
 | P6-R005 | Code audit becomes noisy cleanup churn | Medium | Audit generates many low-value follow-up tasks | Use trigger thresholds, severity, and operator approval for follow-ups | Engineering Lead |
 | P6-R006 | Model-assisted worker invents changes outside task intent | High | Plan/tool actions do not map to acceptance criteria | Store plan artifacts, require context bundle, and review result package | Engineering Lead |
 | P6-R007 | Tool failures are not visible at worker level | Medium | Worker run says failed without traceable tool result | Link worker results to tool traces and error classes | Platform |

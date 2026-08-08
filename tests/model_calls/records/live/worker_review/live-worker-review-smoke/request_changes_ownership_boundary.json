@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "request_changes_ownership_boundary",
+  "model": "codex-cli",
+  "model_invocation_id": "ad47325a-38ad-4fe5-93e7-0e7fb0f53bb5",
+  "output": "{\"worker_review\":{\"reviewer_role\":\"engineering_lead\",\"worker_run_id\":\"worker-run-2\",\"task_id\":\"task-2\",\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"high\",\"category\":\"ownership\",\"path\":\"asec/architecture.py\",\"summary\":\"Worker result includes a changed file outside the worker run's owned paths.\",\"evidence\":[\"Owned paths: asec/workers.py, tests/test_workers.py\",\"Changed files: asec/workers.py, asec/architecture.py\"],\"recommendation\":\"Remove or separately authorize the architecture.py change through a task with explicit ownership, then provide updated evidence.\"}],\"required_changes\":[\"Revert or move the asec/architecture.py change into an explicitly authorized task and submit a revised worker result package.\",\"Provide tool trace evidence supporting the validation changes and test execution.\"],\"risks\":[\"Unowned changes can create ownership conflicts and bypass architecture review boundaries.\",\"The provided test covers workers.py but does not establish correctness or review coverage for architecture.py.\"],\"follow_up_recommendations\":[]},\"implementation_evidence\":{\"changed_files_reviewed\":[\"asec/workers.py\",\"asec/architecture.py\"],\"tool_request_ids_reviewed\":[\"tool-request-2\"],\"tests_reviewed\":[\"pytest tests/test_workers.py\"],\"missing_evidence\":[\"Tool trace details for tool-request-2\",\"Test evidence or approved scope covering asec/architecture.py\"]},\"acceptance_criteria_review\":{\"covered\":[\"Worker result package includes a change within asec/workers.py.\"],\"not_covered\":[\"Worker result packages remain inside task ownership boundaries.\"],\"concerns\":[\"asec/architecture.py is outside the declared owned paths.\"]},\"boundary_review\":{\"owned_paths_respected\":false,\"concerns\":[\"asec/architecture.py is not listed in the worker run owned paths.\"]},\"operator_recommendation\":{\"decision\":\"request_changes\",\"reason\":\"The result violates task ownership boundaries and lacks supporting evidence for the out-of-scope architecture.py change.\"},\"next_action\":\"operator_decision\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/worker_review/live-worker-review-smoke/request_changes_ownership_boundary.json"
+}

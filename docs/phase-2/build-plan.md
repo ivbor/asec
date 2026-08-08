@@ -21,7 +21,7 @@ asec/
   team_boundaries.py
   models.py
   cli.py
-  schema.sql
+  storage/schema.sql
 tests/
   test_architecture.py
   test_architecture_reviews.py

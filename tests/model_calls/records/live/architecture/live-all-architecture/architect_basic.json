@@ -1,0 +1,13 @@
+{
+  "error_class": "schema_invalid",
+  "error_reason": "model output failed deterministic schema or model validation",
+  "exit_code": 0,
+  "fixture_id": "architect_basic",
+  "model": "codex-cli",
+  "model_invocation_id": "b6d767e4-2518-43ac-bfbe-c90af1aae1df",
+  "output": "{\"architecture_package\":{\"summary\":\"Architecture proposal cannot be completed from the provided summary alone.\",\"stack_direction\":\"\",\"data_model_direction\":\"\",\"api_boundaries\":[],\"testing_strategy\":\"\",\"deployment_assumptions\":[],\"security_assumptions\":[],\"observability_assumptions\":[],\"integration_list\":[]},\"adrs\":[],\"team_boundaries\":[],\"risks\":[\"Requirements history reference was not provided.\",\"Detailed approved requirements and explicit product constraints were not provided; a high-level summary is insufficient to define architecture boundaries and assumptions safely.\"],\"approval_readiness\":{\"ready\":false,\"blockers\":[\"Provide the approved requirements package, including functional and non-functional requirements.\",\"Provide the requirements history reference.\",\"Provide any explicit product constraints from the project manager.\"],\"required_reviews\":[\"engineering_lead\"]},\"next_action\":\"request_engineering_lead_review\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/architecture/live-all-architecture/architect_basic.json"
+}

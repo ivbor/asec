@@ -25,7 +25,7 @@ Implemented:
 15. Approved architecture package invalidation to `changes_requested` when approved requirements change.
 16. Sprint-planning readiness checkpoint requiring approved architecture and human approval evidence.
 17. Software architect and engineering-lead prompt output contracts with static validators.
-18. Static, replay, and live-capable architecture prompt evals with fixtures.
+18. Static, replay, and live-capable architecture prompt model-call tests with fixtures.
 
 Target deliverables deferred:
 

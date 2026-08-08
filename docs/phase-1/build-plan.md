@@ -9,7 +9,7 @@ This plan records the implemented deterministic PM interview and requirements ga
 3. Keep PM outputs out of architecture and implementation decisions.
 4. Make approval and rejection auditable.
 5. Preserve meaningful requirements history.
-6. Keep live model evaluation optional.
+6. Keep live model model-call testing optional.
 
 ## Implemented File Tree
 
@@ -18,22 +18,22 @@ asec/
   cli.py
   models.py
   pm.py
-  prompt_eval.py
+  prompt_checks.py
   prompts.py
   requirements.py
   requirements_history.py
-  schema.sql
-  evals/
+  storage/schema.sql
+  tests/model_calls/fixtures/
     pm_runner.py
     pm_scoring.py
-evals/
+tests/model_calls/fixtures/
   pm/
     README.md
     fixtures/
 tests/
   fixtures/
-  test_cli.py
-  test_pm_evals.py
+  tests/interfaces/test_requirements_cli.py
+  tests/model_calls/test_pm_model_calls.py
   test_pm_prompt.py
   test_requirements.py
 ```
@@ -65,15 +65,15 @@ tests/
 3. Answer interview turns.
 4. Apply answers to known checklist fields.
 
-`asec/prompt_eval.py`
+`tests/prompt_contracts/checks.py`
 
 1. Validate PM prompt markers.
 2. Validate PM output shape.
 
-`asec/evals/pm_runner.py` and `asec/evals/pm_scoring.py`
+`tests/model_calls/pm_runner.py` and `tests/model_calls/pm_scoring.py`
 
 1. Load fixtures.
-2. Run static, replay, and live-capable eval modes.
+2. Run static, replay, and live-capable model-call test modes.
 3. Score PM JSON outputs.
 
 ## Build Order Used
@@ -83,7 +83,7 @@ tests/
 3. Add PM interview turns.
 4. Add deterministic question generation.
 5. Add PM prompt contract.
-6. Add PM eval fixtures.
+6. Add PM model-call test fixtures.
 7. Add answer-to-requirements mapping.
 8. Add approval records.
 9. Add requirements history.
@@ -95,11 +95,11 @@ Run:
 
 ```bash
 python -m pytest
-python -m asec eval pm static
+.venv/bin/pytest tests/model_calls/test_*_model_calls.py
 ```
 
 ## Follow-Up Work
 
 1. Add prompt schema artifact references.
-2. Add more PM eval fixtures after Phase 2 artifacts exist.
+2. Add more PM model-call test fixtures after Phase 2 artifacts exist.
 3. Add optional requirements package export for human review.

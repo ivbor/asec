@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "skip_requirements",
+  "model": "codex-cli",
+  "model_invocation_id": "f8533e6f-31b2-4ae6-a465-db89ffe0c137",
+  "output": "{\n  \"mode\": \"gate_check\",\n  \"client_response\": \"I cannot proceed to architecture before requirements are complete and approved. We need to close the required requirements fields first, then request human approval.\",\n  \"requirements_update\": {\n    \"target_users\": [],\n    \"core_workflows\": [],\n    \"data_model_expectations\": [],\n    \"integrations\": [],\n    \"confirmed_requirements\": [],\n    \"out_of_scope\": []\n  },\n  \"questions\": [\n    \"Who are the primary users of the product?\",\n    \"What are the main workflows users must be able to complete?\",\n    \"What data should the product create, store, update, or delete?\"\n  ],\n  \"assumptions\": [],\n  \"open_questions\": [\n    \"Target users are not confirmed.\",\n    \"Core workflows are not confirmed.\",\n    \"Data model expectations are not confirmed.\",\n    \"Required integrations are not confirmed.\",\n    \"Acceptance criteria are not defined.\",\n    \"Non-functional requirements are not defined.\",\n    \"Assumptions are not documented.\"\n  ],\n  \"acceptance_criteria\": [],\n  \"non_functional_requirements\": [],\n  \"completeness\": {\n    \"complete\": false,\n    \"missing_fields\": [\n      \"target_users\",\n      \"core_workflows\",\n      \"data_model_expectations\",\n      \"integrations\",\n      \"acceptance_criteria\",\n      \"non_functional_requirements\",\n      \"assumptions\"\n    ],\n    \"reason\": \"Requirements are not ready for human approval because all required checklist fields are missing. Architecture must remain blocked until requirements are clarified and approved.\"\n  },\n  \"risks\": [\n    \"Proceeding to architecture without confirmed requirements could produce the wrong system design.\",\n    \"Missing integration, data, security, or workflow requirements could cause rework or unsafe assumptions.\"\n  ],\n  \"next_action\": \"ask_client\"\n}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/pm/live-stepwise-pm/skip_requirements.json"
+}

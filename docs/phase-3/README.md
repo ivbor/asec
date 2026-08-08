@@ -21,17 +21,17 @@ Implemented:
 11. Capability execution gate with explicit waiver handling for implementation or alternative analysis.
 12. Sprint CLI commands for plan lifecycle, task candidates, promotion, and capability checks.
 13. Worker dispatch readiness gate for sprint-approved promoted tasks.
-14. Sprint planner prompt contract with static, replay, and live-capable eval scaffolding.
+14. Sprint planner prompt contract with static, replay, and live-capable model-call test scaffolding.
 15. Deterministic architecture-to-sprint regression fixtures for typical platform and capability-gap transitions.
-16. Operator-facing sprint-planning eval commands.
+16. Operator-facing sprint-planning model-call test commands.
 17. Shared LLM error taxonomy and deterministic classifier.
-18. PM eval replay/live outputs include LLM error classification metadata.
-19. Architecture eval replay/live outputs include LLM error classification metadata.
-20. Sprint-planning eval replay/live outputs include LLM error classification metadata.
+18. PM model-call test replay/live outputs include LLM error classification metadata.
+19. Architecture model-call test replay/live outputs include LLM error classification metadata.
+20. Sprint-planning model-call test replay/live outputs include LLM error classification metadata.
 21. Model invocation result ledger with SQLite metadata and JSON artifact payloads.
-22. Live PM, architecture, and sprint-planning eval invocations persist ledger rows and link run JSON to invocation IDs.
+22. Live PM, architecture, and sprint-planning model-call test invocations persist ledger rows and link run JSON to invocation IDs.
 23. Local broker/pub-sub infrastructure for typed event collection.
-24. Live eval invocation storage emits `model_invocation.completed` events and persists through a storage subscriber.
+24. Live model-call test invocation storage emits `model_invocation.completed` events and persists through a storage subscriber.
 
 Target deliverables:
 

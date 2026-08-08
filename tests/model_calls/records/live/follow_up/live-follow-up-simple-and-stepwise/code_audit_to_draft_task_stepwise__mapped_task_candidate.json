@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task_stepwise::mapped_task_candidate",
+  "model": "codex-cli",
+  "model_invocation_id": "ea861dbb-ecff-4aad-995e-5808fad11a29",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Refactor worker result validation in asec/workers.py\",\"goal\":\"Reduce maintainability risk by splitting growing worker result validation logic into clearer bounded units without changing existing behavior.\",\"owner_role\":\"platform\",\"owned_paths\":[\"asec/workers.py\",\"tests/test_workers.py\"],\"acceptance_criteria\":[\"worker result validation behavior remains covered\"],\"test_expectations\":[\"pytest tests/test_workers.py\"],\"dependencies\":[],\"required_capabilities\":[\"pytest\"],\"risk_notes\":[\"Audit evidence identifies a maintainability concern in asec/workers.py but does not name the exact function or symbol.\",\"Refactor must preserve validation semantics and avoid unrelated worker execution behavior changes.\"],\"operator_rationale\":\"Medium-severity maintainability finding from audit-1 indicates worker result validation is growing around one function. Operator mapping supplies ownership, test expectations, acceptance criteria, owner role, and required capability for a bounded follow-up task.\"}],\"proposal_review\":{\"ready_for_operator\":true,\"missing_information\":[],\"risks\":[\"Symbol-level audit evidence is still sparse, so the task should remain limited to worker result validation and its tests.\"]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-follow-up-simple-and-stepwise/code_audit_to_draft_task_stepwise__mapped_task_candidate.json"
+}

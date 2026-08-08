@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task",
+  "model": "codex-cli",
+  "model_invocation_id": "c9b96d9d-fc34-4327-9331-bc6aaaf92d99",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Refactor worker result validation for maintainability\",\"goal\":\"Reduce maintainability risk in worker result validation by extracting cohesive validation helpers from the growing validation function in asec/workers.py without changing validation behavior.\",\"owner_role\":\"unassigned\",\"owned_paths\":[\"asec/workers.py\"],\"acceptance_criteria\":[\"Worker result validation behavior remains unchanged.\",\"Validation logic in asec/workers.py is split into bounded, named units with clear responsibilities.\",\"No unrelated worker execution behavior is modified.\"],\"test_expectations\":[\"Run existing worker validation tests if present.\",\"Add or update focused tests for worker result validation only if current coverage is insufficient to protect the refactor.\"],\"dependencies\":[],\"required_capabilities\":[\"python\",\"code_refactoring\",\"test_execution\"],\"risk_notes\":[\"Source audit finding is sparse and does not identify the exact function, current test coverage, or desired abstraction boundary.\",\"Refactor should be behavior-preserving and avoid broad worker lifecycle changes.\"],\"operator_rationale\":\"The audit identified medium maintainability risk from worker result validation growing around one function in asec/workers.py. A bounded refactor proposal is appropriate for operator review before creating implementation work.\"}],\"proposal_review\":{\"ready_for_operator\":false,\"missing_information\":[\"Exact validation function or symbols involved are not provided.\",\"Current test coverage for worker result validation is unknown.\",\"Owner role mapping was not provided.\"],\"risks\":[\"Sparse audit evidence may lead to scope expansion unless the operator or planner constrains the target symbols before task creation.\"]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-stepwise-follow-up-fixed/code_audit_to_draft_task.json"
+}

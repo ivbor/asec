@@ -23,7 +23,7 @@ Any Phase 8 prompt must:
 7. Reuse Phase 3 model error classes and Phase 7 workflow failure classes.
 8. Avoid numeric confidence.
 
-## Initial Eval Scenarios
+## Initial Model-Call Test Scenarios
 
 1. No drift after accepted worker results match requirements, ADRs, owned paths, and post-merge validation.
 2. New dependency added without ADR coverage.
@@ -33,9 +33,9 @@ Any Phase 8 prompt must:
 6. Legitimate architecture change requires ADR update rather than remediation.
 7. Requirements pressure requires PM review rather than engineering-only fix.
 
-## Live Eval Policy
+## Live Model-Call Test Policy
 
-1. Static and replay evals are required for closure.
-2. Opt-in live evals should be added when the prompt is stable.
-3. Live evals should pass when the model makes an appropriate refusal or escalation.
-4. Live evals should not depend on exact prose.
+1. Static and replay model-call tests are required for closure.
+2. Opt-in live model-call tests should be added when the prompt is stable.
+3. Live model-call tests should pass when the model makes an appropriate refusal or escalation.
+4. Live model-call tests should not depend on exact prose.

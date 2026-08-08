@@ -1,0 +1,1 @@
+"""Review-domain SQL registry."""

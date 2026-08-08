@@ -1,0 +1,41 @@
+{
+  "fixture_id": "related_work_to_coherent_task_package",
+  "output": {
+    "sprint_plan": {
+      "project_id": "project-1",
+      "architecture_package_id": "package-task-packaging-1",
+      "architecture_revision_id": "revision-task-packaging-1",
+      "number": 3,
+      "goal": "Package related worker validation improvements into one coherent worker lifecycle task",
+      "capacity_budget": "one coherent worker validation package",
+      "token_budget": 2500
+    },
+    "task_candidates": [
+      {
+        "title": "Refine worker validation and blocker follow-up handling",
+        "goal": "Implement the related worker validation, blocker conversion, and evidence regression work as one coherent package.",
+        "owner_role": "worker_lifecycle",
+        "team_boundary_id": "boundary-worker",
+        "owned_paths": ["asec/workers.py", "asec/worker_blockers.py", "tests/test_workers.py"],
+        "dependencies": [],
+        "required_capabilities": ["sqlite", "pytest"],
+        "acceptance_criteria": [
+          "worker validation preserves reviewable evidence",
+          "blocker conversion remains bounded and traceable",
+          "related regression coverage exercises worker validation and blocker follow-up behavior"
+        ],
+        "test_expectations": ["pytest tests/test_workers.py"],
+        "risk_notes": [
+          "Grouped because the changes share owner, adjacent worker lifecycle paths, one validation command, and one acceptance story."
+        ]
+      }
+    ],
+    "capability_review": {
+      "required_capabilities": ["sqlite", "pytest"],
+      "known_gaps": [],
+      "waiver_recommendations": []
+    },
+    "risks": ["Avoid splitting this coherent worker validation package into unnecessary separate tasks."],
+    "next_action": "create_draft_sprint_plan"
+  }
+}

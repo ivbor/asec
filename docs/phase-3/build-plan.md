@@ -21,23 +21,23 @@ This plan records the implemented Phase 3 sprint planning and worker readiness s
 asec/
   architecture_versions.py
   events.py
-  evals/invocation_storage.py
-  evals/sprint_planning_runner.py
-  evals/sprint_planning_scoring.py
-  model_errors.py
-  model_invocations.py
+  tests/model_calls/fixtures/invocation_storage.py
+  tests/model_calls/fixtures/sprint_planning_runner.py
+  tests/model_calls/fixtures/sprint_planning_scoring.py
+  model_clients/errors.py
+  model_clients/invocations.py
   sprint_plans.py
   sprint_tasks.py
   capability_reports.py
   models.py
   cli.py
-  schema.sql
+  storage/schema.sql
 tests/
   test_architecture_versions.py
   test_events.py
   test_model_errors.py
   test_model_invocations.py
-  test_sprint_planning_evals.py
+  tests/model_calls/test_sprint_planning_model_calls.py
   test_sprint_plans.py
   test_sprint_tasks.py
   test_capability_reports.py
@@ -152,33 +152,33 @@ Phase 3 should introduce deterministic LLM error classes:
 | `malformed_output` | Content could not be parsed as required JSON or envelope | yes | reformulate_task |
 | `schema_invalid` | Parsed content failed deterministic output schema or model validation | no | reformulate_task |
 | `policy_blocked` | Provider refused or blocked the request | no | ask_human |
-| `quality_regression` | Structurally valid output failed deterministic eval expectations | no | reformulate_task |
+| `quality_regression` | Structurally valid output failed deterministic model-call test expectations | no | reformulate_task |
 | `unknown_model_error` | Failure did not match a known class | no | ask_human |
 
 ## LLM Error Implementation Plan
 
-1. Add `asec/model_errors.py`.
+1. Add `asec/model_clients/errors.py`.
    - Define `MODEL_ERROR_CLASSES`.
    - Define `ModelErrorClassification`.
    - Implement `classify_model_response(response, validation=None, score=None)`.
    - Map classes to `retryable` and `resolution_strategy`.
    - Done.
 
-2. Extend model/eval result records.
+2. Extend model/model-call test result records.
    - Keep `ModelResponse` provider-neutral.
-   - Add optional `error_class`, `retryable`, and `resolution_strategy` fields to eval output JSON.
+   - Add optional `error_class`, `retryable`, and `resolution_strategy` fields to model-call test output JSON.
    - Preserve raw `exit_code`, `stderr`, `model`, and `token_usage`.
-   - Done for PM eval replay/live outputs.
-   - Done for architecture eval replay/live outputs.
-   - Done for sprint-planning eval replay/live outputs.
+   - Done for PM model-call test replay/live outputs.
+   - Done for architecture model-call test replay/live outputs.
+   - Done for sprint-planning model-call test replay/live outputs.
 
 3. Classify current exposed model paths.
-   - PM eval live runs. Done.
-   - PM eval replay runs. Done.
-   - Architecture eval live runs. Done.
-   - Architecture eval replay runs. Done.
-   - Sprint-planning eval live runs. Done.
-   - Sprint-planning eval replay runs. Done.
+   - PM model-call test live runs. Done.
+   - PM model-call test replay runs. Done.
+   - Architecture model-call test live runs. Done.
+   - Architecture model-call test replay runs. Done.
+   - Sprint-planning model-call test live runs. Done.
+   - Sprint-planning model-call test replay runs. Done.
    - Replay scoring paths when output is malformed, schema-invalid, or quality-regressed. Done.
 
 4. Add deterministic tests.
@@ -189,7 +189,7 @@ Phase 3 should introduce deterministic LLM error classes:
    - empty content maps to `empty_output`.
    - invalid JSON maps to `malformed_output`.
    - parseable JSON that fails schema/model validation maps to `schema_invalid`.
-   - valid schema that fails eval expectations maps to `quality_regression`.
+   - valid schema that fails model-call test expectations maps to `quality_regression`.
    - unknown nonzero failures map to `unknown_model_error`.
 
 5. Update documentation.
@@ -208,10 +208,10 @@ Phase 3 should introduce deterministic LLM error classes:
    - Record audit events when invocations are stored.
    - Done.
 
-8. Integrate live eval storage.
-   - PM live evals persist model invocation rows. Done.
-   - Architecture live evals persist model invocation rows. Done.
-   - Sprint-planning live evals persist model invocation rows. Done.
+8. Integrate live model-call test storage.
+   - PM live model-call tests persist model invocation rows. Done.
+   - Architecture live model-call tests persist model invocation rows. Done.
+   - Sprint-planning live model-call tests persist model invocation rows. Done.
    - Run JSON records link to `model_invocation_id`. Done.
 
 9. Add broker/pub-sub collection.
@@ -219,7 +219,7 @@ Phase 3 should introduce deterministic LLM error classes:
    - The SQLite/artifact ledger should become a persistence sink subscriber.
    - Local broker abstraction with topic and wildcard subscriptions. Done.
    - Storage subscriber integration. Done.
-   - Live eval invocation producers emit `model_invocation.completed`. Done.
+   - Live model-call test invocation producers emit `model_invocation.completed`. Done.
 
 ## Module Responsibilities
 
@@ -253,16 +253,16 @@ Phase 3 should introduce deterministic LLM error classes:
 
 Add `sprint` command group. Done.
 
-`asec/model_invocations.py`
+`asec/model_clients/invocations.py`
 
 1. Persist model invocation metadata in SQLite. Done.
 2. Store prompt, output, and stderr payloads as artifacts. Done.
 3. Support query filters for role and error class. Done.
 4. Record audit events for stored invocations. Done.
 
-`asec/evals/invocation_storage.py`
+`asec/model_clients/invocation_events.py`
 
-1. Build `model_invocation.completed` events for eval model calls. Done.
+1. Build `model_invocation.completed` events for model-call test model calls. Done.
 2. Persist invocation events through `ModelInvocationStorageSubscriber`. Done.
 3. Preserve run JSON links to stored invocation IDs. Done.
 
@@ -287,15 +287,15 @@ Add `sprint` command group. Done.
 10. Add capability execution gate with waiver handling. Done.
 11. Add CLI commands. Done.
 12. Add worker dispatch readiness gate. Done.
-13. Add sprint-planner prompt contract and deterministic architecture-to-sprint eval fixtures. Done.
-14. Add operator-facing sprint-planning eval commands. Done.
+13. Add sprint-planner prompt contract and deterministic architecture-to-sprint model-call test fixtures. Done.
+14. Add operator-facing sprint-planning model-call test commands. Done.
 15. Add LLM-specific error taxonomy and classifier. Done.
-16. Integrate LLM error classification into PM, architecture, and sprint-planning eval outputs.
-    - PM eval output integration. Done.
-    - Architecture eval output integration. Done.
-    - Sprint-planning eval output integration. Done.
+16. Integrate LLM error classification into PM, architecture, and sprint-planning model-call test outputs.
+    - PM model-call test output integration. Done.
+    - Architecture model-call test output integration. Done.
+    - Sprint-planning model-call test output integration. Done.
 17. Add model invocation result ledger with SQLite metadata and artifact payloads. Done.
-18. Integrate live eval model invocation storage. Done.
+18. Integrate live model-call test model invocation storage. Done.
 19. Add broker/pub-sub event collection infrastructure for model invocations. Done.
 20. Refactor model invocation storage behind a broker subscriber. Done.
 21. Add docs and tests.
@@ -318,15 +318,15 @@ python -m pytest --cov=asec --cov-report=term-missing
 4. Sprint approval creates audit and approval records.
 5. Capability gaps are inspectable before dispatch.
 6. Worker dispatch remains blocked without sprint approval. Done.
-7. Sprint-planner prompt changes are checked by static and replay evals. Done.
+7. Sprint-planner prompt changes are checked by static and replay model-call tests. Done.
 8. Model/LLM failures have a shared monitoring-ready taxonomy. Done.
-9. Model/LLM classifications are exposed in PM eval replay/live outputs. Done.
-10. Model/LLM classifications are exposed in architecture eval replay/live outputs. Done.
-11. Model/LLM classifications are exposed in sprint-planning eval replay/live outputs. Done.
+9. Model/LLM classifications are exposed in PM model-call test replay/live outputs. Done.
+10. Model/LLM classifications are exposed in architecture model-call test replay/live outputs. Done.
+11. Model/LLM classifications are exposed in sprint-planning model-call test replay/live outputs. Done.
 12. Model invocation results can be persisted as queryable metadata plus prompt/output/stderr artifacts. Done.
-13. Live eval model invocations are persisted and linked from run JSON. Done.
+13. Live model-call test model invocations are persisted and linked from run JSON. Done.
 14. Local broker/pub-sub infrastructure can deliver invocation events to subscribers. Done.
-15. Live eval invocation collection emits broker events and persists through a storage subscriber. Done.
+15. Live model-call test invocation collection emits broker events and persists through a storage subscriber. Done.
 16. Phase 1 -> Phase 2 -> Phase 3 integration tests verify requirements, architecture, sprint planning, capability readiness, approval, and task promotion continuity. Done.
 17. Invocation and LLM error handling integration tests use the in-process broker path without an external broker client. Done.
 

@@ -17,7 +17,7 @@ Core Phase 1 implementation questions are resolved for the deterministic slice.
    - Proposed default: add export after Phase 2 architecture artifacts define their input package.
 
 2. Should semantic completeness checks use a model?
-   - Proposed default: defer until deterministic checks and replay evals are stable.
+   - Proposed default: defer until deterministic checks and replay model-call tests are stable.
 
 3. How much human approval context should be required?
    - Proposed default: keep current actor/reason/metadata records until architecture and sprint approvals need richer review packages.

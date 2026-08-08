@@ -2,6 +2,8 @@
 
 This document tracks missing pieces before Phase 8 implementation.
 
+Status: deferred into V2. See `docs/v2/roadmap.md`.
+
 ## Existing Baseline
 
 | Area | Current State | Phase 8 Need |
@@ -22,12 +24,12 @@ This document tracks missing pieces before Phase 8 implementation.
 | No trigger policy | Reviews may run too often or too late | Start with manual trigger plus threshold after multiple substantial accepted changes |
 | No deterministic evidence collector | Model review would depend on ad hoc context | Collect changed files, dependency changes, schema changes, boundary pressure, recurring failures, and linked ADR/requirement refs before LLM review |
 | No ADR alignment helper | Architecture drift remains vague | Add deterministic checks for changed paths, affected ADR refs, new dependencies, and boundary mismatches |
-| No lifecycle semantic drift evals | Requirement-to-implementation meaning can degrade while local tests pass | Add replay fixtures that traverse requirements, architecture, sprint plan, worker result, review, and merge outcome |
+| No lifecycle semantic drift model-call tests | Requirement-to-implementation meaning can degrade while local tests pass | Add replay fixtures that traverse requirements, architecture, sprint plan, worker result, review, and merge outcome |
 | No drift remediation proposal helper | Findings would not become actionable | Generate draft follow-up proposals for operator review using Phase 6 follow-up patterns |
 | No Phase 8 CLI surface | Operator cannot inspect or trigger drift reviews | Add create/show/list and propose-remediation commands |
-| No drift prompt/eval coverage | Model-assisted review would be unverified | Add engineering-lead drift review prompt section, static/replay/live evals, and deterministic scoring |
+| No drift prompt/model-call test coverage | Model-assisted review would be unverified | Add engineering-lead drift review prompt section, static/replay/live model-call tests, and deterministic scoring |
 
-## Missing Prompt/Eval Infrastructure
+## Missing Prompt/Model-Call Test Infrastructure
 
 Prompts may be introduced for:
 
@@ -40,4 +42,4 @@ Each model-assisted prompt must have deterministic fixtures, replay tests, optio
 
 ## Build Readiness
 
-Phase 8 is ready to begin. The previous phases now provide enough persisted lifecycle evidence to review drift across requirements, architecture, planning, implementation, review, and merge outcomes.
+Phase 8 drift work has enough persisted lifecycle evidence to begin, but it should not be the next implementation focus. V2 should first implement faster worker subloops so drift review observes realistic accumulated work instead of tiny top-level task churn.

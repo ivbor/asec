@@ -13,7 +13,7 @@ These questions should be resolved while implementing review, merge, and failure
 3. Does operator acceptance mean merge approval?
    - Proposed default: no. Operator acceptance means the worker result is accepted for consideration; merge readiness still checks repository integration conditions.
 
-4. Which task states can enter merge-readiness evaluation?
+4. Which task states can enter merge-readiness model-call testing?
    - Proposed default: accepted worker runs for tasks in `merged` or accepted-equivalent state, depending on existing lifecycle naming.
 
 5. Should merge readiness execute merge commands?

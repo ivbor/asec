@@ -33,7 +33,7 @@ Production prompts should be versioned, tested, tied to role contracts, and eval
 5. Add escalation behavior for missing requirements, missing tools, failed tests, and scope conflicts.
 6. Add acceptance criteria for each role's output.
 7. Add prompt version identifiers.
-8. Add evaluation cases and expected outputs.
+8. Add model-call testing cases and expected outputs.
 9. Separate "thinking process requested from the agent" from "artifact required for the system."
 10. Remove assumptions that a repo contains only specific files unless the workflow stage guarantees that structure.
 
@@ -45,6 +45,6 @@ During Phase 0 and Phase 1, these prompts can inform:
 2. State transition names.
 3. Review artifacts.
 4. Required question/answer loops.
-5. Prompt evaluation fixtures.
+5. Prompt model-call testing fixtures.
 
 The PM prompt has been promoted to a tested draft. The remaining prompts should not yet be used as autonomous execution prompts without approval gates, tests, and audit logging.

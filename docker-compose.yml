@@ -1,0 +1,83 @@
+services:
+  asec:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - /home/ivbor/.nvm/versions/node/v24.18.0:/opt/node:ro
+      - pip-cache:/root/.cache/pip
+    environment:
+      ASEC_BROKER_URL: redis://broker:6379/0
+      ASEC_DATABASE_URL: postgresql://asec:asec@postgres:5432/asec
+      CODEX_HOME: /workspace/.asec/container-codex-home
+      ASEC_LOG_CHANNEL: asec.runtime.logs
+      ASEC_LOG_FILE: /workspace/.asec/runtime/server.log
+      ASEC_DEV_CONTAINER: "1"
+      PATH: /opt/node/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      broker:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      logging:
+        condition: service_started
+    command:
+      - sh
+      - -lc
+      - python -m pip install -e '.[dev,postgres]' && python -m asec server status || true && tail -f /dev/null
+
+  broker:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - broker-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: asec
+      POSTGRES_PASSWORD: asec
+      POSTGRES_DB: asec
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U asec -d asec"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  logging:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - runtime-logs:/var/log/asec
+    environment:
+      ASEC_BROKER_URL: redis://broker:6379/0
+      ASEC_LOG_CHANNEL: asec.runtime.logs
+      ASEC_LOG_FILE: /var/log/asec/runtime.log
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      broker:
+        condition: service_started
+    command: ["python", "-m", "asec.monitoring.logging_service"]
+
+volumes:
+  broker-data:
+  postgres-data:
+  runtime-logs:
+  pip-cache:

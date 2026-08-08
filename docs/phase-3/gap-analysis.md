@@ -17,20 +17,20 @@ This document tracks missing pieces before Phase 3 implementation.
 | Gap | Impact | Proposed Default |
 | --- | --- | --- |
 | No architecture versioning | Implemented with package revision records, project-local versions, approval links, requirements history links, and supersession references | Link sprint plans to revisions |
-| No LLM-specific error taxonomy | Implemented with `asec/model_errors.py` and deterministic classifier tests | Reuse these classes in later phases unless a new tested failure mode appears |
-| LLM-specific error classification is not integrated into all eval outputs | Implemented for PM, architecture, and sprint-planning replay/live eval outputs | Reuse classifier output in future model-output paths |
+| No LLM-specific error taxonomy | Implemented with `asec/model_clients/errors.py` and deterministic classifier tests | Reuse these classes in later phases unless a new tested failure mode appears |
+| LLM-specific error classification is not integrated into all model-call test outputs | Implemented for PM, architecture, and sprint-planning replay/live model-call test outputs | Reuse classifier output in future model-output paths |
 | No model invocation result ledger | Implemented with SQLite metadata rows plus JSON artifacts for prompt, output, and stderr payloads | Reuse the ledger for future persisted workflow model calls |
-| Live eval model calls are not stored in the invocation ledger | Implemented for PM, architecture, and sprint-planning live evals | Use broker-backed storage for future model invocation producers |
+| Live model-call test model calls are not stored in the invocation ledger | Implemented for PM, architecture, and sprint-planning live model-call tests | Use broker-backed storage for future model invocation producers |
 | No broker/pub-sub collection path for model invocation events | Implemented with local broker abstraction, `model_invocation.completed` events, and a SQLite/artifact storage subscriber | Add external broker adapters only when cross-process collection is needed |
-| No deterministic Phase 3 infrastructure gap remains | Phase 3 deterministic sprint planning, worker readiness path, eval-output error reporting, live eval invocation storage, broker infrastructure, and invocation event emission are implemented | Phase 3 is closed |
+| No deterministic Phase 3 infrastructure gap remains | Phase 3 deterministic sprint planning, worker readiness path, model-call test-output error reporting, live model-call test invocation storage, broker infrastructure, and invocation event emission are implemented | Phase 3 is closed |
 
-## Missing Prompt/Eval Infrastructure
+## Missing Prompt/Model-Call Test Infrastructure
 
 | Gap | Impact | Proposed Default |
 | --- | --- | --- |
-| Sprint planner prompt is undefined | Implemented with `prompts/sprint_planner.md` and a static contract check | Keep prompt changes gated by evals |
+| Sprint planner prompt is undefined | Implemented with `prompts/sprint_planner.md` and a static contract check | Keep prompt changes gated by model-call tests |
 | No sprint planner fixtures | Implemented with static/replay fixtures for approved architecture to sprint-plan transitions | Add more fixtures only when new transition types appear |
-| No operator-facing sprint-planning eval command | Implemented with `asec eval sprint-planning static/replay/live` | Use static and replay modes for deterministic checks |
+| No operator-facing sprint-planning model-call test command | Implemented with `.venv/bin/pytest tests/model_calls/test_*_model_calls.py` | Use static and replay modes for deterministic checks |
 
 ## Build Readiness
 
@@ -39,6 +39,6 @@ Phase 3 is closed. It provides deterministic sprint plan persistence, task valid
 Deferred/non-blocking work:
 
 1. More sprint-planning replay fixtures only when new architecture-to-sprint transition types appear.
-2. Optional live sprint-planning eval smoke runs when intentionally sampling current model behavior.
+2. Optional live sprint-planning model-call test smoke runs when intentionally sampling current model behavior.
 3. External broker adapters only when cross-process workers need event collection.
 4. Full lifecycle semantic drift checks belong to Phase 8, after implementation, review, and feedback loops exist.

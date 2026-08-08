@@ -32,39 +32,49 @@ These questions should be resolved while implementing supervised worker executio
 
 9. Should review findings create follow-up tasks automatically?
    - Proposed default: create proposed follow-up task candidates, not active tasks, unless the operator approves.
+   - Decision: agents may create or refine draft candidates/proposals inside their role boundary, but only the operator can promote them into executable queued tasks.
+
+10. Who owns executable task queue admission after parallel dispatch exists?
+   - Decision: the operator owns queue admission. PM, architect, sprint planner, engineering lead, failure triage, and reconciliation may feed the queue through draft candidates or proposals according to role, but promotion to `ready` remains operator-approved.
+
+11. How should workers escalate missing scope, missing tools, or broken tools?
+   - Decision: workers submit a structured `blocker_report` inside the worker result. The report can include a suggested draft task candidate, but the engineering lead or operator must explicitly convert it into a linked draft candidate and the operator must still promote it before execution.
+
+12. How should engineering lead distinguish unrelated tasks from duplicate or related blocker chains?
+   - Decision: give engineering lead a compact related-work packet, not the whole project state. Include source task lineage, sibling worker runs, existing blocker reports, proposed/draft/promoted candidates with overlapping owned paths, blocker type, required capabilities, and current task status. Engineering lead may classify relationships and propose consolidation, supersession, retry, or separate handling, but operator promotion remains the queue gate until that responsibility is explicitly moved.
 
 ## Code Audits
 
-10. When should engineering-lead code audits trigger?
+13. When should engineering-lead code audits trigger?
    - Proposed default: after a configurable number of accepted worker runs, large changed-file count, large diff size, cross-ownership changes, phase close, or manual operator request.
 
-11. Should code audits inspect the full repo?
+14. Should code audits inspect the full repo?
    - Proposed default: no by default. Use changed files since last audit plus dependency neighbors and ownership areas.
 
-12. Should audit findings block new worker runs?
+15. Should audit findings block new worker runs?
    - Proposed default: only for high-severity findings or operator-approved freeze conditions.
 
-13. Should audits include single-use abstractions and dead-code candidates?
+16. Should audits include single-use abstractions and dead-code candidates?
    - Decision direction: yes, but findings should be recommendations until backed by tests and operator approval.
 
 ## Model Use
 
-14. Is model-assisted worker planning required in the first Phase 6 slice?
+17. Is model-assisted worker planning required in the first Phase 6 slice?
    - Proposed default: no. Implement deterministic run/result records first.
 
-15. Should engineering-lead review be model-assisted?
+18. Should engineering-lead review be model-assisted?
    - Proposed default: optional after deterministic review package shape exists.
 
-16. How are worker/review model errors handled?
+19. How are worker/review model errors handled?
    - Proposed default: reuse Phase 3 error classes. Add new classes only with tests and docs in the same pass.
 
 ## Boundaries
 
-17. Can a worker modify files outside task `owned_paths`?
+20. Can a worker modify files outside task `owned_paths`?
    - Proposed default: no. Existing ownership checks remain mandatory.
 
-18. Can a worker waive missing capabilities?
+21. Can a worker waive missing capabilities?
    - Proposed default: no. Missing-capability waivers require explicit operator approval and must follow existing waiver semantics.
 
-19. Can worker execution use raw search without code intelligence?
+22. Can worker execution use raw search without code intelligence?
    - Proposed default: only with an explicit code-intelligence waiver already supported by Phase 5.

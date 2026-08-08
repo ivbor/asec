@@ -1,0 +1,13 @@
+{
+  "error_class": "schema_invalid",
+  "error_reason": "model output failed deterministic schema or model validation",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task_stepwise::sparse_audit_proposal",
+  "model": "codex-cli",
+  "model_invocation_id": "390043c3-b595-4d13-b591-69d36f6477bd",
+  "output": "{\n  \"follow_up_task_proposals\": [\n    {\n      \"source_type\": \"code_audit\",\n      \"source_id\": \"audit-1\",\n      \"project_id\": \"project-1\",\n      \"sprint_plan_id\": \"plan-1\",\n      \"title\": \"Refactor worker result validation boundaries\",\n      \"goal\": \"Assess and, if justified, split growing worker result validation logic in asec/workers.py into clearer maintainable units without changing validation behavior.\",\n      \"owner_role\": \"\",\n      \"owned_paths\": [\n        \"asec/workers.py\"\n      ],\n      \"acceptance_criteria\": [\n        \"Worker result validation behavior remains unchanged.\",\n        \"Validation logic in asec/workers.py is organized into smaller, purpose-specific units where this reduces maintainability risk.\",\n        \"No unrelated worker orchestration behavior is changed.\"\n      ],\n      \"test_expectations\": [],\n      \"dependencies\": [],\n      \"required_capabilities\": [],\n      \"risk_notes\": [\n        \"Audit evidence is sparse and does not identify the exact function, current test coverage, or ownership boundary.\",\n        \"Refactor could accidentally alter worker result acceptance behavior if tests are missing or incomplete.\"\n      ],\n      \"operator_rationale\": \"Code audit audit-1 reported a medium-severity maintainability issue: worker result validation is growing around one function in asec/workers.py.\"\n    }\n  ],\n  \"proposal_review\": {\n    \"ready_for_operator\": false,\n    \"missing_information\": [\n      \"Exact function or symbol responsible for the maintainability concern.\",\n      \"Confirmed owner role for asec/workers.py.\",\n      \"Allowed owned paths beyond asec/workers.py, if tests or helper modules must be touched.\",\n      \"Required test files or expected test commands.\",\n      \"Required capabilities for the worker assigned to this follow-up.\"\n    ],\n    \"risks\": [\n      \"The proposed scope may be too broad without symbol-level evidence.\",\n      \"Acceptance criteria cannot be fully verified until test expectations are supplied.\"\n    ]\n  },\n  \"next_action\": \"operator_review_follow_up_proposals\"\n}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-stepwise-follow-up/code_audit_to_draft_task_stepwise__sparse_audit_proposal.json"
+}

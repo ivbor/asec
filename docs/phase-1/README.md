@@ -17,12 +17,12 @@ Implemented:
 7. Requirements history with before/after field values and approval status transitions.
 8. Approval records and artifacts for requirements decisions.
 9. CLI commands for PM turns, requirements checks, approvals, and history.
-10. PM prompt `pm-v1` static contract evaluation.
+10. PM prompt `pm-v1` static contract model-call testing.
 
 Deferred Phase 1+ work:
 
 1. Richer prompt input/output schema artifact references.
-2. Live model evaluation gates.
+2. Live model model-call testing gates.
 3. Additional PM fixtures after architecture and sprint artifacts exist.
 
 Documents:

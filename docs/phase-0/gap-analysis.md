@@ -22,7 +22,7 @@ This document tracks Phase 0 decisions, implemented infrastructure, and deferred
 | AST stubbing | Deferred until the system can manage larger repositories |
 | Embeddings | Deferred with schema placeholders retained |
 | Worker questions | MVP may ask operator directly; later route through lead/engineering-lead reconciliation and human approval |
-| Arbitrary `eval` | Not allowed; use typed tool/plugin interfaces |
+| Arbitrary `model-call test` | Not allowed; use typed tool/plugin interfaces |
 | Default command approvals | Read-only inspection, git status/diff/log, configured tests, and writes inside owned workspaces can run without approval |
 | Risky tool approvals | Dependency installs, network access, credential access, and deployment require approval; deployment automation is not in MVP |
 | Secrets | Raw secrets are never exposed to agents; approved adapters receive scoped credentials |
@@ -63,7 +63,7 @@ This document tracks Phase 0 decisions, implemented infrastructure, and deferred
 | Review schema | Implemented with verdicts, findings, required changes, and reviewed tests | Build review package generation from worker outputs |
 | Failure taxonomy | Implemented as failure records | Add routing actions: retry, split, reformulate, substitute, remove, ask-human |
 | Rollback policy | Documented but not automated | Generate rollback task options for merges |
-| Prompt hardening | PM prompt promoted to `pm-v1` draft with static evals | Harden remaining role prompts after Phase 0-1 work |
+| Prompt hardening | PM prompt promoted to `pm-v1` draft with static model-call tests | Harden remaining role prompts after Phase 0-1 work |
 
 ## Phase 0 Build Status
 

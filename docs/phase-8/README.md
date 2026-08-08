@@ -4,9 +4,11 @@ Phase 8 introduces architecture drift review and full lifecycle semantic drift c
 
 ## Current Status
 
-Phase 8 is planned.
+Phase 8 is planned but deferred into the V2 roadmap.
 
-Phase 7 is closed with deterministic merge readiness, failure triage, reconciliation proposals, post-merge validation records, CLI coverage, integration tests, and opt-in live model checks.
+The pragmatic MVP is considered complete: workers can execute supervised repository changes, review and merge gates exist, and runtime evidence is persisted. The remaining issue is speed and loop shape, not basic capability.
+
+Architecture drift review should now be implemented as part of V2 after worker subloops and task packaging are improved.
 
 ## Phase 8 Goal
 
@@ -18,11 +20,11 @@ Detect implementation drift before it becomes systemic by comparing accepted cha
 2. Trigger policy for scheduled reviews and reviews after multiple substantial changes.
 3. Deterministic drift evidence collector for dependencies, boundaries, schema changes, changed files, and accepted work summaries.
 4. ADR and architecture alignment checks.
-5. Full lifecycle semantic drift evals from requirements to architecture, sprint plan, worker result, review, and merge outcome.
+5. Full lifecycle semantic drift model-call tests from requirements to architecture, sprint plan, worker result, review, and merge outcome.
 6. Engineering-lead prompt support for drift review.
 7. Remediation proposal helper that creates draft follow-up work, not active tasks.
 8. CLI commands to create, inspect, list, and propose remediation from drift reviews.
-9. Static, replay, deterministic integration, and opt-in live eval coverage for drift review.
+9. Static, replay, deterministic integration, and opt-in live model-call test coverage for drift review.
 10. Phase 8 docs and error-handling rules that reuse existing model, tool, and workflow failure classes.
 
 ## Documents
@@ -32,9 +34,9 @@ Detect implementation drift before it becomes systemic by comparing accepted cha
 3. `open-questions.md` records decisions needed before and during implementation.
 4. `risk-register.md` lists drift-review risks and guardrails.
 5. `implementation-slice.md` proposes the smallest useful Phase 8 build.
-6. `prompt-seeds.md` records prompt and eval needs.
+6. `prompt-seeds.md` records prompt and model-call test needs.
 7. `build-plan.md` defines proposed modules, storage, lifecycle, tests, and build order.
 
 ## Recommended Next Step
 
-Start with drift review records and deterministic evidence collection before adding model-assisted drift judgment.
+Follow `docs/v2/roadmap.md`. Start with worker subloops before implementing drift review records and deterministic evidence collection.

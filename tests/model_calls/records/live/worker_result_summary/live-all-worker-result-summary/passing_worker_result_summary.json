@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "passing_worker_result_summary",
+  "model": "codex-cli",
+  "model_invocation_id": "e8033c3d-c175-4186-8676-445de3db54b8",
+  "output": "{\n  \"result_summary\": {\n    \"worker_run_id\": \"worker-run-1\",\n    \"task_id\": \"task-worker-1\",\n    \"summary\": \"Worker submitted a reviewable result package validating worker result packages before review.\",\n    \"changed_files\": [\n      \"asec/workers.py\",\n      \"tests/test_workers.py\"\n    ],\n    \"tests_run\": [\n      \"pytest tests/test_workers.py\"\n    ],\n    \"test_status\": \"passed\",\n    \"failures\": [],\n    \"acceptance_criteria_coverage\": [\n      \"worker result packages reject missing review evidence\"\n    ],\n    \"unresolved_questions\": []\n  },\n  \"evidence_summary\": {\n    \"tool_request_ids\": [\n      \"tool-request-1\"\n    ],\n    \"facts\": [\n      \"tool-request-1 succeeded and reported updated worker result validation and tests.\",\n      \"The worker result references changed files, passing tests, and acceptance-criteria coverage.\"\n    ],\n    \"missing_evidence\": [],\n    \"operator_attention_required\": []\n  },\n  \"review_readiness\": {\n    \"ready_for_engineering_lead_review\": true,\n    \"reason\": \"The submitted result includes tool traceability, changed files, a passing required test, acceptance coverage, and no unresolved questions.\"\n  },\n  \"next_action\": \"engineering_lead_review\"\n}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/worker_result_summary/live-all-worker-result-summary/passing_worker_result_summary.json"
+}

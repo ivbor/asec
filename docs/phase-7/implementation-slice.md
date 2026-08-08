@@ -23,7 +23,7 @@ Create auditable merge-readiness and failure-triage records for reviewed worker 
 13. Add failure-report CLI commands. Done for explicit create/show/list and deterministic merge-readiness triage.
 14. Add reconciliation CLI command. Done for `propose`.
 15. Add post-merge validation CLI commands. Done for create/show/list.
-16. Add deterministic eval prompt only after schemas are stable. Done for merge-readiness review and failure-triage review.
+16. Add deterministic model-call test prompt only after schemas are stable. Done for merge-readiness review and failure-triage review.
 
 ## Minimal CLI Commands
 

@@ -125,4 +125,4 @@ Phase 1 writes:
 1. Audit events.
 2. Approval records.
 3. Requirements history artifacts.
-4. PM eval outputs when live or replay evals are run.
+4. PM model-call test outputs when live or replay model-call tests are run.

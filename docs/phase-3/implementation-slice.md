@@ -22,7 +22,7 @@ Create auditable sprint plans from approved architecture without starting autono
 8. Add capability readiness report. Done.
 9. Add sprint approval through approval ledger. Done.
 10. Add CLI commands for sprint plan and approval inspection. Done.
-11. Add sprint-planner prompt contract and deterministic architecture-to-sprint eval fixtures. Done.
+11. Add sprint-planner prompt contract and deterministic architecture-to-sprint model-call test fixtures. Done.
 
 ## Minimal CLI Commands
 

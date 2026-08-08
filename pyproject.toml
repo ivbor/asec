@@ -8,13 +8,16 @@ dependencies = []
 
 [project.optional-dependencies]
 workflow = ["langgraph"]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 dev = [
     "pytest>=8",
     "pytest-cov>=7",
 ]
 
 [project.scripts]
-asec = "asec.cli:main"
+asec = "asec.interfaces.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -26,6 +29,10 @@ include = ["asec*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = [
+    "--strict-config",
+    "--strict-markers",
+]
 
 [tool.coverage.run]
 source = ["asec"]
@@ -35,4 +42,4 @@ omit = [
 
 [tool.coverage.report]
 show_missing = true
-skip_covered = false
+skip_covered = true

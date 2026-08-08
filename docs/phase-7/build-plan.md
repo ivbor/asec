@@ -152,8 +152,8 @@ Remaining:
 7. Add post-merge validation records. Done.
 8. Add CLI commands for merge readiness, failure reports, reconciliation proposals, and post-merge validation. Done.
 9. Add integration tests across accepted worker run, merge-readiness gate, failure report, and reconciliation proposal. Done.
-10. Add prompt/eval support for model-assisted merge review and failure triage only after deterministic coverage is stable. Done.
-11. Add opt-in real Codex CLI live model tests for Phase 7 merge-readiness, failure-triage, and end-to-end eval chains. Done.
+10. Add prompt/model-call test support for model-assisted merge review and failure triage only after deterministic coverage is stable. Done.
+11. Add opt-in real Codex CLI live model tests for Phase 7 merge-readiness, failure-triage, and end-to-end model-call test chains. Done.
 
 ## Acceptance Criteria
 
@@ -162,3 +162,4 @@ Remaining:
 3. Merge conflicts or blocked readiness create explicit remediation proposals.
 4. Post-merge validation evidence is recorded.
 5. Phase 7 does not bypass Phase 3 model errors, Phase 4 tool evidence, Phase 5 ownership/context, or Phase 6 review/operator decisions.
+6. Failure triage and reconciliation should reuse the Phase 6 compact related-work packet so repeated transport failures, pre-blocker ownership stops, and structured blocker reports can be grouped without overcrowding model context.

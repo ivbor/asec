@@ -18,7 +18,7 @@ This document tracks missing pieces before Phase 7 implementation.
 
 | Gap | Impact | Proposed Default |
 | --- | --- | --- |
-| No merge-readiness record | Implemented with `merge_readiness_checks` linked to worker runs, result artifacts, engineering reviews, and operator decisions | Extend with deterministic gate evaluation |
+| No merge-readiness record | Implemented with `merge_readiness_checks` linked to worker runs, result artifacts, engineering reviews, and operator decisions | Extend with deterministic gate model-call testing |
 | No deterministic merge gate | Implemented for review verdict, operator decision, worker status, worker-result test evidence, owned paths, tool failures, and explicit conflict paths | Extend with git-backed conflict simulation if needed |
 | No operational failure taxonomy | Implemented with Phase 7 failure classes, source types, severities, and deterministic merge-readiness triage rules | Extend only when new workflow failures appear |
 | No failure report artifact | Implemented with `failure_reports` records and `failure_report` artifacts linked to tasks, worker runs, merge-readiness checks, evidence refs, and recommended actions | Extend with deterministic triage helper |
@@ -26,9 +26,9 @@ This document tracks missing pieces before Phase 7 implementation.
 | No post-merge validation record | Implemented with `post_merge_validations` records and `post_merge_validation` artifacts for ready merge checks | Extend with CLI and failure-report generation for failed validations |
 | No Phase 7 CLI surface | Implemented deterministic merge-readiness create/show/list, failure-report create/triage/show/list, reconciliation propose, and post-merge validation create/show/list commands | Extend only if new Phase 7 records are added |
 | No end-to-end deterministic Phase 7 integration test | Implemented ready post-merge validation and conflict triage/reconciliation integration coverage | Extend only when new Phase 7 branches are added |
-| No merge/review eval prompt | Model-assisted triage would be untested | Implemented merge-readiness review and failure-triage prompt/eval coverage |
+| No merge/review model-call test prompt | Model-assisted triage would be untested | Implemented merge-readiness review and failure-triage prompt/model-call test coverage |
 
-## Missing Prompt/Eval Infrastructure
+## Missing Prompt/Model-Call Test Infrastructure
 
 Prompts may be introduced for:
 
@@ -40,4 +40,4 @@ Each model-assisted prompt must have deterministic fixtures, replay tests, live 
 
 ## Build Readiness
 
-Phase 7 deterministic records, gates, CLI commands, integration tests, and model-assisted review evals are implemented.
+Phase 7 deterministic records, gates, CLI commands, integration tests, and model-assisted review model-call tests are implemented.

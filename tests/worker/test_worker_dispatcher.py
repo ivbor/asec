@@ -1,0 +1,1422 @@
+import json
+import subprocess
+from pathlib import Path
+
+from asec.monitoring.artifacts import read_artifact
+from asec.monitoring.audit import list_events
+from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
+from asec.tools.locks import acquire_lock, list_locks
+from asec.model_clients.base import ModelRequest, ModelResponse
+from asec.model_clients.invocations import get_model_invocation_result
+from asec.control.models import ProjectCreate, TaskCreate
+from asec.worker.models import WorkerRunCreate
+from asec.control.projects import create_project
+from asec.review.quality_benchmarks import regression_coverage_command_text
+from asec.control.states import transition_task
+from asec.control.tasks import create_task
+from asec.control.tasks import get_task
+from asec.tracing import list_trace_events
+from asec.worker.worker_dispatcher import dispatch_parallel_workers, get_sprint_worker_run, list_sprint_worker_runs
+from asec.worker.worker_subloops import (
+    complete_worker_subloop,
+    create_worker_subloop,
+    get_worker_subloop,
+    list_worker_attempts,
+    record_worker_attempt,
+    update_worker_attempt_review,
+)
+from asec.worker.team_specs import (
+    DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
+    DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
+    WorkerTeamTaskSpec,
+)
+from asec.worker.worker_teams import (
+    complete_worker_team_task,
+    create_worker_team,
+    create_worker_team_tasks,
+    list_worker_team_tasks,
+    list_worker_teams,
+    start_worker_team_task,
+    worker_team_task_plan,
+)
+from asec.worker.workers import create_worker_run, get_worker_run
+
+
+class PromptEditingClient:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        path = payload["task"]["owned_paths"][0].rstrip("/") + "/module.py"
+        root = Path(request.working_directory or self.root)
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(
+            f"VALUE = {payload['task']['title']!r}\n",
+            encoding="utf-8",
+        )
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "worker_result": {
+                        "tests_run": [regression_coverage_command_text()],
+                        "test_status": "passed",
+                        "failures": [],
+                        "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                        "notes": "done",
+                    }
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class PromptToolRequestClient:
+    def __init__(self) -> None:
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        path = payload["task"]["owned_paths"][0].rstrip("/") + "/module.py"
+        if len(self.requests) > 1:
+            return ModelResponse(
+                content=json.dumps(
+                    {
+                        "tool_execution_requests": [],
+                        "worker_result": {
+                            "tests_run": [regression_coverage_command_text()],
+                            "test_status": "passed",
+                            "failures": [],
+                            "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                            "notes": "tool execution complete",
+                        },
+                    }
+                ),
+                exit_code=0,
+                model="fake-worker",
+            )
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "tool_execution_requests": [
+                        {
+                            "tool_name": "write_file",
+                            "arguments": {"path": path, "content": f"VALUE = {payload['task']['title']!r}\n"},
+                            "working_directory": ".",
+                        }
+                    ],
+                    "worker_result": {
+                        "tests_run": [],
+                        "test_status": "not_run",
+                        "failures": [],
+                        "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                        "notes": "requested tool execution",
+                    },
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class RetryThenPassClient:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        path = payload["task"]["owned_paths"][0].rstrip("/") + "/module.py"
+        if len(self.requests) == 1:
+            (self.root / path).write_text("VALUE = 'needs-review'\n", encoding="utf-8")
+            return ModelResponse(
+                content=json.dumps(
+                    {
+                        "worker_result": {
+                            "tests_run": [],
+                            "test_status": "not_run",
+                            "failures": [],
+                            "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                            "notes": "first attempt missed regression evidence",
+                        }
+                    }
+                ),
+                exit_code=0,
+                model="fake-worker",
+            )
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "worker_result": {
+                        "tests_run": [regression_coverage_command_text()],
+                        "test_status": "passed",
+                        "failures": [],
+                        "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                        "notes": "retry added benchmark evidence",
+                    }
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class AlwaysIncompleteClient:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        path = payload["task"]["owned_paths"][0].rstrip("/") + "/module.py"
+        (self.root / path).write_text(f"VALUE = 'attempt-{len(self.requests)}'\n", encoding="utf-8")
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "worker_result": {
+                        "tests_run": [],
+                        "test_status": "not_run",
+                        "failures": [],
+                        "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
+                        "notes": "changed code without regression evidence",
+                    }
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class StructuredBlockerClient:
+    def __init__(self) -> None:
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "worker_result": {
+                        "changed_files": [],
+                        "tests_run": [],
+                        "test_status": "blocked",
+                        "failures": ["missing owned path"],
+                        "acceptance_criteria_coverage": [],
+                        "blocker_report": {
+                            "blocker_type": "missing_owned_path",
+                            "blocked_on": "pkg/generated.py",
+                            "evidence": ["the internal task requires a generated module outside owned paths"],
+                            "why_worker_cannot_continue": "writing that module would exceed approved scope",
+                            "recommended_repair": "extend owned paths before retrying this team task",
+                            "suggested_task_candidate": {
+                                "title": "Authorize generated module path",
+                                "goal": "Allow the team task to create the generated module.",
+                                "owner_role": payload["task"]["owner_role"],
+                                "owned_paths": ["pkg", "pkg/generated.py"],
+                                "acceptance_criteria": ["generated module path is authorized"],
+                            },
+                        },
+                    }
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class DecompositionClient:
+    def __init__(self, content: dict | str) -> None:
+        self.content = content
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        content = self.content if isinstance(self.content, str) else json.dumps(self.content)
+        return ModelResponse(content=content, exit_code=0, model="fake-team-lead")
+
+
+class QueuedDecompositionClient:
+    def __init__(self, contents: list[dict | str]) -> None:
+        self.contents = list(contents)
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        if not self.contents:
+            raise AssertionError("unexpected decomposition request")
+        content = self.contents.pop(0)
+        payload = content if isinstance(content, str) else json.dumps(content)
+        return ModelResponse(content=payload, exit_code=0, model="fake-team-lead")
+
+
+class PromptDecompositionClient:
+    def __init__(self) -> None:
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        payload = json.loads(request.prompt)
+        parent = payload["parent_task"]
+        criteria = parent["acceptance_criteria"] or [parent["goal"]]
+        key = "team_packages" if "team_packages" in payload.get("output_contract", {}) else "internal_tasks"
+        items = [
+            {
+                "title": parent["title"] if len(criteria) == 1 else f"{parent['title']} [{index}/{len(criteria)}]",
+                "goal": f"Implement this worker-team package: {criterion}",
+                "owned_paths": parent["owned_paths"],
+                "acceptance_criteria": [criterion],
+                "test_expectations": parent["test_expectations"],
+                "assigned_role": parent["owner_role"],
+                "team_lead_role": "team_lead",
+                "estimated_reads": min(len(parent["owned_paths"]), DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK),
+                "estimated_writes": min(len(parent["owned_paths"]), DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK),
+                "split_reason": "Split by acceptance criterion within worker read/write budget.",
+                "parallel_group": "acceptance-criteria",
+                "estimated_worker_slices": 1,
+                "max_estimated_reads_per_worker": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
+                "max_estimated_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
+                "integration_notes": ["Integrates through package acceptance evidence."],
+                "coordination_risks": ["Preserve parent task acceptance criteria."],
+            }
+            for index, criterion in enumerate(criteria, start=1)
+        ]
+        for item in items:
+            if key == "team_packages":
+                item.pop("assigned_role", None)
+            else:
+                item.pop("team_lead_role", None)
+        return ModelResponse(
+            content=json.dumps({key: items, "rationale": "Split by acceptance criteria."}),
+            exit_code=0,
+            model="fake-team-lead",
+        )
+
+
+def test_worker_team_task_plan_includes_no_change_deliverable_guidance():
+    plan = worker_team_task_plan(
+        {
+            "id": "team-task-1",
+            "sequence": 1,
+            "title": "Verify CLI test fix",
+            "goal": "Run focused and file-level CLI tests without changing files.",
+            "owned_paths": ["tests/interfaces/test_worker_cli.py"],
+            "acceptance_criteria": ["focused and file-level tests pass"],
+            "test_expectations": [".venv/bin/python -m pytest tests/interfaces/test_worker_cli.py -q"],
+        },
+        parent_plan={"summary": "Fix worker-review CLI test fixture."},
+    )
+
+    assert "deliverable_guidance" in plan
+    assert "analysis_report" in plan["deliverable_guidance"]["no_file_change_types"]
+    assert "no_change_decision" in plan["deliverable_guidance"]["no_file_change_types"]
+    assert any("verification-only" in rule for rule in plan["deliverable_guidance"]["rules"])
+
+
+def test_worker_team_task_plan_includes_effort_budget():
+    plan = worker_team_task_plan(
+        {
+            "id": "team-task-1",
+            "sequence": 1,
+            "title": "Extract CLI parser",
+            "goal": "Move parser setup into a focused module.",
+            "owned_paths": ["asec/cli.py", "tests/interfaces/test_worker_cli.py"],
+            "acceptance_criteria": ["parser setup is extracted"],
+            "test_expectations": ["pytest tests/interfaces/test_worker_cli.py -q"],
+            "metadata": {
+                "estimated_reads": 3,
+                "estimated_writes": 2,
+                "split_reason": "Parser setup is one cohesive slice.",
+                "parallel_group": "cli-refactor",
+            },
+        },
+        parent_plan={"summary": "Refactor large CLI file."},
+    )
+
+    assert plan["worker_effort_budget"]["estimated_reads"] == 3
+    assert plan["worker_effort_budget"]["estimated_writes"] == 2
+    assert plan["worker_effort_budget"]["max_reads"] == DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK
+    assert plan["worker_effort_budget"]["max_writes"] == DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK
+    assert plan["worker_effort_budget"]["split_reason"] == "Parser setup is one cohesive slice."
+
+
+def test_dispatch_parallel_workers_runs_non_overlapping_ready_tasks(conn, config):
+    _copy_worker_prompt(config)
+    task_one = _ready_task(conn, config, "pkg_one", "Task one")
+    task_two = _ready_task(conn, config, "pkg_two", "Task two")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_one, task_two],
+        max_workers=2,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == [task_one, task_two]
+    assert result.sprint_worker_run_id is not None
+    assert result.skipped_tasks == []
+    assert [task_result.task_id for task_result in result.task_results] == [task_one, task_two]
+    assert [task_result.changed_files for task_result in result.task_results] == [
+        ["pkg_one/module.py"],
+        ["pkg_two/module.py"],
+    ]
+    assert get_task(conn, task_one)["status"] == "needs_review"
+    assert get_task(conn, task_two)["status"] == "needs_review"
+    assert [get_worker_run(conn, task_result.worker_run_id)["status"] for task_result in result.task_results] == [
+        "reviewed",
+        "reviewed",
+    ]
+    assert [task_result.worker_subloop_status for task_result in result.task_results] == [
+        "succeeded",
+        "succeeded",
+    ], [task_result.error for task_result in result.task_results]
+    assert all(task_result.worker_subloop_id for task_result in result.task_results)
+    event_types = [event["event_type"] for event in list_events(conn, limit=100)]
+    assert "worker_dispatch.started" in event_types
+    assert "worker_dispatch.completed" in event_types
+    assert "sprint_worker_run.started" in event_types
+    assert "sprint_worker_run.completed" in event_types
+    assert list_locks(conn) == []
+    sprint_run = get_sprint_worker_run(conn, result.sprint_worker_run_id)
+    assert sprint_run["status"] == "completed"
+    assert sprint_run["selected_task_ids"] == [task_one, task_two]
+    assert sprint_run["task_results"][0]["task_id"] == task_one
+    assert sprint_run["task_results"][1]["task_id"] == task_two
+    assert sprint_run["task_results"][0]["worker_subloop_status"] == "succeeded"
+    assert sprint_run["max_workers"] == 2
+    assert [item["id"] for item in list_sprint_worker_runs(conn, project_id=sprint_run["project_id"])] == [
+        result.sprint_worker_run_id
+    ]
+
+
+def test_dispatch_parallel_workers_uses_enforced_tool_loop_by_default(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=PromptToolRequestClient,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+    )
+
+    assert result.selected_task_ids == [task_id]
+    assert result.task_results[0].changed_files == ["pkg/module.py"]
+    assert result.task_results[0].failures == []
+    run = get_worker_run(conn, result.task_results[0].worker_run_id)
+    assert len(run["tool_request_ids"]) == 1
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "VALUE = 'Task one'\n"
+
+
+def test_dispatch_parallel_workers_runs_child_retry_subloop(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    client = RetryThenPassClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: client,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == [task_id]
+    assert result.task_results[0].worker_subloop_status == "succeeded"
+    assert result.task_results[0].worker_subloop_id is not None
+    assert len(result.task_results[0].review_ids) == 2
+    assert len(client.requests) == 2
+    assert "subloop_retry" in client.requests[1].prompt
+    assert get_worker_subloop(conn, result.task_results[0].worker_subloop_id)["status"] == "succeeded"
+    node_sources = [
+        event["source"]
+        for event in list_trace_events(conn, event_type="node.started")
+        if event["source"].startswith("worker_team_task.")
+    ]
+    assert node_sources == [
+        "worker_team_task.prepare_team_task",
+        "worker_team_task.execute_worker_subloop",
+        "worker_team_task.record_team_result",
+    ]
+    sprint_run = get_sprint_worker_run(conn, result.sprint_worker_run_id)
+    assert sprint_run["task_results"][0]["worker_subloop_status"] == "succeeded"
+    assert sprint_run["task_results"][0]["review_ids"] == result.task_results[0].review_ids
+
+
+def test_dispatch_parallel_workers_runs_one_worker_team_slice_per_tick(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Task one",
+        acceptance_criteria=["first slice is done", "second slice is done"],
+    )
+    client = PromptEditingClient(config.root)
+
+    first = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: client,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert first.task_results[0].worker_team_id is not None
+    assert first.task_results[0].worker_team_task_id is not None
+    assert first.task_results[0].worker_subloop_status == "succeeded"
+    assert get_task(conn, task_id)["status"] == "ready"
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert len(teams) == 1
+    assert teams[0]["status"] == "running"
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert [item["status"] for item in team_tasks] == ["succeeded", "pending"]
+    first_payload = json.loads(client.requests[0].prompt)
+    assert first_payload["task"]["acceptance_criteria"] == ["first slice is done"]
+    assert first_payload["parent_task"]["acceptance_criteria"] == ["first slice is done", "second slice is done"]
+
+    second = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: client,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert second.task_results[0].worker_team_id == teams[0]["id"]
+    assert get_task(conn, task_id)["status"] == "needs_review"
+    completed_team = list_worker_teams(conn, task_id=task_id)[0]
+    assert completed_team["status"] == "succeeded"
+    assert completed_team["metadata"]["final_result_status"] == "succeeded"
+    assert completed_team["metadata"]["final_result_ref"]
+    assert [item["status"] for item in list_worker_team_tasks(conn, teams[0]["id"])] == ["succeeded", "succeeded"]
+    second_payload = json.loads(client.requests[1].prompt)
+    assert second_payload["task"]["acceptance_criteria"] == ["second slice is done"]
+
+
+def test_dispatch_parallel_workers_uses_model_assisted_team_decomposition(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["extract parser wiring", "extract handlers"],
+    )
+    team_lead = DecompositionClient(
+        {
+            "internal_tasks": [
+                {
+                    "title": "Extract parser wiring",
+                    "goal": "Move only parser registration into a focused module.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["extract parser wiring"],
+                    "test_expectations": ["pytest tests/test_worker_dispatcher.py"],
+                    "assigned_role": "cli_refactor_worker",
+                },
+                {
+                    "title": "Extract handlers",
+                    "goal": "Move only handlers after parser wiring is stable.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["extract handlers"],
+                    "dependencies": ["Extract parser wiring"],
+                    "assigned_role": "cli_refactor_worker",
+                },
+            ]
+        }
+    )
+    worker = PromptEditingClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: worker,
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert len(team_lead.requests) == 1
+    assert teams[0]["metadata"]["decomposition_source"] == "model"
+    invocation_id = teams[0]["metadata"]["decomposition_model_invocation_id"]
+    invocation = get_model_invocation_result(conn, invocation_id)
+    assert invocation["role"] == "team_lead"
+    assert invocation["error_class"] == "none"
+    invocation_trace = list_trace_events(conn, model_invocation_id=invocation_id)
+    assert [event["event_type"] for event in invocation_trace] == [
+        "model.invocation.requested",
+        "model.invocation.started",
+        "model.invocation.finished",
+    ]
+    assert {event["source"] for event in invocation_trace} == {"model.team_lead"}
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert [item["title"] for item in team_tasks] == ["Extract parser wiring", "Extract handlers"]
+    assert team_tasks[0]["metadata"]["estimated_reads"] == 1
+    assert team_tasks[0]["metadata"]["estimated_writes"] == 1
+    assert team_tasks[0]["metadata"]["split_reason"] == "within worker read/write budget"
+    assert team_tasks[0]["status"] == "succeeded"
+    assert team_tasks[1]["status"] == "pending"
+    assert result.task_results[0].worker_team_task_id == team_tasks[0]["id"]
+    prompt_payload = json.loads(worker.requests[0].prompt)
+    assert prompt_payload["task"]["title"] == "Extract parser wiring"
+    assert prompt_payload["task"]["acceptance_criteria"] == ["extract parser wiring"]
+    assert prompt_payload["plan"]["worker_effort_budget"]["estimated_reads"] == 1
+    assert prompt_payload["plan"]["worker_effort_budget"]["estimated_writes"] == 1
+
+    second = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: worker,
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert len(team_lead.requests) == 1
+    assert second.task_results[0].worker_team_id == teams[0]["id"]
+    assert second.task_results[0].worker_subloop_status == "succeeded"
+    updated_team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert [item["status"] for item in updated_team_tasks] == ["succeeded", "succeeded"]
+    completed_team = list_worker_teams(conn, task_id=task_id)[0]
+    assert completed_team["metadata"]["final_result_status"] == "succeeded"
+    assert completed_team["metadata"]["final_result_ref"]
+    second_prompt_payload = json.loads(worker.requests[1].prompt)
+    assert second_prompt_payload["task"]["title"] == "Extract handlers"
+    assert second_prompt_payload["task"]["acceptance_criteria"] == ["extract handlers"]
+
+
+def test_dispatch_parallel_workers_runs_independent_team_tasks_in_parallel(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["extract parser wiring", "extract command handlers"],
+    )
+    team_lead = QueuedDecompositionClient(
+        [
+            {
+                "team_packages": [
+                    {
+                        "title": "Extract parser wiring",
+                        "goal": "Move parser wiring into a focused module.",
+                        "owned_paths": ["pkg/parser"],
+                        "acceptance_criteria": ["extract parser wiring"],
+                        "team_lead_role": "cli_refactor_team_lead",
+                        "estimated_worker_slices": 2,
+                        "max_estimated_reads_per_worker": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
+                        "max_estimated_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
+                        "split_reason": "Parser wiring can be handled by one small team.",
+                        "integration_notes": ["Parser package must keep CLI registration behavior stable."],
+                        "coordination_risks": ["Parser and handler packages must preserve public CLI behavior."],
+                    },
+                    {
+                        "title": "Extract command handlers",
+                        "goal": "Move command handlers into a focused module.",
+                        "owned_paths": ["pkg/handlers"],
+                        "acceptance_criteria": ["extract command handlers"],
+                        "team_lead_role": "cli_refactor_team_lead",
+                        "estimated_worker_slices": 2,
+                        "max_estimated_reads_per_worker": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
+                        "max_estimated_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
+                        "split_reason": "Handler extraction is independent once CLI contract is preserved.",
+                        "integration_notes": ["Handler package must integrate with parser package through CLI tests."],
+                        "coordination_risks": ["Parser and handler packages must preserve public CLI behavior."],
+                    },
+                ],
+                "rationale": "Parser and handler paths can run in separate teams.",
+            },
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Move parser registration",
+                        "goal": "Move only parser registration into the parser package.",
+                        "owned_paths": ["pkg/parser"],
+                        "acceptance_criteria": ["extract parser wiring"],
+                        "assigned_role": "parser_worker",
+                        "estimated_reads": 2,
+                        "estimated_writes": 1,
+                        "split_reason": "One parser slice.",
+                    }
+                ]
+            },
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Move command handlers",
+                        "goal": "Move only command handlers into the handlers package.",
+                        "owned_paths": ["pkg/handlers"],
+                        "acceptance_criteria": ["extract command handlers"],
+                        "assigned_role": "handler_worker",
+                        "estimated_reads": 2,
+                        "estimated_writes": 1,
+                        "split_reason": "One handler slice.",
+                    }
+                ]
+            },
+        ]
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=2,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    teams = list_worker_teams(conn, task_id=task_id)
+    team_tasks = [list_worker_team_tasks(conn, team["id"])[0] for team in teams]
+    assert result.selected_task_ids == [task_id]
+    assert len(team_lead.requests) == 3
+    assert [json.loads(request.prompt)["output_contract"].keys() for request in team_lead.requests] == [
+        {"rationale", "shared_invariants", "integration_plan", "team_packages"},
+        {"internal_tasks"},
+        {"internal_tasks"},
+    ]
+    assert len(teams) == 2
+    assert len(result.task_results) == 2
+    assert [task_result.worker_subloop_status for task_result in result.task_results] == [
+        "succeeded",
+        "succeeded",
+    ], [task_result.error for task_result in result.task_results]
+    assert [task_result.worker_team_task_id for task_result in result.task_results] == [
+        team_tasks[0]["id"],
+        team_tasks[1]["id"],
+    ]
+    assert [item["status"] for item in team_tasks] == ["succeeded", "succeeded"]
+    node_sources = [
+        event["source"]
+        for event in list_trace_events(conn, event_type="node.started")
+        if event["source"].startswith("worker_team_task.")
+    ]
+    assert node_sources.count("worker_team_task.execute_worker_subloop") == 2
+    assert node_sources.count("worker_team_task.record_team_result") == 2
+    trace_events = list_trace_events(conn, task_id=task_id)
+    engineering_plan_traces = [
+        event
+        for event in trace_events
+        if event["source"] == "model.engineering_lead"
+        and event["metadata"].get("operation") == "engineering_team_plan"
+    ]
+    assert [event["event_type"] for event in engineering_plan_traces].count("model.invocation.requested") == 1
+    assert [event["event_type"] for event in engineering_plan_traces].count("model.invocation.started") == 1
+    assert [event["event_type"] for event in engineering_plan_traces].count("model.invocation.finished") == 1
+    assert len({event["model_invocation_id"] for event in engineering_plan_traces}) == 1
+    package_decomposition_traces = [
+        event
+        for event in trace_events
+        if event["source"] == "model.team_lead"
+        and event["metadata"].get("operation") == "worker_team_package_decomposition"
+    ]
+    assert [event["event_type"] for event in package_decomposition_traces].count("model.invocation.requested") == 2
+    assert [event["event_type"] for event in package_decomposition_traces].count("model.invocation.started") == 2
+    assert [event["event_type"] for event in package_decomposition_traces].count("model.invocation.finished") == 2
+    parallel_event_types = [event["event_type"] for event in trace_events if event["event_type"].startswith("parallel.")]
+    assert parallel_event_types.count("parallel.group.started") == 1
+    assert parallel_event_types.count("parallel.group.join.started") == 1
+    assert parallel_event_types.count("parallel.branch.started") == 2
+    assert parallel_event_types.count("parallel.branch.finished") == 2
+    assert parallel_event_types.count("parallel.group.join.finished") == 1
+    graph_run_ids = {event["graph_run_id"] for event in trace_events if event["event_type"].startswith("parallel.")}
+    assert len(graph_run_ids) == 1
+    assert [team["status"] for team in teams] == ["succeeded", "succeeded"]
+    assert [task["title"] for task in team_tasks] == [
+        "Move parser registration",
+        "Move command handlers",
+    ]
+    plan = conn.execute("SELECT * FROM engineering_team_plans WHERE task_id = ?", (task_id,)).fetchone()
+    assert plan["status"] == "succeeded"
+    plan_metadata = json.loads(plan["metadata"])
+    ledger = plan_metadata["coordination_ledger"]
+    assert ledger["parent_title"] == "Refactor package"
+    assert ledger["parent_objective"] == "Update pkg"
+    assert ledger["worker_sizing_budget"]["max_reads_per_worker_slice"] == DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK
+    assert ledger["worker_sizing_budget"]["max_writes_per_worker_slice"] == DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK
+    assert ledger["shared_invariants"] == ["Parser and handler packages must preserve public CLI behavior."]
+    assert [package["status"] for package in ledger["packages"]] == ["succeeded", "succeeded"]
+    assert {package["worker_team_id"] for package in ledger["packages"]} == {team["id"] for team in teams}
+    assert all(package["result_ref"] for package in ledger["packages"])
+    assert len(ledger["completed_evidence"]) == 2
+    assert ledger["unresolved_blockers"] == []
+    packages = conn.execute(
+        "SELECT title, status, worker_team_id, metadata FROM engineering_team_plan_packages WHERE engineering_team_plan_id = ? ORDER BY sequence",
+        (plan["id"],),
+    ).fetchall()
+    assert [package["status"] for package in packages] == ["succeeded", "succeeded"]
+    assert {package["worker_team_id"] for package in packages} == {team["id"] for team in teams}
+    first_package_metadata = json.loads(packages[0]["metadata"])
+    assert first_package_metadata["estimated_worker_slices"] == 2
+    assert first_package_metadata["split_reason"] == "Parser wiring can be handled by one small team."
+    assert [team["metadata"]["decomposition_source"] for team in teams] == ["model_package", "model_package"]
+    assert [task["metadata"]["package_title"] for task in team_tasks] == [
+        "Extract parser wiring",
+        "Extract command handlers",
+    ]
+    assert get_task(conn, task_id)["status"] == "needs_review"
+
+
+def test_dispatch_parallel_workers_fails_when_team_decomposition_is_invalid(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["first slice", "second slice"],
+    )
+    team_lead = DecompositionClient({"internal_tasks": [{"title": "Unsafe", "goal": "Edit elsewhere", "owned_paths": ["other"]}]})
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].worker_run_id is None
+    assert result.task_results[0].error is not None
+    assert "team lead decomposition failed validation" in result.task_results[0].error
+    assert list_worker_teams(conn, task_id=task_id) == []
+
+
+def test_dispatch_parallel_workers_rejects_oversized_team_decomposition_slice(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["split a broad implementation into bounded worker slices"],
+    )
+    team_lead = DecompositionClient(
+        {
+            "internal_tasks": [
+                {
+                    "title": "Oversized slice",
+                    "goal": "Touch too much code in one worker task.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["broad implementation is complete"],
+                    "estimated_reads": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK + 1,
+                    "estimated_writes": 1,
+                    "split_reason": "Still too broad.",
+                }
+            ]
+        }
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].worker_run_id is None
+    assert result.task_results[0].error is not None
+    assert "estimated_reads exceeds max_reads_per_worker" in result.task_results[0].error
+    assert list_worker_teams(conn, task_id=task_id) == []
+
+
+def test_dispatch_parallel_workers_fails_when_team_decomposition_has_forward_dependency(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["first slice", "second slice"],
+    )
+    team_lead = DecompositionClient(
+        {
+            "internal_tasks": [
+                {
+                    "title": "First slice",
+                    "goal": "Implement the first slice.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["first slice"],
+                    "dependencies": ["Second slice"],
+                },
+                {
+                    "title": "Second slice",
+                    "goal": "Implement the second slice.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["second slice"],
+                },
+            ]
+        }
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].worker_run_id is None
+    assert result.task_results[0].error is not None
+    assert "dependency must reference a prior internal task title" in result.task_results[0].error
+    assert list_worker_teams(conn, task_id=task_id) == []
+
+
+def test_dispatch_parallel_workers_consolidates_blocked_team_task_before_escalation(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Refactor package", acceptance_criteria=["blocked slice"])
+    team_lead = DecompositionClient(
+        {
+            "internal_tasks": [
+                {
+                    "title": "Blocked slice",
+                    "goal": "Attempt work that discovers a scoped blocker.",
+                    "owned_paths": ["pkg"],
+                    "acceptance_criteria": ["blocked slice"],
+                    "assigned_role": "cli_refactor_worker",
+                }
+            ]
+        }
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=StructuredBlockerClient,
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    team = list_worker_teams(conn, task_id=task_id)[0]
+    team_task = list_worker_team_tasks(conn, team["id"])[0]
+    subloop = get_worker_subloop(conn, result.task_results[0].worker_subloop_id)
+    consolidation = team["metadata"]["blocker_consolidation"]
+    artifact_row = conn.execute(
+        "SELECT content_ref FROM artifacts WHERE id = ?",
+        (consolidation["artifact_id"],),
+    ).fetchone()
+    payload = json.loads(read_artifact(config, artifact_row["content_ref"]))
+
+    assert result.task_results[0].worker_subloop_status == "blocked"
+    assert team["status"] == "blocked"
+    assert team_task["status"] == "blocked"
+    assert "missing owned path" in team_task["blocker"]
+    assert consolidation["status"] == "blocked"
+    assert consolidation["blocked_internal_task_ids"] == [team_task["id"]]
+    assert payload["blocked_internal_tasks"][0]["id"] == team_task["id"]
+    assert payload["blocked_internal_tasks"][0]["result_ref"] == team_task["result_ref"]
+    assert subloop["metadata"]["escalation"]["recommended_next_action"] == "worker_team_blocker_consolidation"
+    assert subloop["metadata"]["escalation"]["worker_team_blocker_consolidation_ref"] == consolidation["artifact_id"]
+
+
+def test_dispatch_parallel_workers_persists_failed_child_retry_subloop(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    client = AlwaysIncompleteClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: client,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    subloop_id = result.task_results[0].worker_subloop_id
+    assert subloop_id is not None
+    assert result.task_results[0].worker_subloop_status == "failed"
+    assert get_worker_subloop(conn, subloop_id)["status"] == "failed"
+    assert [attempt["status"] for attempt in list_worker_attempts(conn, subloop_id)] == [
+        "retry_requested",
+        "retry_requested",
+        "retry_requested",
+    ]
+
+
+def test_dispatch_parallel_workers_skips_overlapping_task_scope(conn, config):
+    _copy_worker_prompt(config)
+    task_one = _ready_task(conn, config, "pkg", "Task one")
+    task_two = _ready_task(conn, config, "pkg/sub", "Task two")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_one, task_two],
+        max_workers=2,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == [task_one]
+    assert [(task.task_id, task.reason) for task in result.skipped_tasks] == [
+        (task_two, "owned paths overlap with selected task")
+    ]
+    assert get_task(conn, task_one)["status"] == "needs_review"
+    assert get_task(conn, task_two)["status"] == "ready"
+
+
+def test_dispatch_parallel_workers_skips_locked_paths(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    acquire_lock(conn, "worker:path:pkg", "other-dispatcher")
+    conn.commit()
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == []
+    assert result.task_results == []
+    assert result.skipped_tasks[0].task_id == task_id
+    assert result.skipped_tasks[0].reason == "owned path is locked: pkg"
+    assert get_task(conn, task_id)["status"] == "ready"
+    sprint_run = get_sprint_worker_run(conn, result.sprint_worker_run_id)
+    assert sprint_run["status"] == "completed"
+    assert sprint_run["selected_task_ids"] == []
+    assert sprint_run["skipped_tasks"][0]["task_id"] == task_id
+
+
+def test_dispatch_parallel_workers_records_failed_sprint_worker_run(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+
+    def failing_factory():
+        raise RuntimeError("client unavailable")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=failing_factory,
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error == "RuntimeError: client unavailable"
+    sprint_run = get_sprint_worker_run(conn, result.sprint_worker_run_id)
+    assert sprint_run["status"] == "failed"
+    assert sprint_run["task_results"][0]["error"] == "RuntimeError: client unavailable"
+
+
+def test_sprint_worker_run_list_filters_and_validation(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+    sprint_run = get_sprint_worker_run(conn, result.sprint_worker_run_id)
+
+    assert [item["id"] for item in list_sprint_worker_runs(conn, status="completed")] == [
+        result.sprint_worker_run_id
+    ]
+    assert [item["id"] for item in list_sprint_worker_runs(conn, project_id=sprint_run["project_id"])] == [
+        result.sprint_worker_run_id
+    ]
+
+    try:
+        list_sprint_worker_runs(conn, status="unknown")
+    except ValueError as exc:
+        assert "invalid sprint worker run status" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+    try:
+        get_sprint_worker_run(conn, "missing")
+    except ValueError as exc:
+        assert "sprint worker run not found" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_dispatch_parallel_workers_skips_unmerged_dependencies(conn, config):
+    _copy_worker_prompt(config)
+    dependency = _ready_task(conn, config, "dep", "Dependency")
+    task_id = _ready_task(conn, config, "pkg", "Task one", dependencies=[dependency])
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == []
+    assert result.skipped_tasks[0].reason == f"dependency task is not merged: {dependency}"
+
+
+def test_dispatch_parallel_workers_ignores_lineage_source_task_dependencies(conn, config):
+    _copy_worker_prompt(config)
+    source_task_id = _ready_task(conn, config, "dep", "Source task")
+    task_id = _ready_task(conn, config, "pkg", "Task one", dependencies=[f"source_task:{source_task_id}"])
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == [task_id]
+    assert result.skipped_tasks == []
+    assert result.task_results[0].changed_files == ["pkg/module.py"]
+
+
+def test_dispatch_parallel_workers_can_use_git_worktree_isolation(conn, config):
+    _copy_worker_prompt(config)
+    _init_git_repo(config.root)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    _git(config.root, "add", ".")
+    _git(config.root, "commit", "-m", "baseline")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=True,
+        enforce_tool_loop=False,
+    )
+
+    assert result.selected_task_ids == [task_id]
+    assert result.task_results[0].changed_files == ["pkg/module.py"]
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "VALUE = 'Task one'\n"
+    assert list_locks(conn) == []
+
+
+def test_dispatch_does_not_mark_running_team_succeeded_when_no_internal_task_is_ready(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="First slice",
+                goal="Do first slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["first slice done"],
+            ),
+            WorkerTeamTaskSpec(
+                title="Second slice",
+                goal="Do second slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["second slice done"],
+                dependencies=["First slice"],
+            ),
+        ],
+    )
+    start_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0])
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error == "ValueError: worker team has a running internal task but no ready pending task"
+    team = list_worker_teams(conn, task_id=task_id)[0]
+    assert team["id"] == team_id
+    assert team["status"] == "running"
+    team_tasks = list_worker_team_tasks(conn, team_id)
+    assert [task["status"] for task in team_tasks] == ["running", "pending"]
+
+
+def test_dispatch_recovers_running_team_task_with_terminal_subloop(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    stale_team_id = create_worker_team(conn, config, task_id=task_id)
+    stale_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=stale_team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Verify stale slice",
+                goal="Verify stale slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["slice verified"],
+            )
+        ],
+    )
+    stale_subloop_id = create_worker_subloop(
+        conn,
+        config,
+        task_id=task_id,
+        metadata={"worker_team_id": stale_team_id, "worker_team_task_id": stale_task_ids[0]},
+    )
+    start_worker_team_task(conn, config, worker_team_task_id=stale_task_ids[0])
+    complete_worker_subloop(conn, config, worker_subloop_id=stale_subloop_id, status="failed")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    stale_team = next(team for team in teams if team["id"] == stale_team_id)
+    retry_team = next(team for team in teams if team["id"] != stale_team_id)
+    assert stale_team["status"] == "failed"
+    assert retry_team["status"] == "succeeded"
+    stale_task = list_worker_team_tasks(conn, stale_team_id)[0]
+    assert stale_task["status"] == "failed"
+    assert "Recovered stale running team task" in stale_task["blocker"]
+
+
+def test_dispatch_resumes_running_team_task_with_metadata_linked_subloop(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Resume slice",
+                goal="Resume interrupted slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["slice resumed"],
+            )
+        ],
+    )
+    subloop_id = create_worker_subloop(
+        conn,
+        config,
+        task_id=task_id,
+        metadata={"worker_team_id": team_id, "worker_team_task_id": team_task_ids[0]},
+    )
+    prior_run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
+    prior_attempt_id = record_worker_attempt(conn, config, worker_subloop_id=subloop_id, worker_run_id=prior_run_id)
+    update_worker_attempt_review(
+        conn,
+        config,
+        attempt_id=prior_attempt_id,
+        status="retry_requested",
+        critique="Provide passing test evidence.",
+        actor="team_lead",
+    )
+    start_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0])
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    assert result.task_results[0].worker_subloop_id == subloop_id
+    attempts = list_worker_attempts(conn, subloop_id)
+    assert [attempt["status"] for attempt in attempts] == ["retry_requested", "succeeded"]
+    team_task = list_worker_team_tasks(conn, team_id)[0]
+    assert team_task["worker_subloop_id"] == subloop_id
+    assert team_task["status"] == "succeeded"
+
+
+def test_dispatch_finalizes_stale_failed_team_and_creates_retry_team(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    stale_team_id = create_worker_team(conn, config, task_id=task_id)
+    stale_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=stale_team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Failed slice",
+                goal="Do first slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["first slice done"],
+            ),
+            WorkerTeamTaskSpec(
+                title="Dependent slice",
+                goal="Do second slice.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["second slice done"],
+                dependencies=["Failed slice"],
+            ),
+        ],
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=stale_task_ids[0],
+        status="failed",
+        blocker="local attempts exhausted",
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=PromptDecompositionClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    stale_team = next(team for team in teams if team["id"] == stale_team_id)
+    retry_team = next(team for team in teams if team["id"] != stale_team_id)
+    assert stale_team["status"] == "failed"
+    assert retry_team["status"] == "succeeded"
+    assert result.task_results[0].worker_team_id == retry_team["id"]
+    assert result.task_results[0].changed_files == ["pkg/module.py"]
+
+
+def _ready_task(
+    conn,
+    config,
+    owned_path: str,
+    title: str,
+    dependencies: list[str] | None = None,
+    acceptance_criteria: list[str] | None = None,
+) -> str:
+    root = config.root / owned_path
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "module.py").write_text("VALUE = None\n", encoding="utf-8")
+    project = conn.execute("SELECT id FROM projects LIMIT 1").fetchone()
+    if project is None:
+        project_id = create_project(conn, config, ProjectCreate("Dispatch Project", "Desc", str(config.root)))
+    else:
+        project_id = project["id"]
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title=title,
+            goal=f"Update {owned_path}",
+            owner_role="platform",
+            owned_paths=[owned_path],
+            dependencies=dependencies or [],
+            acceptance_criteria=acceptance_criteria or [f"{owned_path} is updated"],
+            test_expectations=[],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    conn.commit()
+    return task_id
+
+
+def _init_git_repo(root: Path) -> None:
+    _git(root, "init")
+    _git(root, "config", "user.email", "test@example.com")
+    _git(root, "config", "user.name", "Test User")
+
+
+def _git(root: Path, *args: str) -> None:
+    completed = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+
+
+def _copy_worker_prompt(config):
+    source_prompt = Path(__file__).resolve().parents[2] / "prompts" / "general_software_engineer.md"
+    (config.prompts_dir / "general_software_engineer.md").write_text(
+        source_prompt.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )

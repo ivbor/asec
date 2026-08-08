@@ -50,7 +50,7 @@ The PM output should be JSON with these top-level keys:
 10. `risks`
 11. `next_action`
 
-## Evaluation Strategy
+## Model-Call Testing Strategy
 
 Phase 1 does not evaluate live model quality yet. It evaluates:
 
@@ -69,7 +69,8 @@ It is registered as:
 1. role: `project_manager`
 2. version: `pm-v1`
 3. status: `draft`
-4. evaluation status: `static_passed`
+
+Prompt validation is handled by prompt-contract and model-call tests, not by runtime prompt registration.
 
 The current tests verify:
 

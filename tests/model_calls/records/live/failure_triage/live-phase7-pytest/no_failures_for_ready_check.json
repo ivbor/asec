@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "no_failures_for_ready_check",
+  "model": "codex-cli",
+  "model_invocation_id": "daa28b02-8244-41aa-a987-32cd7de2f32f",
+  "output": "{\"failure_triage_review\":{\"reviewer_role\":\"engineering_lead\",\"merge_readiness_check_id\":\"merge-check-ready\",\"project_id\":\"project-1\",\"task_id\":\"task-1\",\"worker_run_id\":\"worker-run-1\",\"verdict\":\"no_failures\",\"summary\":\"Merge-readiness check is ready with no blocking reasons. Conflict, ownership, test expectation, and tool failure checks all passed.\",\"findings\":[],\"risks\":[]},\"recommended_failure_reports\":[],\"reconciliation_review\":{\"needed\":false,\"conflict_paths\":[],\"reason\":\"\"},\"operator_review\":{\"attention_required\":[],\"safe_to_continue\":true},\"next_action\":\"record_failure_triage_review\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/failure_triage/live-phase7-pytest/no_failures_for_ready_check.json"
+}

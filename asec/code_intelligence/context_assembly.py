@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from typing import Any
 
-from asec.artifacts import now, write_artifact
-from asec.audit import record_event
-from asec.config import Config
+from asec.monitoring.artifacts import now, write_artifact
+from asec.monitoring.audit import record_event
+from asec.runtime.config import Config
 from asec.code_intelligence.codebase_map import (
     create_empty_codebase_map,
     list_code_dependency_edges,
@@ -15,6 +14,10 @@ from asec.code_intelligence.codebase_map import (
     list_code_symbols,
     list_codebase_maps,
 )
+from asec.code_intelligence.storage.repositories import code_intelligence as code_intelligence_repo
+from asec.code_intelligence.context_ranking import rank_context
+from asec.control.storage.repositories.tasks import get_task
+from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def assemble_task_context(
@@ -24,7 +27,7 @@ def assemble_task_context(
     *,
     actor: str = "operator",
 ) -> dict[str, Any]:
-    task = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    task = get_task(conn, task_id)
     if task is None:
         raise ValueError(f"task not found: {task_id}")
     codebase_map = _latest_project_map(conn, config, task["project_id"], actor=actor)
@@ -55,7 +58,7 @@ def assemble_task_context(
         if file["scan_status"] == "unsupported" or not file["is_supported"]
     ]
     symbol_descriptions = _symbol_descriptions_for_selected_paths(conn, codebase_map["id"], selected_path_set)
-    ranking = _rank_context(
+    ranking = rank_context(
         task=task,
         owned_paths=owned_paths,
         selected_files=selected_files,
@@ -99,9 +102,11 @@ def assemble_task_context(
         project_id=task["project_id"],
         task_id=task_id,
     )
-    conn.execute(
-        "UPDATE tasks SET context_bundle_id = ?, updated_at = ? WHERE id = ?",
-        (artifact_id, now(), task_id),
+    code_intelligence_repo.update_task_context_bundle(
+        conn,
+        task_id=task_id,
+        context_bundle_id=artifact_id,
+        updated_at=now(),
     )
     record_event(
         conn,
@@ -124,6 +129,32 @@ def assemble_task_context(
             "ranked_symbol_count": len(ranking["ranked_symbols"]),
         },
     )
+    record_trace_event(
+        conn,
+        TraceEventCreate(
+            event_type="code_intelligence.context.assembled",
+            actor=actor,
+            source="code_intelligence.context_assembly",
+            summary=f"Code intelligence context assembled for task {task_id}",
+            context=TraceContext(project_id=task["project_id"], task_id=task_id),
+            target_type="task",
+            target_id=task_id,
+            status="assembled",
+            metadata={
+                "context_bundle_id": artifact_id,
+                "codebase_map_id": codebase_map["id"],
+                "map_status": codebase_map["status"],
+                "waived": waiver is not None,
+                "selected_path_count": len(selected_paths),
+                "selected_symbol_count": len(selected_symbols),
+                "dependency_edge_count": len(dependency_edges),
+                "ownership_hint_count": len(ownership_hints),
+                "unsupported_path_count": len(unsupported_paths),
+                "ranked_path_count": len(ranking["ranked_paths"]),
+                "ranked_symbol_count": len(ranking["ranked_symbols"]),
+            },
+        ),
+    )
     return {**payload, "context_bundle_id": artifact_id}
 
 
@@ -137,7 +168,7 @@ def _latest_project_map(
     maps = list_codebase_maps(conn, project_id=project_id)
     if maps:
         return maps[0]
-    project = conn.execute("SELECT repo_path FROM projects WHERE id = ?", (project_id,)).fetchone()
+    project = code_intelligence_repo.get_project_repo_path(conn, project_id)
     if project is None:
         raise ValueError(f"project not found: {project_id}")
     map_id = create_empty_codebase_map(
@@ -151,17 +182,7 @@ def _latest_project_map(
 
 
 def _code_intelligence_waiver(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
-    rows = conn.execute(
-        """
-        SELECT *
-        FROM approvals
-        WHERE target_type = 'code_intelligence_waiver'
-          AND target_id = ?
-          AND decision = 'approved'
-        ORDER BY created_at DESC
-        """,
-        (task_id,),
-    ).fetchall()
+    rows = code_intelligence_repo.list_code_intelligence_waivers_for_task(conn, task_id)
     for row in rows:
         if row["reason"] and row["reason"].strip():
             return row
@@ -187,17 +208,7 @@ def _ownership_hints_for_selected_paths(
 ) -> list[dict[str, Any]]:
     if not selected_paths:
         return []
-    rows = conn.execute(
-        """
-        SELECT boundaries.*, packages.id AS architecture_package_id
-        FROM team_boundaries boundaries
-        JOIN architecture_packages packages ON packages.id = boundaries.architecture_package_id
-        WHERE packages.project_id = ?
-          AND packages.status = 'approved'
-        ORDER BY boundaries.created_at, boundaries.name
-        """,
-        (project_id,),
-    ).fetchall()
+    rows = code_intelligence_repo.list_approved_team_boundaries_for_project(conn, project_id)
     hints: list[dict[str, Any]] = []
     for row in rows:
         owned_paths = json.loads(row["owned_paths"])
@@ -227,18 +238,7 @@ def _symbol_descriptions_for_selected_paths(
 ) -> dict[str, list[dict[str, Any]]]:
     if not selected_path_set:
         return {}
-    rows = conn.execute(
-        """
-        SELECT symbols.qualified_name, symbols.path, descriptions.description, descriptions.source_type,
-               descriptions.source_quality, descriptions.metadata
-        FROM symbol_descriptions descriptions
-        JOIN code_symbols symbols ON symbols.id = descriptions.code_symbol_id
-        JOIN code_files files ON files.id = symbols.code_file_id
-        WHERE files.codebase_map_id = ?
-        ORDER BY symbols.path, symbols.qualified_name, descriptions.source_type
-        """,
-        (codebase_map_id,),
-    ).fetchall()
+    rows = code_intelligence_repo.list_symbol_descriptions_for_map(conn, codebase_map_id)
     descriptions: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if row["path"] not in selected_path_set:
@@ -252,145 +252,6 @@ def _symbol_descriptions_for_selected_paths(
             }
         )
     return descriptions
-
-
-def _rank_context(
-    *,
-    task: sqlite3.Row,
-    owned_paths: list[str],
-    selected_files: list[dict[str, Any]],
-    selected_symbols: list[dict[str, Any]],
-    symbol_descriptions: dict[str, list[dict[str, Any]]],
-    dependency_edges: list[dict[str, Any]],
-    ownership_hints: list[dict[str, Any]],
-    unsupported_paths: list[str],
-) -> dict[str, list[dict[str, Any]]]:
-    task_terms = _task_terms(task)
-    symbol_reasons_by_path: dict[str, list[str]] = {}
-    ranked_symbols = _rank_symbols(selected_symbols, symbol_descriptions, task_terms, symbol_reasons_by_path)
-    ranked_paths = _rank_paths(
-        selected_files=selected_files,
-        owned_paths=owned_paths,
-        task_terms=task_terms,
-        symbol_reasons_by_path=symbol_reasons_by_path,
-        dependency_edges=dependency_edges,
-        ownership_hints=ownership_hints,
-        unsupported_paths=unsupported_paths,
-    )
-    return {"ranked_paths": ranked_paths, "ranked_symbols": ranked_symbols}
-
-
-def _rank_symbols(
-    selected_symbols: list[dict[str, Any]],
-    symbol_descriptions: dict[str, list[dict[str, Any]]],
-    task_terms: set[str],
-    symbol_reasons_by_path: dict[str, list[str]],
-) -> list[dict[str, Any]]:
-    ranked: list[dict[str, Any]] = []
-    for symbol in selected_symbols:
-        reasons: list[str] = []
-        symbol_text = " ".join(
-            str(value or "")
-            for value in [
-                symbol["qualified_name"],
-                symbol["signature"],
-                symbol["symbol_type"],
-            ]
-        )
-        for term in sorted(task_terms):
-            if _contains_term(symbol_text, term):
-                reasons.append(f"task_term_in_symbol:{term}")
-        for description in symbol_descriptions.get(symbol["qualified_name"], []):
-            description_text = " ".join(
-                [
-                    description["description"],
-                    " ".join(str(value) for value in description["metadata"].values()),
-                ]
-            )
-            for term in sorted(task_terms):
-                if _contains_term(description_text, term):
-                    reasons.append(f"task_term_in_description:{term}")
-        if reasons:
-            symbol_reasons_by_path.setdefault(symbol["path"], []).extend(
-                f"symbol_match:{symbol['qualified_name']}:{reason}" for reason in reasons
-            )
-        ranked.append(
-            {
-                "path": symbol["path"],
-                "qualified_name": symbol["qualified_name"],
-                "rank": 0,
-                "reasons": _unique_reasons(reasons),
-            }
-        )
-    return _with_ranks(ranked, key_fields=("path", "qualified_name"))
-
-
-def _rank_paths(
-    *,
-    selected_files: list[dict[str, Any]],
-    owned_paths: list[str],
-    task_terms: set[str],
-    symbol_reasons_by_path: dict[str, list[str]],
-    dependency_edges: list[dict[str, Any]],
-    ownership_hints: list[dict[str, Any]],
-    unsupported_paths: list[str],
-) -> list[dict[str, Any]]:
-    dependency_paths = {edge["source_path"] for edge in dependency_edges}
-    ownership_by_path: dict[str, list[str]] = {}
-    for hint in ownership_hints:
-        for path in hint["matched_paths"]:
-            ownership_by_path.setdefault(path, []).append(f"ownership_hint_match:{hint['name']}")
-    ranked: list[dict[str, Any]] = []
-    for file in selected_files:
-        path = file["path"]
-        reasons = _owned_path_reasons(path, owned_paths)
-        for term in sorted(task_terms):
-            if _contains_term(path, term):
-                reasons.append(f"task_term_in_path:{term}")
-        reasons.extend(symbol_reasons_by_path.get(path, []))
-        if path in dependency_paths:
-            reasons.append("dependency_source")
-        reasons.extend(ownership_by_path.get(path, []))
-        if path in unsupported_paths:
-            reasons.append("unsupported_in_scope")
-        ranked.append({"path": path, "rank": 0, "reasons": _unique_reasons(reasons)})
-    return _with_ranks(ranked, key_fields=("path",))
-
-
-def _task_terms(task: sqlite3.Row) -> set[str]:
-    text = " ".join(str(task[field] or "") for field in ["title", "goal", "owner_role"])
-    return {term for term in _tokens(text) if len(term) >= 3}
-
-
-def _owned_path_reasons(path: str, owned_paths: list[str]) -> list[str]:
-    reasons: list[str] = []
-    for owned_path in owned_paths:
-        normalized = owned_path.strip("/")
-        if path == normalized:
-            reasons.append(f"owned_path_exact:{normalized}")
-        elif path.startswith(f"{normalized}/"):
-            reasons.append(f"owned_path_prefix:{normalized}")
-    return reasons
-
-
-def _contains_term(text: str, term: str) -> bool:
-    return term in set(_tokens(text))
-
-
-def _tokens(text: str) -> list[str]:
-    return [part.lower() for part in re.findall(r"[A-Za-z][A-Za-z0-9]+", text.replace("_", " "))]
-
-
-def _unique_reasons(reasons: list[str]) -> list[str]:
-    return list(dict.fromkeys(reasons))
-
-
-def _with_ranks(items: list[dict[str, Any]], *, key_fields: tuple[str, ...]) -> list[dict[str, Any]]:
-    ordered = sorted(
-        items,
-        key=lambda item: (-len(item["reasons"]), *(str(item[field]) for field in key_fields)),
-    )
-    return [{**item, "rank": index + 1} for index, item in enumerate(ordered)]
 
 
 def _symbol_context(symbol: dict[str, Any]) -> dict[str, Any]:

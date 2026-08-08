@@ -377,8 +377,7 @@ Required fields:
 5. `status`
 6. `input_schema_ref`
 7. `output_schema_ref`
-8. `evaluation_status`
-9. `notes`
+8. `notes`
 
 Recommended statuses:
 

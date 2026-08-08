@@ -1,0 +1,46 @@
+{
+  "id": "unrelated_work_to_parallel_task_candidates",
+  "description": "Unrelated CLI and worker lifecycle changes should stay in separate task candidates so parallel dispatch remains safe.",
+  "inputs": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-task-packaging-2",
+    "architecture_revision_id": "revision-task-packaging-2",
+    "sprint_number": 4,
+    "architecture_package": {
+      "summary": "Expose runtime inspection commands and improve worker result validation in one sprint.",
+      "stack_direction": "Python CLI",
+      "data_model_direction": "SQLite records and CLI views",
+      "testing_strategy": "pytest CLI parser tests and worker lifecycle tests"
+    },
+    "team_boundaries": [
+      {
+        "id": "boundary-cli",
+        "name": "CLI",
+        "owned_paths": ["asec/cli.py", "tests/test_cli.py"]
+      },
+      {
+        "id": "boundary-worker",
+        "name": "Worker Lifecycle",
+        "owned_paths": ["asec/workers.py", "tests/test_workers.py"]
+      }
+    ],
+    "candidate_hints": [
+      "Add database status CLI inspection",
+      "Improve worker result validation evidence"
+    ],
+    "known_capabilities": ["sqlite", "pytest"]
+  },
+  "expected": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-task-packaging-2",
+    "architecture_revision_id": "revision-task-packaging-2",
+    "number": 4,
+    "next_action": "create_draft_sprint_plan",
+    "exact_tasks": 2,
+    "owned_paths": ["asec/cli.py", "asec/workers.py"],
+    "separate_owned_paths": [["asec/cli.py", "asec/workers.py"]],
+    "required_capabilities": ["sqlite", "pytest"],
+    "must_include": ["parallel", "worker validation"],
+    "must_not_include": ["single broad task"]
+  }
+}

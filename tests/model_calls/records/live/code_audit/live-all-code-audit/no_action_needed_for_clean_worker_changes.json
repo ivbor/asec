@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "no_action_needed_for_clean_worker_changes",
+  "model": "codex-cli",
+  "model_invocation_id": "0eee1d6d-c5b4-4c45-85eb-abd4fe941f21",
+  "output": "{\"code_audit\":{\"reviewer_role\":\"engineering_lead\",\"project_id\":\"project-1\",\"trigger_id\":\"trigger-2\",\"verdict\":\"no_action_needed\",\"summary\":\"Reviewed the accepted worker change to tests/test_workers.py. Available evidence shows a focused test-only change for worker result submission behavior, with no actionable maintainability, ownership, duplication, abstraction, legacy-code, or testing issues.\",\"findings\":[],\"recommendations\":[],\"follow_up_proposals\":[]},\"audit_scope\":{\"changed_files_reviewed\":[\"tests/test_workers.py\"],\"worker_run_ids_reviewed\":[\"worker-run-2\"],\"code_intelligence_refs\":[\"codebase-map-1:file:tests/test_workers.py\"],\"excluded_paths\":[]},\"risk_review\":{\"blocks_new_worker_runs\":false,\"block_reason\":\"\",\"operator_attention_required\":[]},\"next_action\":\"record_code_audit\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/code_audit/live-all-code-audit/no_action_needed_for_clean_worker_changes.json"
+}

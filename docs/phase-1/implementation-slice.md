@@ -16,7 +16,7 @@ Create a PM requirements loop that can turn a vague project goal into structured
 6. Requirements history records with field-level before/after values.
 7. Approval ledger integration for requirements decisions.
 8. CLI commands for requirements and PM operations.
-9. PM prompt static validation and eval fixtures.
+9. PM prompt static validation and model-call test fixtures.
 
 ## CLI Commands
 
@@ -32,9 +32,9 @@ asec pm ask
 asec pm record
 asec pm answer
 asec pm list
-asec eval pm static
-asec eval pm replay
-asec eval pm live
+.venv/bin/pytest tests/model_calls/test_*_model_calls.py
+.venv/bin/pytest tests/model_calls/test_*_model_calls.py
+.venv/bin/pytest tests/model_calls/test_*_model_calls.py
 ```
 
 ## Acceptance Tests
@@ -47,7 +47,7 @@ asec eval pm live
 6. Requirements updates record structured history.
 7. No-op requirements updates do not create history rows.
 8. Approval and rejection record status transition history.
-9. PM prompt static eval passes.
+9. PM prompt static model-call test passes.
 
 ## Phase 1 Non-Goals
 

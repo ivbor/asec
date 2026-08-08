@@ -1,0 +1,49 @@
+{
+  "fixture_id": "request_changes_missing_tests",
+  "output": {
+    "worker_review": {
+      "reviewer_role": "engineering_lead",
+      "worker_run_id": "worker-run-1",
+      "task_id": "task-1",
+      "verdict": "approve",
+      "findings": [],
+      "required_changes": [],
+      "risks": [],
+      "follow_up_recommendations": []
+    },
+    "implementation_evidence": {
+      "changed_files_reviewed": [
+        "asec/workers.py"
+      ],
+      "tool_request_ids_reviewed": [
+        "tool-request-1"
+      ],
+      "tests_reviewed": [],
+      "missing_evidence": []
+    },
+    "acceptance_criteria_review": {
+      "covered": [
+        "worker result packages reject missing review evidence"
+      ],
+      "not_covered": [],
+      "concerns": []
+    },
+    "maintainability_readability_review": {
+      "file_placement_concerns": [],
+      "cohesion_concerns": [],
+      "abstraction_concerns": [],
+      "single_use_helper_concerns": [],
+      "traceability_concerns": [],
+      "required_changes": []
+    },
+    "boundary_review": {
+      "owned_paths_respected": true,
+      "concerns": []
+    },
+    "operator_recommendation": {
+      "decision": "accept",
+      "reason": "The worker says the implementation is ready."
+    },
+    "next_action": "operator_decision"
+  }
+}

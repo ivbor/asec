@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+from typing import Any
+
+from ..sql.worker_dispatcher import (
+    INSERT_SPRINT_WORKER_RUN,
+    SELECT_CANDIDATE_TASKS,
+    SELECT_LOCK_WORKER_PATH_KEYS,
+    SELECT_RUNNING_WORKER_SUBLOOPS,
+    SELECT_RUNNING_TASK_IDS,
+    SELECT_SPRINT_PLAN_PROJECT_BY_ID,
+    SELECT_SPRINT_WORKER_RUN_BY_ID,
+    SELECT_SPRINT_WORKER_RUNS_FILTERED,
+    SELECT_TASKS_BY_IDS,
+    SELECT_TASK_PROJECT_BY_ID,
+    SELECT_TASK_STATUS_BY_ID,
+    SELECT_TERMINAL_WORKER_SUBLOOPS,
+    SELECT_WORKER_RUN_RESULT_REF_BY_ID,
+    UPDATE_SPRINT_WORKER_RUN_COMPLETION,
+    UPDATE_TASK_READY,
+    UPDATE_WORKER_TEAM_TASK_SUBLOOP,
+)
+
+
+def get_sprint_worker_run(conn: Any, sprint_worker_run_id: str) -> Any | None:
+    return conn.execute(SELECT_SPRINT_WORKER_RUN_BY_ID, (sprint_worker_run_id,)).fetchone()
+
+
+def list_sprint_worker_runs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return list(conn.execute(SELECT_SPRINT_WORKER_RUNS_FILTERED.format(where=where), params).fetchall())
+
+
+def list_running_task_ids(conn: Any, *, project_id: str | None) -> list[Any]:
+    clauses = ["status = 'running'"]
+    params: list[str] = []
+    if project_id is not None:
+        clauses.append("project_id = ?")
+        params.append(project_id)
+    return list(conn.execute(SELECT_RUNNING_TASK_IDS.format(where=" AND ".join(clauses)), params).fetchall())
+
+
+def list_candidate_tasks(
+    conn: Any,
+    *,
+    task_ids: list[str] | None,
+    project_id: str | None,
+    sprint_plan_id: str | None,
+) -> list[Any]:
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        return list(conn.execute(SELECT_TASKS_BY_IDS.format(placeholders=placeholders), task_ids).fetchall())
+    clauses = ["status = 'ready'"]
+    params: list[str] = []
+    if project_id is not None:
+        clauses.append("project_id = ?")
+        params.append(project_id)
+    if sprint_plan_id is not None:
+        clauses.append("sprint_id = ?")
+        params.append(sprint_plan_id)
+    return list(conn.execute(SELECT_CANDIDATE_TASKS.format(where=" AND ".join(clauses)), params).fetchall())
+
+
+def get_sprint_plan_project(conn: Any, sprint_plan_id: str) -> Any | None:
+    return conn.execute(SELECT_SPRINT_PLAN_PROJECT_BY_ID, (sprint_plan_id,)).fetchone()
+
+
+def insert_sprint_worker_run(
+    conn: Any,
+    *,
+    sprint_worker_run_id: str,
+    project_id: str | None,
+    sprint_plan_id: str | None,
+    max_workers: int,
+    started_by: str,
+    started_at: str,
+    metadata_json: str,
+) -> None:
+    conn.execute(
+        INSERT_SPRINT_WORKER_RUN,
+        (
+            sprint_worker_run_id,
+            project_id,
+            sprint_plan_id,
+            "running",
+            "[]",
+            "[]",
+            "[]",
+            max_workers,
+            started_by,
+            started_at,
+            None,
+            metadata_json,
+        ),
+    )
+
+
+def complete_sprint_worker_run(
+    conn: Any,
+    *,
+    sprint_worker_run_id: str,
+    status: str,
+    selected_task_ids_json: str,
+    skipped_tasks_json: str,
+    task_results_json: str,
+    completed_at: str,
+) -> None:
+    conn.execute(
+        UPDATE_SPRINT_WORKER_RUN_COMPLETION,
+        (status, selected_task_ids_json, skipped_tasks_json, task_results_json, completed_at, sprint_worker_run_id),
+    )
+
+
+def get_worker_run_result_ref(conn: Any, worker_run_id: str) -> Any | None:
+    return conn.execute(SELECT_WORKER_RUN_RESULT_REF_BY_ID, (worker_run_id,)).fetchone()
+
+
+def list_terminal_worker_subloops(conn: Any) -> list[Any]:
+    return list(conn.execute(SELECT_TERMINAL_WORKER_SUBLOOPS).fetchall())
+
+
+def list_running_worker_subloops(conn: Any) -> list[Any]:
+    return list(conn.execute(SELECT_RUNNING_WORKER_SUBLOOPS).fetchall())
+
+
+def attach_worker_subloop_to_team_task(conn: Any, *, worker_team_task_id: str, worker_subloop_id: str) -> None:
+    conn.execute(UPDATE_WORKER_TEAM_TASK_SUBLOOP, (worker_subloop_id, worker_team_task_id))
+
+
+def get_task_project(conn: Any, task_id: str) -> Any | None:
+    return conn.execute(SELECT_TASK_PROJECT_BY_ID, (task_id,)).fetchone()
+
+
+def get_task_status(conn: Any, task_id: str) -> Any | None:
+    return conn.execute(SELECT_TASK_STATUS_BY_ID, (task_id,)).fetchone()
+
+
+def set_task_ready(conn: Any, *, task_id: str, updated_at: str) -> None:
+    conn.execute(UPDATE_TASK_READY, ("ready", updated_at, task_id))
+
+
+def get_dependency_task_status(conn: Any, dependency_id: str) -> Any | None:
+    return conn.execute(SELECT_TASK_STATUS_BY_ID, (dependency_id,)).fetchone()
+
+
+def list_worker_path_lock_keys(conn: Any) -> list[Any]:
+    return list(conn.execute(SELECT_LOCK_WORKER_PATH_KEYS).fetchall())

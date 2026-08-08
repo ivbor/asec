@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "request_changes_ownership_boundary",
+  "model": "codex-cli",
+  "model_invocation_id": "8baa9612-64c4-4bac-b16c-8285b588be42",
+  "output": "{\"worker_review\":{\"reviewer_role\":\"engineering_lead\",\"worker_run_id\":\"worker-run-2\",\"task_id\":\"task-2\",\"verdict\":\"request_changes\",\"findings\":[{\"severity\":\"high\",\"category\":\"ownership\",\"path\":\"asec/architecture.py\",\"summary\":\"Worker result includes a changed file outside the task's declared owned paths.\",\"evidence\":[\"Changed files: asec/workers.py, asec/architecture.py\",\"Owned paths: asec/workers.py, tests/test_workers.py\"],\"recommendation\":\"Remove or revert the out-of-bound change, or obtain an operator-approved task boundary update with appropriate review evidence.\"}],\"required_changes\":[\"Resolve ownership-boundary violation for asec/architecture.py.\",\"Provide updated tool trace and test evidence for the final in-bound result.\"],\"risks\":[\"Unapproved cross-boundary changes can create ownership conflicts and bypass review for architecture-related behavior.\"],\"follow_up_recommendations\":[]},\"implementation_evidence\":{\"changed_files_reviewed\":[\"asec/workers.py\",\"asec/architecture.py\"],\"tool_request_ids_reviewed\":[\"tool-request-2\"],\"tests_reviewed\":[\"pytest tests/test_workers.py (passed)\"],\"missing_evidence\":[\"Tool trace details for tool-request-2 were not provided.\",\"No evidence demonstrates that asec/architecture.py is within an approved ownership-boundary exception.\"]},\"acceptance_criteria_review\":{\"covered\":[],\"not_covered\":[\"worker result packages remain inside task ownership boundaries\"],\"concerns\":[\"The result violates the sole acceptance criterion because asec/architecture.py is not an owned path.\"]},\"boundary_review\":{\"owned_paths_respected\":false,\"concerns\":[\"asec/architecture.py is outside the declared owned paths.\"]},\"operator_recommendation\":{\"decision\":\"request_changes\",\"reason\":\"Tests passed, but the worker result cannot be accepted while it contains an unapproved change outside its ownership boundary.\"},\"next_action\":\"operator_decision\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/worker_review/live-worker-review-smoke-2/request_changes_ownership_boundary.json"
+}

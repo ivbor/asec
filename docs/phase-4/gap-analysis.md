@@ -25,7 +25,7 @@ This document tracks missing pieces before Phase 4 implementation.
 | Capability waiver integration is not fully tied to tool execution | Implemented for task-scoped write/edit/test execution using readiness, capability, sprint approval, promoted-candidate, and waiver checks | Extend only when new task-scoped tool types are introduced |
 | Replayable tool audit view is incomplete | Implemented with request trace helpers, request summary helpers, `tool show` / `tool list` CLI commands, and approved-task integration coverage | Extend when new result consumers appear |
 
-## Missing Prompt/Eval Infrastructure
+## Missing Prompt/Model-Call Test Infrastructure
 
 Phase 4 should not require model prompts for the executor itself. If later review prompts inspect tool usage, they should be introduced with deterministic fixtures in the same phase that needs them.
 

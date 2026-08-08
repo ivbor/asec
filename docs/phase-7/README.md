@@ -6,7 +6,7 @@ Phase 7 introduces review, merge, and failure triage around accepted worker outp
 
 Phase 7 is implemented.
 
-Phase 6 is closed with supervised worker run/result storage, engineering-lead review, operator decisions, code audits, follow-up proposals, deterministic evals, and live model checks.
+Phase 6 is closed with supervised worker run/result storage, engineering-lead review, operator decisions, code audits, follow-up proposals, deterministic model-call tests, and live model checks.
 
 ## Phase 7 Goal
 
@@ -22,8 +22,8 @@ Prevent low-quality, incompatible, or failed worker output from accumulating by 
 6. Post-merge validation evidence.
 7. Engineering-lead review support for merge readiness and failure triage.
 8. CLI inspection commands for merge readiness, triage reports, and reconciliation proposals.
-9. Deterministic replay and opt-in live model eval coverage for merge readiness and failure triage.
-10. Static/replay eval coverage for model-assisted review or triage prompts introduced in this phase.
+9. Deterministic replay and opt-in live model model-call test coverage for merge readiness and failure triage.
+10. Static/replay model-call test coverage for model-assisted review or triage prompts introduced in this phase.
 11. Integration coverage from reviewed worker result to merge-ready/blocked/triaged outcome.
 
 ## Documents

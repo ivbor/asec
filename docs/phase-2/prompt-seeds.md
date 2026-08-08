@@ -6,8 +6,8 @@ Phase 2 uses the architecture and engineering-lead prompt seeds as source materi
 
 | File | Candidate Role | Current Status | Phase 2 Use |
 | --- | --- | --- | --- |
-| `prompts/software_architect.md` | Software architect | Draft, static/replay/live-capable evals passing | Draft architecture package and ADR proposals |
-| `prompts/engineering_lead.md` | Engineering lead | Draft, static/replay/live-capable evals passing | Critique architecture, testing strategy, risks, and boundaries |
+| `prompts/software_architect.md` | Software architect | Draft, static/replay/live-capable model-call tests passing | Draft architecture package and ADR proposals |
+| `prompts/engineering_lead.md` | Engineering lead | Draft, static/replay/live-capable model-call tests passing | Critique architecture, testing strategy, risks, and boundaries |
 | `prompts/project_manager.md` | Project manager | Draft, static tests passing | Review product constraints and unresolved requirements |
 
 ## Required Architect Output Contract
@@ -38,10 +38,10 @@ The engineering-lead review contract now includes:
 6. Ownership/boundary concerns.
 7. Sprint-planning readiness.
 
-## Eval Coverage
+## Model-Call Test Coverage
 
 1. Static prompt contract checks.
 2. Replay fixtures for architect and engineering-lead outputs.
-3. Live-capable eval runner with dry-run model client support.
+3. Live-capable model-call test runner with dry-run model client support.
 4. Deterministic validation before accepting model output.
 5. Human approval before sprint planning.

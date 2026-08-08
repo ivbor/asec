@@ -22,19 +22,19 @@ asec/
     executor.py
     registry.py
     results.py
-  permissions.py
-  locks.py
+    permissions.py
+    locks.py
   failures.py
   states.py
   models.py
   cli.py
-  schema.sql
+  storage/schema.sql
 tests/
   test_tool_executor.py
   test_permissions.py
   test_locks.py
   test_tasks.py
-  test_cli.py
+  tests/interfaces/test_tools_cli.py
 ```
 
 Add new files only if the current modules become too broad, for example:
@@ -108,13 +108,13 @@ If a model invocation is involved, use the Phase 3 LLM taxonomy instead.
 6. Record audit events for lifecycle transitions.
 7. Enforce task readiness for task-scoped write/test execution.
 
-`asec/permissions.py`
+`asec/tools/permissions.py`
 
 1. Classify read-only, test, write, dependency, network, credential, git, deployment, and destructive requests.
 2. Explain decisions with deterministic reasons.
 3. Keep approval-required and denied classes centralized.
 
-`asec/locks.py`
+`asec/tools/locks.py`
 
 1. Acquire and release single and multiple locks.
 2. Expire stale locks.

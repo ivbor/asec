@@ -30,7 +30,7 @@ This document tracks missing pieces before Phase 5 implementation.
 | No codebase map onboarding | Existing repos can be scanned and corrected with persisted `ignore`, `generated`, `source_root`, and `test_root` rules | Ownership remains sourced from architecture/team-boundary docs and records |
 | No new-repo map initialization | Implemented for project creation with `empty` status and audit event | Extend if repository creation becomes separate from project creation |
 
-## Missing Prompt/Eval Infrastructure
+## Missing Prompt/Model-Call Test Infrastructure
 
 Phase 5 should not require model prompts for exact parsing, stubs, or dependency edges.
 

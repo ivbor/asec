@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task",
+  "model": "codex-cli",
+  "model_invocation_id": "a7d583ad-6ef3-418f-b4a1-3cf961d69bf7",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Modularize worker result validation\",\"goal\":\"Split the growing worker result validation logic into focused, testable components while preserving existing behavior.\",\"owner_role\":\"implementation_worker\",\"owned_paths\":[\"asec/workers.py\",\"tests/\"],\"acceptance_criteria\":[\"Worker result validation is decomposed into clearly named focused functions or components.\",\"Existing validation behavior and error semantics are preserved.\",\"Validation logic has targeted automated test coverage for key success and failure cases.\"],\"test_expectations\":[\"Run the existing worker validation test suite.\",\"Add or update unit tests covering the extracted validation paths.\",\"Run relevant project-wide tests affected by asec/workers.py changes.\"],\"dependencies\":[],\"required_capabilities\":[\"repository_editing\",\"automated_testing\"],\"risk_notes\":[\"Refactoring validation may unintentionally change error ordering or compatibility behavior.\",\"Exact test paths and current validation behavior should be confirmed before implementation.\"],\"operator_rationale\":\"The audit finding identifies a bounded maintainability risk in a single worker-validation area; this proposal preserves traceability to audit-1 and requests a behavior-preserving refactor.\"}],\"proposal_review\":{\"ready_for_operator\":true,\"missing_information\":[],\"risks\":[\"The proposal assumes tests for worker result validation can be identified or added within the repository.\"]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-all-follow-up/code_audit_to_draft_task.json"
+}

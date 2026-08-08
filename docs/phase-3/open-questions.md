@@ -8,7 +8,7 @@ These questions should be resolved while implementing the deterministic sprint-p
    - Proposed default: 3-7 tasks.
 
 2. Should sprint plans be generated manually first or by model prompt?
-   - Proposed default: manual/operator-created deterministic records first, model-generated drafts after schema and eval fixtures exist.
+   - Proposed default: manual/operator-created deterministic records first, model-generated drafts after schema and model-call test fixtures exist.
 
 3. Can one task span multiple team boundaries?
    - Proposed default: no. Split tasks by boundary unless there is a documented integration reason.

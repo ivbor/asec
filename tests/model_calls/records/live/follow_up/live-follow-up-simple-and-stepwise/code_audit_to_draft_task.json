@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task",
+  "model": "codex-cli",
+  "model_invocation_id": "387c21bc-9d0e-4ff5-9999-39a727489005",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Refactor worker result validation maintainability\",\"goal\":\"Reduce maintainability risk in worker result validation around asec/workers.py while preserving existing validation behavior.\",\"owner_role\":\"platform\",\"owned_paths\":[\"asec/workers.py\",\"tests/test_workers.py\"],\"acceptance_criteria\":[\"worker result validation behavior remains covered\"],\"test_expectations\":[\"pytest tests/test_workers.py\"],\"dependencies\":[],\"required_capabilities\":[\"pytest\"],\"risk_notes\":[\"Medium-severity maintainability finding indicates validation logic is growing around one function; scope should remain bounded to preserving behavior while improving structure.\"],\"operator_rationale\":\"Based on code audit audit-1 finding for asec/workers.py: Worker result validation is growing around one function.\"}],\"proposal_review\":{\"ready_for_operator\":true,\"missing_information\":[],\"risks\":[]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-follow-up-simple-and-stepwise/code_audit_to_draft_task.json"
+}

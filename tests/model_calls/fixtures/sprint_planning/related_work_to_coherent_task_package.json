@@ -1,0 +1,42 @@
+{
+  "id": "related_work_to_coherent_task_package",
+  "description": "Related worker validation improvements should become one coherent task package instead of serial microtasks.",
+  "inputs": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-task-packaging-1",
+    "architecture_revision_id": "revision-task-packaging-1",
+    "sprint_number": 3,
+    "architecture_package": {
+      "summary": "Improve worker result validation, blocker conversion, and review evidence in the supervised worker lifecycle.",
+      "stack_direction": "Python CLI",
+      "data_model_direction": "SQLite records and JSON artifact payloads",
+      "testing_strategy": "pytest worker lifecycle and worker execution tests"
+    },
+    "team_boundaries": [
+      {
+        "id": "boundary-worker",
+        "name": "Worker Lifecycle",
+        "owned_paths": ["asec/workers.py", "asec/worker_blockers.py", "tests/test_workers.py"]
+      }
+    ],
+    "candidate_hints": [
+      "Validate worker result package evidence",
+      "Move blocker conversion into focused helpers",
+      "Add regression coverage for blocker-to-follow-up conversion"
+    ],
+    "known_capabilities": ["sqlite", "pytest"]
+  },
+  "expected": {
+    "project_id": "project-1",
+    "architecture_package_id": "package-task-packaging-1",
+    "architecture_revision_id": "revision-task-packaging-1",
+    "number": 3,
+    "next_action": "create_draft_sprint_plan",
+    "exact_tasks": 1,
+    "owned_paths": ["asec/workers.py", "asec/worker_blockers.py", "tests/test_workers.py"],
+    "grouped_owned_paths": [["asec/workers.py", "asec/worker_blockers.py", "tests/test_workers.py"]],
+    "required_capabilities": ["sqlite", "pytest"],
+    "must_include": ["coherent", "worker validation"],
+    "must_not_include": ["serial microtask"]
+  }
+}

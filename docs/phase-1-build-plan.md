@@ -10,13 +10,13 @@ The deterministic Phase 1 slice is implemented.
 
 Implemented:
 
-1. Structured requirements fields in `asec/schema.sql`.
+1. Structured requirements fields in `asec/storage/schema.sql`.
 2. `pm_interview_turns` persistence.
 3. Requirement create/update/summarize/check/approve/reject operations.
 4. Deterministic PM next-question generation from missing checklist fields.
 5. CLI command groups for `requirements` and `pm`.
 6. PM prompt `pm-v1` with static contract checks.
-7. Static, replay, and dry-run live PM prompt evaluation fixtures.
+7. Static, replay, and dry-run live PM prompt model-call testing fixtures.
 8. Deterministic PM answers update matching requirements fields for checklist questions.
 9. Structured requirements history with field-level before/after values and approval status transitions.
 10. CLI inspection for requirements history.
@@ -25,9 +25,9 @@ Deferred Phase 1+ work:
 
 1. Store approval artifacts with human decision context beyond current approval records where needed.
 2. Add richer PM prompt output schema references in prompt registration.
-3. Add live model evaluation gates only after deterministic/replay failures are stable.
+3. Add live model model-call testing gates only after deterministic/replay failures are stable.
 
-These are prompt/evaluation hardening items rather than blockers for the current requirements gate.
+These are prompt/model-call testuation hardening items rather than blockers for the current requirements gate.
 
 ## Scope
 
@@ -35,9 +35,9 @@ The goal is to turn vague project goals into structured requirements that can be
 
 ## Implemented Files
 
-1. `asec/schema.sql`
+1. `asec/storage/schema.sql`
    - Defines structured requirements fields, `pm_interview_turns`, and `requirements_history`.
-2. `asec/models.py`
+2. `asec/planning/models.py`
    - Defines requirement update and PM interview input models.
 3. `asec/requirements.py`
    - Creates, updates, summarizes, checks, approves, and rejects requirements.

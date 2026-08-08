@@ -26,11 +26,11 @@ asec/
   cli.py
   config.py
   constants.py
-  db.py
-  schema.sql
+  storage/db.py
+  storage/schema.sql
   models.py
   states.py
-  permissions.py
+  tools/permissions.py
   ownership.py
   audit.py
   artifacts.py
@@ -165,7 +165,7 @@ Store enum-like constants that should be shared across modules:
 7. Artifact types.
 8. Prompt statuses.
 
-`asec/db.py`
+`asec/storage/db.py`
 
 SQLite connection and migration helpers.
 
@@ -180,7 +180,7 @@ Functions:
 
 Keep this lightweight. Do not introduce an ORM in Phase 0.
 
-`asec/schema.sql`
+`asec/storage/schema.sql`
 
 Create the initial tables:
 
@@ -203,9 +203,9 @@ Create the initial tables:
 
 Use text UUIDs for IDs. Store structured fields as JSON text for Phase 0 where relational modeling would slow the first slice down.
 
-`asec/models.py`
+Domain-local `models.py` modules
 
-Pydantic models for input validation:
+Dataclass models for input validation:
 
 1. `ProjectCreate`
 2. `TaskCreate`
@@ -229,7 +229,7 @@ Implement:
 3. Guard: task cannot move to `ready` with missing capabilities.
 4. Guard: task cannot move to `merged` without review approval.
 
-`asec/permissions.py`
+`asec/tools/permissions.py`
 
 Permission classification for tool requests.
 
@@ -292,7 +292,7 @@ Implement:
 4. Store artifact record in DB.
 5. Return artifact ID/ref.
 
-`asec/prompts.py`
+`asec/prompt_contracts/registry.py`
 
 Prompt seed registry.
 
@@ -301,7 +301,7 @@ Implement:
 1. Scan root `prompts/*.md`.
 2. Map filenames to candidate roles.
 3. Register as `seed` prompt definitions.
-4. Keep `input_schema_ref`, `output_schema_ref`, and `evaluation_status` empty or `pending`.
+4. Store runtime prompt identity and schema references only. Prompt validation belongs to the development/test process, not runtime prompt registration.
 
 `asec/capabilities.py`
 
@@ -414,7 +414,7 @@ LangGraph-first workflow placeholder for task lifecycle.
 Phase 0 requirement:
 
 1. Keep it thin.
-2. Use domain functions from `states.py`, `audit.py`, and `db.py`.
+2. Use domain functions from `states.py`, `audit.py`, and `storage/db.py`.
 3. Do not store core business state only inside LangGraph.
 
 ## Tests to Write First
@@ -455,7 +455,7 @@ Phase 0 requirement:
 
 1. Prompt seeds can be scanned.
 2. Prompt seeds register as `seed`.
-3. Prompt definitions include role, source path, status, and evaluation status.
+3. Prompt definitions include runtime identity metadata such as role, source path, version, status, and schema references.
 
 `tests/test_tool_executor.py`
 
@@ -515,4 +515,3 @@ Phase 0 requirement:
 8. No external dashboard.
 9. No arbitrary shell execution.
 10. No raw secret exposure.
-

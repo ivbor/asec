@@ -2,6 +2,8 @@
 
 Phase 8 is the alignment layer after implementation work has passed review and merge-readiness gates. It checks whether the system is still building the approved product in the approved architecture, not merely whether each individual task passed.
 
+Status: deferred into V2. The MVP is considered complete with slow but functional supervised worker execution. Drift control should be implemented after V2 worker subloops reduce top-level loop overhead.
+
 ## Phase 8 Goal
 
 Build a supervised architecture drift review loop that detects accumulated divergence from requirements, ADRs, team boundaries, and sprint intent, then proposes bounded remediation work for operator approval.
@@ -29,7 +31,7 @@ Phase 8 owns:
 4. ADR and requirement alignment review.
 5. Full lifecycle semantic drift checks across requirements, architecture, sprint plans, implementation, review, and merge outcomes.
 6. Remediation proposal generation for operator review.
-7. Engineering-lead drift review prompts and evals.
+7. Engineering-lead drift review prompts and model-call tests.
 
 Phase 8 does not own:
 
@@ -40,7 +42,7 @@ Phase 8 does not own:
 5. Merge-readiness gating.
 6. Automatic refactoring.
 7. Automatic ADR rewrites.
-8. Benchmarking and economics; that remains Phase 9.
+8. Benchmarking; that is now part of V2 because loop speed and task overhead must be measured while the worker subgraph is improved.
 
 ## Drift Signals
 
@@ -76,4 +78,3 @@ These outcomes are review verdicts, not direct execution commands.
 2. No automatic requirement or ADR approval.
 3. No unsupervised architecture replacement.
 4. No numerical confidence scoring.
-5. No Phase 9 benchmarking or cost analysis.

@@ -9,7 +9,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from asec.config import Config
+from asec.runtime.config import Config
 
 
 LOCAL_LEXICAL_EMBEDDING_DIMENSIONS = 32

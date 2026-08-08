@@ -1,6 +1,6 @@
 # Phase 6
 
-Phase 6 introduces the supervised worker implementation loop and expands the engineering lead from a narrow architecture reviewer into the lifecycle review owner for worker outputs and scheduled code audits.
+Phase 6 introduces the supervised worker implementation loop and expands the engineering lead from a narrow architecture reviewer into the lifecycle review owner for worker outputs and scheduled code audits. The lead role is being split into narrower implementation-review, blocker-triage, related-work reconciliation, code-audit, and merge-readiness nodes.
 
 ## Current Status
 
@@ -21,9 +21,24 @@ Enable a worker to take an approved, ready task, use the Phase 5 context bundle,
 5. Engineering-lead review for worker outputs before operator acceptance.
 6. Operator accept/reject/request-changes decision after engineering-lead recommendation.
 7. Triggered engineering-lead code audit pass after accumulated substantial changes.
-8. Follow-up task creation from review or audit findings.
+8. Draft follow-up task candidates from review, audit, failure, worker blocker, or reconciliation findings, with operator promotion before execution.
 9. Integration coverage from approved sprint task to worker run, review, and operator decision.
-10. Worker implementation prompt static and replay eval coverage.
+10. Worker implementation prompt static and replay model-call test coverage.
+11. Compact related-work packets and deterministic blocker/failure triage for engineering-lead sub-nodes.
+
+## Queue Authority
+
+The executable task queue is operator-gated:
+
+| Role | Can Create or Refine | Cannot Do |
+| --- | --- | --- |
+| Product manager | Requirements-derived draft task intent, acceptance criteria, open questions | Promote executable tasks or own sprint planning |
+| Software architect | Coarse implementation slices and ownership hints as architecture input | Create sprint tasks or assign workers |
+| Sprint planner | Bounded draft sprint task candidates from approved architecture | Approve plans, promote tasks, or start workers |
+| Engineering lead | Draft follow-up candidates from reviews, audits, failures, and maintainability findings | Promote executable tasks or accept worker results |
+| Failure triage/reconciliation | Draft remediation candidates linked to evidence | Execute remediation without operator promotion |
+| Worker | Follow-up suggestions, blocker reports, unresolved questions | Create, refine, promote, or dispatch tasks |
+| Operator | Task promotion, capability/tool/dependency approval, final code-review decision | N/A |
 
 ## Documents
 

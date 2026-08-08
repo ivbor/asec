@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "conflict_requires_failure_triage",
+  "model": "codex-cli",
+  "model_invocation_id": "f2e831d8-c92e-4a69-aaa4-a98975e11e2e",
+  "output": "{\"merge_readiness_review\":{\"reviewer_role\":\"engineering_lead\",\"merge_readiness_check_id\":\"merge-check-2\",\"worker_run_id\":\"worker-run-2\",\"task_id\":\"task-2\",\"recommendation\":\"needs_reconciliation\",\"findings\":[\"Deterministic merge-readiness status is needs_reconciliation due to merge conflicts in asec/workers.py.\",\"Conflict review reports conflicts_detected for asec/workers.py.\"],\"required_actions\":[\"Run reconciliation for conflict path asec/workers.py before merge readiness can be reconsidered.\",\"Perform failure triage and create a merge_conflict failure report tied to merge-check-2 and worker-run-2.\"],\"risks\":[\"Merging without reconciliation could overwrite or lose concurrent changes in asec/workers.py.\"]},\"evidence_review\":{\"required_test_evidence_reviewed\":[\"pytest tests/test_workers.py\"],\"ownership_reviewed\":{\"changed_files\":[\"asec/workers.py\"],\"owned_paths\":[\"asec/workers.py\"],\"violations\":[]},\"tool_failure_reviewed\":{\"unresolved_failures\":[]},\"conflict_reviewed\":{\"status\":\"conflicts_detected\",\"conflict_paths\":[\"asec/workers.py\"]},\"missing_evidence\":[]},\"failure_triage_recommendation\":{\"create_failure_reports\":true,\"expected_failure_classes\":[\"merge_conflict\"],\"reconciliation_needed\":true,\"operator_attention_required\":[\"Conflict reconciliation is required for asec/workers.py before this worker result can be merge-ready.\"]},\"post_merge_validation_recommendation\":{\"required\":true,\"commands_to_run\":[],\"reason\":\"Post-merge validation should wait until reconciliation resolves the conflict and the merge-readiness check returns ready.\"},\"next_action\":\"record_merge_readiness_review\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/merge_readiness/live-phase7-pytest/conflict_requires_failure_triage.json"
+}

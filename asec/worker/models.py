@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from asec.model_validation import require_text
+
+
+@dataclass(frozen=True)
+class WorkerRunCreate:
+    task_id: str
+    plan: str | dict[str, Any] | list[Any] | None = None
+    started_by: str = "operator"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> "WorkerRunCreate":
+        require_text(self.task_id, "task_id")
+        require_text(self.started_by, "started_by")
+        return self
+
+
+@dataclass(frozen=True)
+class WorkerResultCreate:
+    worker_run_id: str
+    changed_files: list[str] = field(default_factory=list)
+    tool_request_ids: list[str] = field(default_factory=list)
+    tests_run: list[str] = field(default_factory=list)
+    test_status: str = "not_run"
+    failures: list[str] = field(default_factory=list)
+    acceptance_criteria_coverage: list[str] = field(default_factory=list)
+    deliverables: list[dict[str, Any]] = field(default_factory=list)
+    path_expansion_requests: list[dict[str, Any]] = field(default_factory=list)
+    notes: str | None = None
+    blocker_report: dict[str, Any] | None = None
+    structured_report: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self) -> "WorkerResultCreate":
+        require_text(self.worker_run_id, "worker_run_id")
+        if self.test_status not in {"not_run", "not_applicable", "passed", "failed", "blocked"}:
+            raise ValueError("test_status must be not_run, not_applicable, passed, failed, or blocked")
+        for index, deliverable in enumerate(self.deliverables):
+            if not isinstance(deliverable, dict):
+                raise ValueError(f"deliverables[{index}] must be an object")
+        for index, request in enumerate(self.path_expansion_requests):
+            if not isinstance(request, dict):
+                raise ValueError(f"path_expansion_requests[{index}] must be an object")
+        if self.blocker_report is not None and not isinstance(self.blocker_report, dict):
+            raise ValueError("blocker_report must be an object")
+        if not isinstance(self.structured_report, dict):
+            raise ValueError("structured_report must be an object")
+        return self
+
+
+@dataclass(frozen=True)
+class WorkerReviewCreate:
+    worker_run_id: str
+    verdict: str
+    findings: list[str] = field(default_factory=list)
+    required_changes: list[str] = field(default_factory=list)
+    tests_reviewed: list[str] = field(default_factory=list)
+    architecture_alignment: str | None = None
+    reviewer_role: str = "engineering_lead"
+
+    def validate(self) -> "WorkerReviewCreate":
+        require_text(self.worker_run_id, "worker_run_id")
+        require_text(self.reviewer_role, "reviewer_role")
+        require_text(self.verdict, "verdict")
+        return self
+
+
+@dataclass(frozen=True)
+class WorkerDecisionCreate:
+    worker_run_id: str
+    decision: str
+    actor: str
+    reason: str | None = None
+
+    def validate(self) -> "WorkerDecisionCreate":
+        require_text(self.worker_run_id, "worker_run_id")
+        require_text(self.decision, "decision")
+        require_text(self.actor, "actor")
+        if self.decision not in {"accept", "request_changes", "reject"}:
+            raise ValueError("decision must be accept, request_changes, or reject")
+        if self.decision in {"request_changes", "reject"}:
+            require_text(self.reason or "", "reason")
+        return self

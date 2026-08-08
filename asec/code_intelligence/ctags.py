@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from asec.config import Config
+from asec.runtime.config import Config
 from asec.code_intelligence.adapters.base import ExtractedSymbol
 
 

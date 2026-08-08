@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "request_changes_missing_tests",
+  "model": "codex-cli",
+  "model_invocation_id": "33d53fc5-2b29-4143-9fa0-0b26e7e1f70f",
+  "output": "{\"worker_review\":{\"reviewer_role\":\"engineering_lead\",\"worker_run_id\":\"worker-run-1\",\"task_id\":\"task-1\",\"verdict\":\"request_changes\",\"findings\":[\"The changed file is within the worker run's owned paths.\",\"Required test evidence is absent: the expected pytest command was not run and test_status is not_run.\"],\"required_changes\":[\"Run `pytest tests/test_workers.py` and provide the resulting status/output in the worker result package.\",\"Provide evidence that the change in asec/workers.py rejects worker result packages missing review evidence.\"],\"risks\":[\"Without test results, the claimed acceptance-criteria coverage is unverified and regressions cannot be assessed.\"],\"follow_up_recommendations\":[]},\"implementation_evidence\":{\"changed_files_reviewed\":[\"asec/workers.py\"],\"tool_request_ids_reviewed\":[\"tool-request-1\"],\"tests_reviewed\":[],\"missing_evidence\":[\"Test execution/result for pytest tests/test_workers.py.\",\"Tool trace or test evidence demonstrating rejection of missing review evidence.\"]},\"acceptance_criteria_review\":{\"covered\":[],\"not_covered\":[\"worker result packages reject missing review evidence\"],\"concerns\":[\"Worker assertion alone is insufficient because no tests or supporting tool traces were provided.\"]},\"boundary_review\":{\"owned_paths_respected\":true,\"concerns\":[]},\"operator_recommendation\":{\"decision\":\"request_changes\",\"reason\":\"The implementation is within its declared ownership boundary, but required test and behavioral evidence is missing.\"},\"next_action\":\"operator_decision\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/worker_review/live-worker-review-smoke/request_changes_missing_tests.json"
+}

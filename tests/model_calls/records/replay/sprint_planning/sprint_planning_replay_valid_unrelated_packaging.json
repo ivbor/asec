@@ -1,0 +1,47 @@
+{
+  "fixture_id": "unrelated_work_to_parallel_task_candidates",
+  "output": {
+    "sprint_plan": {
+      "project_id": "project-1",
+      "architecture_package_id": "package-task-packaging-2",
+      "architecture_revision_id": "revision-task-packaging-2",
+      "number": 4,
+      "goal": "Plan unrelated CLI inspection and worker validation work as separate parallel-safe tasks",
+      "capacity_budget": "two independent task candidates",
+      "token_budget": 2500
+    },
+    "task_candidates": [
+      {
+        "title": "Add database status CLI inspection",
+        "goal": "Expose runtime database status for operators through a bounded CLI task.",
+        "owner_role": "cli",
+        "team_boundary_id": "boundary-cli",
+        "owned_paths": ["asec/cli.py", "tests/test_cli.py"],
+        "dependencies": [],
+        "required_capabilities": ["sqlite", "pytest"],
+        "acceptance_criteria": ["database status command reports the active backend"],
+        "test_expectations": ["pytest tests/test_cli.py"],
+        "risk_notes": ["Kept separate because CLI parser changes have a different owned path set and validation command."]
+      },
+      {
+        "title": "Improve worker validation evidence",
+        "goal": "Tighten worker result validation evidence without touching CLI command routing.",
+        "owner_role": "worker_lifecycle",
+        "team_boundary_id": "boundary-worker",
+        "owned_paths": ["asec/workers.py", "tests/test_workers.py"],
+        "dependencies": [],
+        "required_capabilities": ["sqlite", "pytest"],
+        "acceptance_criteria": ["worker validation reports review evidence correctly"],
+        "test_expectations": ["pytest tests/test_workers.py"],
+        "risk_notes": ["Kept separate so unrelated work can run through parallel dispatch safely."]
+      }
+    ],
+    "capability_review": {
+      "required_capabilities": ["sqlite", "pytest"],
+      "known_gaps": [],
+      "waiver_recommendations": []
+    },
+    "risks": ["Do not combine unrelated CLI and worker lifecycle changes into one oversized task."],
+    "next_action": "create_draft_sprint_plan"
+  }
+}

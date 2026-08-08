@@ -2,6 +2,8 @@
 
 This plan defines architecture drift review, lifecycle semantic drift checks, and remediation proposal workflows.
 
+Status: deferred into V2. See `docs/v2/architecture-drift.md` and `docs/v2/roadmap.md`.
+
 ## Build Principles
 
 1. Keep drift review distinct from code audit.
@@ -11,7 +13,7 @@ This plan defines architecture drift review, lifecycle semantic drift checks, an
 5. Generate remediation proposals, not active tasks.
 6. Require operator approval for ADR, requirement, sprint, or code changes.
 7. Reuse Phase 3 model errors, Phase 4 tool errors, and Phase 7 workflow failure classes.
-8. Keep benchmarking and economic evaluation in Phase 9.
+8. Keep benchmarking in V2 alongside drift control and worker-loop speed improvements.
 
 ## Proposed Modules
 
@@ -19,8 +21,8 @@ This plan defines architecture drift review, lifecycle semantic drift checks, an
 asec/drift_reviews.py
 asec/drift_evidence.py
 asec/drift_remediation.py
-asec/evals/drift_review_runner.py
-asec/evals/drift_review_scoring.py
+tests/model_calls/drift_review_runner.py
+tests/model_calls/drift_review_scoring.py
 ```
 
 Alternative: keep remediation proposal generation inside existing follow-up proposal helpers if that better matches implementation.
@@ -121,7 +123,9 @@ Planned:
 
 ## Implementation Order
 
-1. Add Phase 8 constants for drift triggers and outcomes.
+This order is retained as the drift-control implementation order inside V2 after worker subloops are introduced.
+
+1. Add V2 constants for drift triggers and outcomes.
 2. Add drift review storage and model helpers.
 3. Add deterministic evidence collector.
 4. Add rule-based drift signal detection.
@@ -129,7 +133,7 @@ Planned:
 6. Add CLI commands for drift review and remediation proposal inspection.
 7. Add integration tests from accepted worker output and merge-readiness records into drift review.
 8. Add full lifecycle semantic drift replay fixtures.
-9. Add engineering-lead drift review prompt/eval support after deterministic coverage is stable.
+9. Add engineering-lead drift review prompt/model-call test support after deterministic coverage is stable.
 10. Add opt-in live model tests when replay behavior is stable.
 
 ## Acceptance Criteria
@@ -139,5 +143,5 @@ Planned:
 3. New dependencies, schema changes, boundary pressure, and recurring failures are surfaced as drift signals.
 4. No-drift cases can be recorded without creating remediation work.
 5. Remediation proposals are draft and operator-gated.
-6. Full lifecycle semantic drift evals cover requirement-to-architecture-to-task-to-result-to-review-to-merge transitions.
+6. Full lifecycle semantic drift model-call tests cover requirement-to-architecture-to-task-to-result-to-review-to-merge transitions.
 7. Phase 8 does not bypass model error handling, tool evidence, ownership/context, worker review, operator decisions, or merge-readiness gates.

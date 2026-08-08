@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from asec.config import Config
+from asec.runtime.config import Config
 from asec.code_intelligence.ctags import SymbolProvider
 from asec.code_intelligence.ctags import symbol_provider_from_config as ctags_symbol_provider_from_config
 from asec.code_intelligence.lsp import lsp_symbol_provider_from_config

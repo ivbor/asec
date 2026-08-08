@@ -18,6 +18,8 @@ Build a supervised worker execution and engineering-lead review loop that can pr
 8. Operator approval remains the final decision by default.
 9. Code audits are engineering-lead review activities triggered by accumulated changes, not part of code intelligence storage.
 10. Phase 6 must not bypass Phase 5 ranking by falling back to raw repository search without an explicit waiver.
+11. The executable task queue contains only operator-approved promoted tasks.
+12. Agents may create or refine draft task candidates only within their role boundary; they may not silently promote candidates into executable tasks.
 
 ## Worker Definition
 
@@ -41,6 +43,28 @@ A worker is not a free-running process with unrestricted repository access.
 3. Operator approves, rejects, waives, or redirects.
 4. Worker executes only inside the approved task boundary.
 
+## Operator Authority
+
+The operator owns scope expansion and final acceptance:
+
+1. Approve new tools, capability changes, and missing-capability waivers.
+2. Approve additional dependencies that affect install, security, licensing, runtime, or deployment assumptions.
+3. Promote draft task candidates or follow-up proposals into executable queued tasks.
+4. Accept, request changes, or reject reviewed worker results.
+5. Make the final code-review decision after engineering-lead recommendation and deterministic merge-readiness evidence.
+
+Agents can propose, refine, review, classify, and execute scoped approved work. They cannot admit work into the executable queue without operator approval.
+
+## Task Candidate Authority
+
+1. Product manager may refine requirements-derived candidate intent, acceptance criteria, and open questions, but does not create executable tasks.
+2. Software architect may propose coarse implementation slices and ownership hints as architecture planning input, but does not create sprint tasks.
+3. Sprint planner creates bounded draft sprint task candidates from approved architecture.
+4. Engineering lead creates or refines draft follow-up candidates from reviews, audits, failures, and maintainability findings.
+5. Failure triage and reconciliation paths may create draft remediation candidates linked to evidence.
+6. Workers may only report follow-up suggestions, blockers, and unresolved questions in worker results. A blocker report may include a suggested draft task candidate, but the supervisor stores it as evidence for engineering-lead/operator review rather than letting the worker mutate the executable queue.
+7. Operator promotion is required before any candidate becomes a ready queued task.
+
 ## Worker Lifecycle
 
 ```text
@@ -62,6 +86,16 @@ Phase 2 introduced engineering-lead review for architecture packages. Phase 6 ex
 3. Recommend accept, request changes, reject, or escalate.
 4. Trigger or perform code audits after substantial accumulated changes.
 5. Propose follow-up cleanup or hardening tasks.
+
+The engineering lead role should be implemented as a coordinator over narrower review nodes rather than one crowded prompt:
+
+1. Implementation review node: reviews changed files, tool evidence, tests, and acceptance criteria.
+2. Blocker triage node: classifies structured blockers, transport failures, missing owned paths, missing capabilities, and broken tools.
+3. Related-work reconciliation node: compares compact lineage, blocker, candidate, and owned-path evidence to classify unrelated, related, duplicate, superseding, or superseded work.
+4. Code audit node: reviews maintainability, dead code, abstraction, testing, and ownership risks after accumulated changes.
+5. Merge-readiness node: checks reviewed work against merge, ownership, tool, and validation gates.
+
+The first deterministic sub-node slice is implemented as compact related-work packet assembly and worker-result triage. It is intentionally bounded so future live model calls do not receive an unbounded project task dump.
 
 ## Code Audit Scope
 

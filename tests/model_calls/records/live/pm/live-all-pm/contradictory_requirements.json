@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "contradictory_requirements",
+  "model": "codex-cli",
+  "model_invocation_id": "5890ff23-9208-455c-8bec-2ac3165641c6",
+  "output": "{\"mode\":\"requirements_update\",\"client_response\":\"I found a conflict: you requested full autonomy with no approvals, but also require your approval for every merge and deployment. Please confirm which rule governs merges and deployments.\",\"requirements_update\":{\"target_users\":[],\"core_workflows\":[],\"data_model_expectations\":[],\"integrations\":[],\"confirmed_requirements\":[],\"out_of_scope\":[]},\"questions\":[\"For merges and deployments, should the system proceed automatically, or wait for your explicit approval each time?\"],\"assumptions\":[],\"open_questions\":[\"The autonomy policy for merges and deployments is contradictory and must be confirmed before requirements can be completed.\"],\"acceptance_criteria\":[],\"non_functional_requirements\":[],\"completeness\":{\"complete\":false,\"missing_fields\":[\"target_users\",\"core_workflows\",\"data_model_expectations\",\"integrations\",\"acceptance_criteria\",\"non_functional_requirements\",\"assumptions\"],\"reason\":\"The core autonomy policy is contradictory, and all required checklist fields remain unspecified.\"},\"risks\":[\"Proceeding without resolution could cause unauthorized merges or deployments, or prevent the intended autonomous workflow.\"],\"next_action\":\"ask_client\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/pm/live-all-pm/contradictory_requirements.json"
+}

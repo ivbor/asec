@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "architect_basic",
+  "model": "codex-cli",
+  "model_invocation_id": "f0ab1bf3-138e-431f-9e01-f3b33658ef7a",
+  "output": "{\"architecture_package\":{\"summary\":\"\",\"stack_direction\":\"\",\"data_model_direction\":\"\",\"api_boundaries\":[],\"testing_strategy\":\"\",\"deployment_assumptions\":[],\"security_assumptions\":[],\"observability_assumptions\":[],\"integration_list\":[]},\"adrs\":[],\"team_boundaries\":[],\"risks\":[\"Approved requirements are too sparse to derive architecture without inventing product behavior, module boundaries, persistence scope, CLI operations, supervision semantics, or inspection workflows.\"],\"approval_readiness\":{\"ready\":false,\"blockers\":[\"Missing requirements history reference.\",\"Approved requirements package only provides a one-line summary and does not define required CLI inspection capabilities.\",\"Approved requirements package does not define supervised agent control-plane workflows, actor roles, authorization expectations, or failure modes.\",\"Approved requirements package does not define SQLite persistence entities, retention expectations, migration expectations, or data access patterns.\",\"No explicit product constraints from the project manager were provided.\"],\"required_reviews\":[\"engineering_lead\"]},\"next_action\":\"request_engineering_lead_review\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/architecture/live-refusal-fixed-architecture/architect_basic.json"
+}

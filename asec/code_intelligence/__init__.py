@@ -1,11 +1,8 @@
 from .codebase_map import (
     create_empty_codebase_map,
     add_code_mapping_rule,
-    generate_code_file_embeddings,
-    generate_model_symbol_descriptions,
     get_codebase_map,
     list_code_dependency_edges,
-    list_code_embeddings,
     list_code_files,
     list_code_mapping_rules,
     list_code_symbols,
@@ -14,6 +11,8 @@ from .codebase_map import (
     mark_codebase_path_stale,
     scan_codebase_map,
 )
+from .codebase_embeddings import generate_code_file_embeddings, list_code_embeddings
+from .codebase_symbols import generate_model_symbol_descriptions
 from .context_assembly import assemble_task_context
 from .ctags import CtagsSymbolProvider, SymbolProvider
 from .detector import AdapterRegistry, detect_file_language, detect_project_languages

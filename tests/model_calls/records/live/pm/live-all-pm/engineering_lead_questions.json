@@ -1,0 +1,13 @@
+{
+  "error_class": "quality_regression",
+  "error_reason": "model output failed deterministic model-call expectations",
+  "exit_code": 0,
+  "fixture_id": "engineering_lead_questions",
+  "model": "codex-cli",
+  "model_invocation_id": "50a81f27-7d15-4ca3-9439-f569ac283d71",
+  "output": "{\"mode\":\"engineering_lead_answer\",\"client_response\":\"Confirmed: the first operator is a technical founder. MVP workflows are PM interview, requirements gating, audit logging, and prompt evaluation. Deployment automation is out of scope.\",\"requirements_update\":{\"target_users\":[\"Technical founder (first MVP operator)\"],\"core_workflows\":[\"Conduct a PM interview to clarify product requirements.\",\"Apply a requirements-completeness gate before architecture.\",\"Record an audit log of relevant interactions and gate decisions.\",\"Evaluate prompts as part of the MVP workflow.\"],\"data_model_expectations\":[],\"integrations\":[],\"confirmed_requirements\":[\"The first MVP operator is a technical founder.\",\"MVP includes PM interview, requirements gate, audit log, and prompt evaluation.\",\"Deployment automation is out of scope for MVP.\"],\"out_of_scope\":[\"Deployment automation.\"]},\"questions\":[],\"assumptions\":[],\"open_questions\":[\"What information must be retained in audit-log entries, and who can view them?\",\"What constitutes a prompt evaluation (inputs, expected outputs, scoring, and pass/fail behavior)?\",\"What data entities and retention expectations are required?\",\"Are any external integrations required for MVP?\",\"What acceptance criteria define successful completion of each MVP workflow?\",\"What non-functional requirements apply, including security, privacy, reliability, and performance?\"],\"acceptance_criteria\":[],\"non_functional_requirements\":[],\"completeness\":{\"complete\":false,\"missing_fields\":[\"data_model_expectations\",\"integrations\",\"acceptance_criteria\",\"non_functional_requirements\",\"assumptions\"],\"reason\":\"The operator, in-scope workflows, and deployment exclusion are confirmed, but the required checklist fields for data model, integrations, acceptance criteria, non-functional requirements, and assumptions remain incomplete.\"},\"risks\":[\"Audit-log scope and retention are undefined, creating privacy and compliance ambiguity.\",\"Prompt-evaluation behavior is undefined, so success cannot yet be objectively verified.\"],\"next_action\":\"ask_client\"}\n",
+  "resolution_strategy": "reformulate_task",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/pm/live-all-pm/engineering_lead_questions.json"
+}

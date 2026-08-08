@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import signal
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,34 +13,163 @@ from .base import ModelRequest, ModelResponse
 @dataclass
 class CodexCliClient:
     executable: str = "codex"
-    dry_run: bool = True
     sandbox: str = "read-only"
+    runtime_dir: str | None = None
+    timeout_seconds: int | float = 300
+    bypass_approvals_and_sandbox: bool = True
 
     def complete(self, request: ModelRequest) -> ModelResponse:
-        if self.dry_run:
-            return ModelResponse(
-                content=f"[dry-run codex request]\n{request.prompt}",
-                exit_code=0,
-                model="codex-cli",
-            )
         cwd = Path(request.working_directory or ".").resolve()
-        command = [self.executable, "exec", "--sandbox", self.sandbox, "-"]
+        runtime_dir = _runtime_dir(cwd, self.runtime_dir)
+        env = _codex_subprocess_env(runtime_dir)
+        command = [
+            self.executable,
+            "exec",
+            "--ephemeral",
+            *self._permission_args(),
+            "--add-dir",
+            str(runtime_dir),
+            "-",
+        ]
         prompt = (
             f"{request.system_prompt}\n\n"
             "Use the role instructions above and answer the evaluation request below.\n\n"
             f"{request.prompt}"
         )
-        completed = subprocess.run(
-            command,
-            input=prompt,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            completed = _run_codex_command(
+                command,
+                prompt=prompt,
+                cwd=cwd,
+                env=env,
+                timeout=self.timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return ModelResponse(
+                content=_decode_timeout_output(exc.stdout),
+                exit_code=124,
+                stderr=_timeout_stderr(exc),
+                model="codex-cli",
+            )
         return ModelResponse(
             content=completed.stdout,
             exit_code=completed.returncode,
-            stderr=completed.stderr,
+            stderr=_with_outer_sandbox_hint(completed.stderr),
             model="codex-cli",
         )
+
+    def _permission_args(self) -> list[str]:
+        if self.bypass_approvals_and_sandbox:
+            return ["--dangerously-bypass-approvals-and-sandbox"]
+        return ["--sandbox", self.sandbox]
+
+
+def _runtime_dir(cwd: Path, configured: str | None) -> Path:
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return cwd / ".asec" / "codex-cli"
+
+
+def _codex_subprocess_env(runtime_dir: Path) -> dict[str, str]:
+    tmp_dir = runtime_dir / "tmp"
+    runtime_path = runtime_dir / "runtime"
+    cache_dir = runtime_dir / "cache"
+    for path in [tmp_dir, runtime_path, cache_dir]:
+        path.mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    env["TMPDIR"] = str(tmp_dir)
+    env["XDG_RUNTIME_DIR"] = str(runtime_path)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
+    env["PATH"] = _sanitized_path(env.get("PATH", ""))
+    for name in [
+        "CODEX_CI",
+        "CODEX_PERMISSION_PROFILE",
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+        "CODEX_THREAD_ID",
+    ]:
+        env.pop(name, None)
+    return env
+
+
+def _run_codex_command(
+    command: list[str],
+    *,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int | float,
+) -> subprocess.CompletedProcess[str]:
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        _terminate_process_group(process)
+        stdout, stderr = process.communicate()
+        raise subprocess.TimeoutExpired(
+            command,
+            timeout,
+            output=stdout or exc.output,
+            stderr=stderr or exc.stderr,
+        ) from exc
+    return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
+
+
+def _terminate_process_group(process: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except OSError:
+        process.kill()
+
+
+def _sanitized_path(path_value: str) -> str:
+    parts = []
+    for part in path_value.split(os.pathsep):
+        if not part:
+            continue
+        if "/.codex/tmp/" in part:
+            continue
+        if part.endswith("/codex-path"):
+            continue
+        parts.append(part)
+    if parts:
+        return os.pathsep.join(parts)
+    fallback = shutil.which("codex")
+    if fallback:
+        return str(Path(fallback).parent)
+    return os.defpath
+
+
+def _timeout_stderr(exc: subprocess.TimeoutExpired) -> str:
+    stderr = _decode_timeout_output(exc.stderr)
+    prefix = f"codex-cli model invocation timed out after {exc.timeout} seconds"
+    return f"{prefix}\n{stderr}" if stderr else prefix
+
+
+def _decode_timeout_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode(errors="replace")
+    return value
+
+
+def _with_outer_sandbox_hint(stderr: str) -> str:
+    if "failed to initialize in-process app-server client: Read-only file system" not in stderr:
+        return stderr
+    hint = (
+        "Nested Codex could not initialize because the parent process is still sandboxed read-only. "
+        "Codex sandbox flags cannot elevate the parent process; run the server or worker command with outer escalation."
+    )
+    return f"{stderr}\n{hint}" if stderr else hint

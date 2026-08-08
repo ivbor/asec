@@ -4,7 +4,7 @@ Phase 1 focuses on the project manager prompt.
 
 ## PM Prompt Status
 
-| File | Role | Version | Status | Evaluation |
+| File | Role | Version | Status | Model-Call Testing |
 | --- | --- | --- | --- | --- |
 | `prompts/project_manager.md` | Project manager | `pm-v1` | Draft | Static tests passing |
 
@@ -20,7 +20,7 @@ The PM prompt must:
 6. Preserve human approval before architecture.
 7. Avoid architecture, implementation, estimates, and code changes unless explicitly asked by the workflow.
 
-## Evaluation Modes
+## Model-Call Testing Modes
 
 1. Static prompt contract checks.
 2. Replay scoring of saved outputs.

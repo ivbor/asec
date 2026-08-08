@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task_stepwise::sparse_audit_proposal",
+  "model": "codex-cli",
+  "model_invocation_id": "39f52b34-438f-4a5d-8c71-ab244131442a",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Refactor worker result validation in asec/workers.py\",\"goal\":\"Reduce maintainability risk by separating growing worker result validation logic into clearer, bounded units without changing validation behavior.\",\"owner_role\":\"\",\"owned_paths\":[\"asec/workers.py\"],\"acceptance_criteria\":[\"Existing worker result validation behavior is preserved.\",\"Validation logic in asec/workers.py is split into smaller, named units with clear responsibilities.\",\"No unrelated worker execution behavior is changed.\"],\"test_expectations\":[],\"dependencies\":[],\"required_capabilities\":[],\"risk_notes\":[\"Source audit context is sparse and does not identify the exact function, current test coverage, or ownership mapping.\",\"Refactor could unintentionally change validation semantics without focused regression tests.\"],\"operator_rationale\":\"Medium-severity maintainability finding from audit-1 indicates worker result validation is accumulating around one function and should be bounded before further growth.\"}],\"proposal_review\":{\"ready_for_operator\":false,\"missing_information\":[\"Exact owner role for asec/workers.py\",\"Confirmed owned path boundaries beyond asec/workers.py, if any\",\"Specific function or symbol identified by the audit\",\"Required regression tests or existing test files to update\",\"Required capabilities for the worker who would perform the refactor\"],\"risks\":[\"Proposal scope may be too broad without symbol-level audit evidence.\",\"Acceptance criteria cannot be fully testable until test expectations are mapped.\"]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-follow-up-simple-and-stepwise/code_audit_to_draft_task_stepwise__sparse_audit_proposal.json"
+}

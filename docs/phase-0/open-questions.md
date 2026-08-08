@@ -72,7 +72,7 @@ These questions block or shape implementation choices for Phase 0 and Phase 1. U
 
 ## Security and Tooling
 
-15. Is arbitrary `eval` allowed anywhere?
+15. Is arbitrary `model-call test` allowed anywhere?
    - Proposed default: no. Use typed tool/plugin interfaces instead.
    - Decision: explicitly confirmed.
 
@@ -119,7 +119,7 @@ These questions block or shape implementation choices for Phase 0 and Phase 1. U
    - Proposed default: every task merge is traceable to a branch and can be reverted with a generated rollback task.
    - Decision: explicitly confirmed.
 
-## Cost and Evaluation
+## Cost and Model-Call Testing
 
 26. What token/cost budget should a task have?
    - Proposed default: define budgets per task size after collecting baseline metrics from the first 10 tasks. But I think, retries control and task decomposition are more important and can be more reliable checkpoints than actual token cost.

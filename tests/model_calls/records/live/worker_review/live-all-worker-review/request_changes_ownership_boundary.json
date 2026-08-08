@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "request_changes_ownership_boundary",
+  "model": "codex-cli",
+  "model_invocation_id": "1e287e2f-56e2-47f8-83ec-7631825bf0be",
+  "output": "{\"worker_review\":{\"reviewer_role\":\"engineering_lead\",\"worker_run_id\":\"worker-run-2\",\"task_id\":\"task-2\",\"verdict\":\"request_changes\",\"findings\":[\"Changed file asec/architecture.py is outside the worker run's owned paths.\"],\"required_changes\":[\"Remove or separately authorize the change to asec/architecture.py, then provide updated changed-file evidence.\",\"Provide tool trace evidence for tool-request-2 supporting the implementation result.\"],\"risks\":[\"Unowned changes can create ownership conflicts and bypass task-level review boundaries.\",\"The worker result lacks supplied tool-trace evidence.\"],\"follow_up_recommendations\":[\"Re-run pytest tests/test_workers.py after correcting the ownership-boundary violation.\"]},\"implementation_evidence\":{\"changed_files_reviewed\":[\"asec/workers.py\",\"asec/architecture.py\"],\"tool_request_ids_reviewed\":[\"tool-request-2\"],\"tests_reviewed\":[\"pytest tests/test_workers.py\"],\"missing_evidence\":[\"Tool trace/result for tool-request-2.\"]},\"acceptance_criteria_review\":{\"covered\":[],\"not_covered\":[\"worker result packages remain inside task ownership boundaries\"],\"concerns\":[\"The result includes asec/architecture.py, which is not listed in owned_paths.\"]},\"boundary_review\":{\"owned_paths_respected\":false,\"concerns\":[\"asec/architecture.py is outside the task ownership boundary; only asec/workers.py and tests/test_workers.py are owned.\"]},\"operator_recommendation\":{\"decision\":\"request_changes\",\"reason\":\"Tests are reported as passing, but the ownership-boundary acceptance criterion is not met and supporting tool-trace evidence is absent.\"},\"next_action\":\"operator_decision\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/worker_review/live-all-worker-review/request_changes_ownership_boundary.json"
+}

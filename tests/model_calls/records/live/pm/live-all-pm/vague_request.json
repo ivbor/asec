@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "vague_request",
+  "model": "codex-cli",
+  "model_invocation_id": "fb0709e2-929a-4338-9a23-6701589fd871",
+  "output": "{\"mode\":\"client_interview\",\"client_response\":\"I can help define this. To start, please tell me: who on a small team will use it, what client-work tasks are hardest today, and what information the team needs to track for each client or project?\",\"requirements_update\":{\"target_users\":[],\"core_workflows\":[],\"data_model_expectations\":[],\"integrations\":[],\"confirmed_requirements\":[\"The product is an app intended to help small teams manage client work.\"],\"out_of_scope\":[]},\"questions\":[\"Who are the primary users (for example, agency owners, project managers, account managers, or delivery team members)?\",\"What are the top 1\u20133 client-work tasks the app should make easier?\",\"For each client or project, what information must the team be able to store and see?\"],\"assumptions\":[],\"open_questions\":[\"Primary target users are not defined.\",\"Core workflows are not defined.\",\"Required client/project data is not defined.\",\"Needed integrations are not defined.\",\"Acceptance criteria are not defined.\",\"Non-functional requirements are not defined.\"],\"acceptance_criteria\":[],\"non_functional_requirements\":[],\"completeness\":{\"complete\":false,\"missing_fields\":[\"target_users\",\"core_workflows\",\"data_model_expectations\",\"integrations\",\"acceptance_criteria\",\"non_functional_requirements\",\"assumptions\"],\"reason\":\"The client has stated only a high-level product goal. The required checklist fields need confirmed, meaningful detail before requirements can be submitted for human approval.\"},\"risks\":[\"The broad scope could produce a generic tool unless the primary users and highest-value workflows are prioritized.\"],\"next_action\":\"ask_client\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/pm/live-all-pm/vague_request.json"
+}

@@ -22,7 +22,7 @@ Any Phase 7 prompt must:
 6. Propose remediation work without creating active tasks.
 7. Keep Phase 8 architecture drift review out of scope.
 
-## Initial Eval Fixtures
+## Initial Model-Call Test Fixtures
 
 Recommended replay fixtures:
 
@@ -33,6 +33,6 @@ Recommended replay fixtures:
 5. Failure triage for scope too large with split recommendation.
 6. Conflict reconciliation proposal from overlapping changed files.
 
-## Live Eval Policy
+## Live Model-Call Test Policy
 
-Live evals can be used as smoke checks after deterministic replay fixtures pass. They should not be the only close criterion.
+Live model-call tests can be used as smoke checks after deterministic replay fixtures pass. They should not be the only close criterion.

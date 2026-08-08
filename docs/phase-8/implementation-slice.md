@@ -2,6 +2,8 @@
 
 This is the smallest useful deterministic implementation slice for architecture drift review.
 
+Status: deferred into V2. This slice should be implemented after worker subloops and task packaging improvements.
+
 ## Slice Goal
 
 Create auditable drift reviews from persisted lifecycle evidence and produce operator-visible remediation proposals without changing code, requirements, ADRs, or sprint tasks directly.
@@ -100,7 +102,7 @@ Add tests for:
 7. Remediation proposal generation.
 8. CLI commands.
 9. Integration from accepted worker results through merge readiness to drift review.
-10. Model error handling for drift review evals.
+10. Model error handling for drift review model-call tests.
 
 ## Phase 8 Non-Goals
 
@@ -108,4 +110,4 @@ Add tests for:
 2. No direct code edits.
 3. No direct ADR or requirements edits.
 4. No numeric drift score.
-5. No benchmarking or economics.
+5. No direct performance optimization inside drift review itself; benchmarking is handled by the V2 benchmarking plan.

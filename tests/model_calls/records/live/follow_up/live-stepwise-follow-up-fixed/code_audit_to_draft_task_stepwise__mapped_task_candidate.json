@@ -1,0 +1,13 @@
+{
+  "error_class": "none",
+  "error_reason": "model invocation and validation succeeded",
+  "exit_code": 0,
+  "fixture_id": "code_audit_to_draft_task_stepwise::mapped_task_candidate",
+  "model": "codex-cli",
+  "model_invocation_id": "06d76587-ca92-40a6-b033-0e11adf36b91",
+  "output": "{\"follow_up_task_proposals\":[{\"source_type\":\"code_audit\",\"source_id\":\"audit-1\",\"project_id\":\"project-1\",\"sprint_plan_id\":\"plan-1\",\"title\":\"Refactor worker result validation for maintainability\",\"goal\":\"Assess and refactor the growing worker result validation logic in asec/workers.py into clearer, bounded units without changing validation behavior.\",\"owner_role\":\"platform\",\"owned_paths\":[\"asec/workers.py\",\"tests/test_workers.py\"],\"acceptance_criteria\":[\"worker result validation behavior remains covered\"],\"test_expectations\":[\"pytest tests/test_workers.py\"],\"dependencies\":[\"audit-1\"],\"required_capabilities\":[\"pytest\"],\"risk_notes\":[\"Audit context identifies the affected file but not the exact function or symbol, so the task should first locate the worker result validation entry point before refactoring.\",\"Refactor could unintentionally change validation behavior if existing tests do not characterize all relevant validation paths.\"],\"operator_rationale\":\"Medium-severity maintainability finding indicates worker result validation is growing around one function in asec/workers.py and should be bounded before further growth.\"}],\"proposal_review\":{\"ready_for_operator\":true,\"missing_information\":[],\"risks\":[\"Source evidence is file-level rather than symbol-level, so implementation scope should stay limited to worker result validation and its tests.\"]},\"next_action\":\"operator_review_follow_up_proposals\"}\n",
+  "resolution_strategy": "continue",
+  "retryable": false,
+  "token_usage": null,
+  "transcript_ref": ".asec/artifacts/live-model-transcripts/follow_up/live-stepwise-follow-up-fixed/code_audit_to_draft_task_stepwise__mapped_task_candidate.json"
+}
