@@ -62,9 +62,14 @@ Return a single JSON object with this shape:
     "blockers": []
   },
   "questions_for_pm": [],
-  "next_action": "request_changes"
+  "next_action": "operator_decision"
 }
 ```
+
+For architecture review, `next_action` must be `operator_decision` or the more specific
+`operator_architecture_approval` when the package is ready for the human architecture
+approval handoff. Do not use worker-review or code-audit next actions for architecture
+package review.
 
 For worker implementation review, return a single JSON object with this shape:
 

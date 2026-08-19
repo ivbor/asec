@@ -1,4 +1,6 @@
 from asec.cli import build_parser
+from asec.interfaces.cli import server as server_cli
+from asec.model_clients.codex_cli import CodexCliClient
 
 
 def test_server_cli_is_registered():
@@ -12,7 +14,9 @@ def test_server_cli_is_registered():
             "--actor",
             "orchestrator",
             "--dispatch-workers",
+            "--async-worker-dispatch",
             "--execute-model",
+            "--execute-planning-models",
             "--model-sandbox",
             "danger-full-access",
             "--max-workers",
@@ -21,6 +25,7 @@ def test_server_cli_is_registered():
             "4",
             "--model-timeout-seconds",
             "17",
+            "--allow-direct-edits",
             "--no-worktree-isolation",
         ]
     )
@@ -35,6 +40,7 @@ def test_server_cli_is_registered():
             "--max-ticks",
             "3",
             "--dispatch-workers",
+            "--execute-planning-models",
             "--model-sandbox",
             "workspace-write",
             "--max-workers",
@@ -44,25 +50,55 @@ def test_server_cli_is_registered():
         ]
     )
     status_args = parser.parse_args(["server", "status", "--project-id", "project-1"])
+    jobs_args = parser.parse_args(["server", "async-jobs", "--project-id", "project-1", "--status", "failed"])
+    retry_args = parser.parse_args(["server", "async-job", "retry", "job-1", "--actor", "operator"])
+    abandon_args = parser.parse_args(
+        ["server", "async-job", "abandon", "job-1", "--reason", "stale job", "--actor", "operator"]
+    )
+    recover_args = parser.parse_args(
+        ["server", "async-job", "recover", "job-1", "--reason", "stale running job", "--actor", "operator"]
+    )
 
     assert tick_args.func.__name__ == "cmd_server_tick"
     assert tick_args.project_id == "project-1"
     assert tick_args.dispatch_workers is True
+    assert tick_args.async_worker_dispatch is True
     assert tick_args.execute_model is True
+    assert tick_args.execute_planning_models is True
     assert tick_args.model_sandbox == "danger-full-access"
     assert tick_args.max_workers == 2
     assert tick_args.max_tool_rounds == 4
     assert tick_args.model_timeout_seconds == 17
+    assert tick_args.allow_direct_edits is True
     assert tick_args.no_worktree_isolation is True
     assert run_args.func.__name__ == "cmd_server_run"
     assert run_args.interval == 0.25
     assert run_args.max_ticks == 3
     assert run_args.execute_model is False
+    assert run_args.async_worker_dispatch is False
+    assert run_args.background_async_worker_dispatch is False
+    assert run_args.sync_worker_dispatch is False
+    assert run_args.execute_planning_models is True
     assert run_args.model_sandbox == "workspace-write"
     assert run_args.model_timeout_seconds == 18
+    assert run_args.allow_direct_edits is False
     assert run_args.no_worktree_isolation is False
     assert status_args.func.__name__ == "cmd_server_status"
     assert status_args.project_id == "project-1"
+    assert jobs_args.func.__name__ == "cmd_server_async_jobs"
+    assert jobs_args.project_id == "project-1"
+    assert jobs_args.status == "failed"
+    assert retry_args.func.__name__ == "cmd_server_async_job_retry"
+    assert retry_args.job_id == "job-1"
+    assert retry_args.actor == "operator"
+    assert abandon_args.func.__name__ == "cmd_server_async_job_abandon"
+    assert abandon_args.job_id == "job-1"
+    assert abandon_args.reason == "stale job"
+    assert abandon_args.actor == "operator"
+    assert recover_args.func.__name__ == "cmd_server_async_job_recover"
+    assert recover_args.job_id == "job-1"
+    assert recover_args.reason == "stale running job"
+    assert recover_args.actor == "operator"
 
 
 def test_server_cli_rejects_permissive_model_sandbox_without_worktree_isolation():
@@ -71,6 +107,8 @@ def test_server_cli_rejects_permissive_model_sandbox_without_worktree_isolation(
         [
             "server",
             "tick",
+            "--project-id",
+            "project-1",
             "--dispatch-workers",
             "--execute-model",
             "--model-sandbox",
@@ -93,6 +131,8 @@ def test_server_cli_rejects_permissive_model_sandbox_without_execute_model_flag(
         [
             "server",
             "tick",
+            "--project-id",
+            "project-1",
             "--dispatch-workers",
             "--model-sandbox",
             "danger-full-access",
@@ -106,3 +146,329 @@ def test_server_cli_rejects_permissive_model_sandbox_without_execute_model_flag(
         assert "worktree isolation" in str(exc)
     else:
         raise AssertionError("expected SystemExit")
+
+
+def test_server_run_rejects_background_async_without_worker_dispatch():
+    parser = build_parser()
+    args = parser.parse_args(["server", "run", "--background-async-worker-dispatch"])
+
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        assert "requires --dispatch-workers" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_server_run_rejects_worker_dispatch_without_project_id():
+    parser = build_parser()
+    args = parser.parse_args(["server", "run", "--dispatch-workers"])
+
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        assert "requires --project-id" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_server_run_rejects_sync_and_async_dispatch_combination():
+    parser = build_parser()
+    args = parser.parse_args(["server", "run", "--dispatch-workers", "--async-worker-dispatch", "--sync-worker-dispatch"])
+
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        assert "cannot be combined" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_server_tick_passes_planning_model_factories_when_enabled(monkeypatch):
+    parser = build_parser()
+    args = parser.parse_args(["server", "tick", "--execute-planning-models", "--model-timeout-seconds", "11"])
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeResult:
+        def to_dict(self):
+            return {"actions": []}
+
+    def fake_run_main_tick(conn, config, **kwargs):
+        captured.update(kwargs)
+        return FakeResult()
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "run_main_tick", fake_run_main_tick)
+
+    args.func(args)
+
+    assert captured["client_factory"] is None
+    assert captured["team_lead_client_factory"] is None
+    assert isinstance(captured["architecture_client_factory"](), CodexCliClient)
+    assert isinstance(captured["engineering_lead_client_factory"](), CodexCliClient)
+    assert isinstance(captured["sprint_planner_client_factory"](), CodexCliClient)
+    assert captured["architecture_client_factory"]().timeout_seconds == 11
+
+
+def test_server_tick_passes_async_worker_dispatch_and_tool_loop_policy(monkeypatch):
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "server",
+            "tick",
+            "--project-id",
+            "project-1",
+            "--dispatch-workers",
+            "--async-worker-dispatch",
+            "--allow-direct-edits",
+            "--model-sandbox",
+            "read-only",
+        ]
+    )
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeResult:
+        def to_dict(self):
+            return {"actions": []}
+
+    def fake_run_main_tick(conn, config, **kwargs):
+        captured.update(kwargs)
+        return FakeResult()
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "run_main_tick", fake_run_main_tick)
+
+    args.func(args)
+
+    assert captured["dispatch_workers"] is True
+    assert captured["async_worker_dispatch"] is True
+    assert captured["enforce_tool_loop"] is False
+    assert isinstance(captured["client_factory"](), CodexCliClient)
+    assert isinstance(captured["team_lead_client_factory"](), CodexCliClient)
+
+
+def test_server_run_uses_background_async_loop_by_default_for_worker_dispatch(monkeypatch):
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "server",
+            "run",
+            "--project-id",
+            "project-1",
+            "--dispatch-workers",
+            "--model-sandbox",
+            "read-only",
+            "--max-ticks",
+            "1",
+        ]
+    )
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeResult:
+        def to_dict(self):
+            return {"actions": []}
+
+    async def fake_run_main_loop_async(conn, config, **kwargs):
+        captured.update(kwargs)
+        return [FakeResult()]
+
+    def fake_run_main_loop(conn, config, **kwargs):
+        raise AssertionError("sync loop should not run")
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "run_main_loop_async", fake_run_main_loop_async)
+    monkeypatch.setattr(server_cli, "run_main_loop", fake_run_main_loop)
+
+    args.func(args)
+
+    assert captured["dispatch_workers"] is True
+    assert captured["async_worker_dispatch"] is True
+    assert captured["background_async_worker_dispatch"] is True
+    assert isinstance(captured["client_factory"](), CodexCliClient)
+
+
+def test_server_run_sync_worker_dispatch_opt_out_uses_sync_loop(monkeypatch):
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "server",
+            "run",
+            "--project-id",
+            "project-1",
+            "--dispatch-workers",
+            "--sync-worker-dispatch",
+            "--model-sandbox",
+            "read-only",
+            "--max-ticks",
+            "1",
+        ]
+    )
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeResult:
+        def to_dict(self):
+            return {"actions": []}
+
+    def fake_run_main_loop(conn, config, **kwargs):
+        captured.update(kwargs)
+        return [FakeResult()]
+
+    async def fake_run_main_loop_async(conn, config, **kwargs):
+        raise AssertionError("async loop should not run")
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "run_main_loop", fake_run_main_loop)
+    monkeypatch.setattr(server_cli, "run_main_loop_async", fake_run_main_loop_async)
+
+    args.func(args)
+
+    assert captured["dispatch_workers"] is True
+    assert captured["async_worker_dispatch"] is False
+    assert isinstance(captured["client_factory"](), CodexCliClient)
+
+
+def test_server_async_jobs_filters_by_project_and_status(monkeypatch, capsys):
+    parser = build_parser()
+    args = parser.parse_args(["server", "async-jobs", "--project-id", "project-1", "--status", "queued"])
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def fake_list_jobs(conn, **kwargs):
+        captured.update(kwargs)
+        return [{"id": "job-1", "status": "queued"}]
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "list_async_dispatch_jobs", fake_list_jobs)
+
+    args.func(args)
+
+    assert captured == {"project_id": "project-1", "status": "queued"}
+    assert '"job-1"' in capsys.readouterr().out
+
+
+def test_server_async_job_retry_queues_new_job(monkeypatch, capsys):
+    parser = build_parser()
+    args = parser.parse_args(["server", "async-job", "retry", "failed-job", "--actor", "operator"])
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def fake_retry(conn, config, job_id, **kwargs):
+        captured.update({"config": config, "job_id": job_id, **kwargs})
+        return "retry-job"
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "retry_failed_async_dispatch_job", fake_retry)
+
+    args.func(args)
+
+    assert captured == {"config": "config", "job_id": "failed-job", "actor": "operator"}
+    output = capsys.readouterr().out
+    assert '"job_id": "retry-job"' in output
+    assert '"retry_of": "failed-job"' in output
+
+
+def test_server_async_job_abandon_marks_job_abandoned(monkeypatch, capsys):
+    parser = build_parser()
+    args = parser.parse_args(
+        ["server", "async-job", "abandon", "queued-job", "--reason", "operator cancelled", "--actor", "operator"]
+    )
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def fake_abandon(conn, config, job_id, **kwargs):
+        captured.update({"config": config, "job_id": job_id, **kwargs})
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "abandon_async_dispatch_job", fake_abandon)
+
+    args.func(args)
+
+    assert captured == {
+        "config": "config",
+        "job_id": "queued-job",
+        "reason": "operator cancelled",
+        "actor": "operator",
+    }
+    output = capsys.readouterr().out
+    assert '"job_id": "queued-job"' in output
+    assert '"status": "abandoned"' in output
+
+
+def test_server_async_job_recover_queues_replacement_job(monkeypatch, capsys):
+    parser = build_parser()
+    args = parser.parse_args(
+        ["server", "async-job", "recover", "running-job", "--reason", "worker disappeared", "--actor", "operator"]
+    )
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def fake_recover(conn, config, job_id, **kwargs):
+        captured.update({"config": config, "job_id": job_id, **kwargs})
+        return "recovery-job"
+
+    monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
+    monkeypatch.setattr(server_cli, "recover_running_async_dispatch_job", fake_recover)
+
+    args.func(args)
+
+    assert captured == {
+        "config": "config",
+        "job_id": "running-job",
+        "reason": "worker disappeared",
+        "actor": "operator",
+    }
+    output = capsys.readouterr().out
+    assert '"job_id": "recovery-job"' in output
+    assert '"recovery_of": "running-job"' in output

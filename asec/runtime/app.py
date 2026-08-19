@@ -6,7 +6,14 @@ from typing import Any
 
 from .config import Config
 from ..storage.db import connect, init_db
-from ..graph.main import MainTickStatus, MainTickResult, get_main_tick_status, run_main_loop, run_main_tick
+from ..graph.main import (
+    MainTickStatus,
+    MainTickResult,
+    get_main_tick_status,
+    run_main_loop,
+    run_main_loop_async,
+    run_main_tick,
+)
 
 
 @dataclass(frozen=True)
@@ -41,9 +48,15 @@ def tick(
     dispatch_workers: bool = False,
     client_factory: Any = None,
     team_lead_client_factory: Any = None,
+    architecture_client_factory: Any = None,
+    engineering_lead_client_factory: Any = None,
+    sprint_planner_client_factory: Any = None,
     max_workers: int = 1,
     max_tool_rounds: int = 3,
+    enforce_tool_loop: bool = True,
     isolate_worktrees: bool = True,
+    async_worker_dispatch: bool = False,
+    background_async_worker_dispatch: bool = False,
 ) -> MainTickResult:
     with app.connect() as conn:
         result = run_main_tick(
@@ -54,9 +67,15 @@ def tick(
             dispatch_workers=dispatch_workers,
             client_factory=client_factory,
             team_lead_client_factory=team_lead_client_factory,
+            architecture_client_factory=architecture_client_factory,
+            engineering_lead_client_factory=engineering_lead_client_factory,
+            sprint_planner_client_factory=sprint_planner_client_factory,
             max_workers=max_workers,
             max_tool_rounds=max_tool_rounds,
+            enforce_tool_loop=enforce_tool_loop,
             isolate_worktrees=isolate_worktrees,
+            async_worker_dispatch=async_worker_dispatch,
+            background_async_worker_dispatch=background_async_worker_dispatch,
         )
         conn.commit()
         return result
@@ -72,9 +91,15 @@ def run(
     dispatch_workers: bool = False,
     client_factory: Any = None,
     team_lead_client_factory: Any = None,
+    architecture_client_factory: Any = None,
+    engineering_lead_client_factory: Any = None,
+    sprint_planner_client_factory: Any = None,
     max_workers: int = 1,
     max_tool_rounds: int = 3,
+    enforce_tool_loop: bool = True,
     isolate_worktrees: bool = True,
+    async_worker_dispatch: bool = False,
+    background_async_worker_dispatch: bool = False,
 ) -> list[MainTickResult]:
     with app.connect() as conn:
         return run_main_loop(
@@ -87,7 +112,56 @@ def run(
             dispatch_workers=dispatch_workers,
             client_factory=client_factory,
             team_lead_client_factory=team_lead_client_factory,
+            architecture_client_factory=architecture_client_factory,
+            engineering_lead_client_factory=engineering_lead_client_factory,
+            sprint_planner_client_factory=sprint_planner_client_factory,
             max_workers=max_workers,
             max_tool_rounds=max_tool_rounds,
+            enforce_tool_loop=enforce_tool_loop,
             isolate_worktrees=isolate_worktrees,
+            async_worker_dispatch=async_worker_dispatch,
+            background_async_worker_dispatch=background_async_worker_dispatch,
+        )
+
+
+async def run_async(
+    app: AppContext,
+    *,
+    project_id: str | None = None,
+    actor: str = "orchestrator",
+    interval_seconds: float = 30,
+    max_ticks: int | None = None,
+    dispatch_workers: bool = False,
+    client_factory: Any = None,
+    team_lead_client_factory: Any = None,
+    architecture_client_factory: Any = None,
+    engineering_lead_client_factory: Any = None,
+    sprint_planner_client_factory: Any = None,
+    max_workers: int = 1,
+    max_tool_rounds: int = 3,
+    enforce_tool_loop: bool = True,
+    isolate_worktrees: bool = True,
+    async_worker_dispatch: bool = False,
+    background_async_worker_dispatch: bool = False,
+) -> list[MainTickResult]:
+    with app.connect() as conn:
+        return await run_main_loop_async(
+            conn,
+            app.config,
+            project_id=project_id,
+            actor=actor,
+            interval_seconds=interval_seconds,
+            max_ticks=max_ticks,
+            dispatch_workers=dispatch_workers,
+            client_factory=client_factory,
+            team_lead_client_factory=team_lead_client_factory,
+            architecture_client_factory=architecture_client_factory,
+            engineering_lead_client_factory=engineering_lead_client_factory,
+            sprint_planner_client_factory=sprint_planner_client_factory,
+            max_workers=max_workers,
+            max_tool_rounds=max_tool_rounds,
+            enforce_tool_loop=enforce_tool_loop,
+            isolate_worktrees=isolate_worktrees,
+            async_worker_dispatch=async_worker_dispatch,
+            background_async_worker_dispatch=background_async_worker_dispatch,
         )

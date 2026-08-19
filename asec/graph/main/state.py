@@ -19,15 +19,27 @@ class MainTickOptions:
     dispatch_workers: bool = False
     client_factory: ClientFactory | None = None
     team_lead_client_factory: ClientFactory | None = None
+    architecture_client_factory: ClientFactory | None = None
+    engineering_lead_client_factory: ClientFactory | None = None
+    sprint_planner_client_factory: ClientFactory | None = None
     max_workers: int = 1
     max_tool_rounds: int = 3
+    enforce_tool_loop: bool = True
     isolate_worktrees: bool = True
+    async_worker_dispatch: bool = False
+    background_async_worker_dispatch: bool = False
 
     def validate(self) -> "MainTickOptions":
         if self.dispatch_workers and self.client_factory is None:
             raise ValueError("dispatch_workers requires client_factory")
         if self.dispatch_workers and self.team_lead_client_factory is None:
             raise ValueError("dispatch_workers requires team_lead_client_factory")
+        if self.dispatch_workers and self.project_id is None:
+            raise ValueError("dispatch_workers requires project_id")
+        if self.async_worker_dispatch and not self.dispatch_workers:
+            raise ValueError("async_worker_dispatch requires dispatch_workers")
+        if self.background_async_worker_dispatch and not self.async_worker_dispatch:
+            raise ValueError("background_async_worker_dispatch requires async_worker_dispatch")
         return self
 
 
@@ -40,9 +52,15 @@ def build_main_tick_state(config: Config, options: MainTickOptions) -> dict[str,
         "dispatch_workers": options.dispatch_workers,
         "client_factory": options.client_factory,
         "team_lead_client_factory": options.team_lead_client_factory,
+        "architecture_client_factory": options.architecture_client_factory,
+        "engineering_lead_client_factory": options.engineering_lead_client_factory,
+        "sprint_planner_client_factory": options.sprint_planner_client_factory,
         "max_workers": options.max_workers,
         "max_tool_rounds": options.max_tool_rounds,
+        "enforce_tool_loop": options.enforce_tool_loop,
         "isolate_worktrees": options.isolate_worktrees,
+        "async_worker_dispatch": options.async_worker_dispatch,
+        "background_async_worker_dispatch": options.background_async_worker_dispatch,
         "execute_metadata": {"mode": "main_tick_server"},
     }
 

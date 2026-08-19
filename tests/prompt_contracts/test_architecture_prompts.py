@@ -1,6 +1,8 @@
 from tests.prompt_contracts.checks import (
+    evaluate_architecture_reentry_gate_prompt_file,
     evaluate_architect_prompt_file,
     evaluate_engineering_lead_prompt_file,
+    validate_architecture_reentry_gate_output,
     validate_architect_output,
     validate_engineering_lead_output,
 )
@@ -13,6 +15,11 @@ def test_architect_prompt_contract_is_complete():
 
 def test_engineering_lead_prompt_contract_is_complete():
     result = evaluate_engineering_lead_prompt_file("prompts/engineering_lead.md")
+    assert result.passed, result.missing
+
+
+def test_architecture_reentry_gate_prompt_contract_is_complete():
+    result = evaluate_architecture_reentry_gate_prompt_file("prompts/architecture_reentry_gate.md")
     assert result.passed, result.missing
 
 
@@ -115,7 +122,7 @@ def test_engineering_lead_output_schema_accepts_valid_payload():
             "blockers": ["required changes unresolved"],
         },
         "questions_for_pm": ["Is deployment in scope?"],
-        "next_action": "request_changes",
+        "next_action": "operator_architecture_approval",
     }
 
     result = validate_engineering_lead_output(payload)
@@ -131,7 +138,7 @@ def test_engineering_lead_output_schema_rejects_missing_review_fields():
             "team_boundary_feedback": [],
             "sprint_planning_readiness": {"ready": False},
             "questions_for_pm": [],
-            "next_action": "request_changes",
+            "next_action": "operator_architecture_approval",
         }
     )
 
@@ -140,3 +147,11 @@ def test_engineering_lead_output_schema_rejects_missing_review_fields():
     assert "review.findings" in result.missing
     assert "architecture_alignment.concerns" in result.missing
     assert "sprint_planning_readiness.blockers" in result.missing
+
+
+def test_architecture_reentry_gate_output_schema_accepts_valid_decisions():
+    for decision in ["rerun_architecture", "operator_decision", "no_rerun"]:
+        result = validate_architecture_reentry_gate_output(
+            {"decision": decision, "reason": "PM answer was reviewed.", "required_changes": []}
+        )
+        assert result.passed, result.missing

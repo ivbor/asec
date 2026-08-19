@@ -34,6 +34,14 @@ def test_migration_steps_load_table_ddl_from_canonical_schema() -> None:
     assert "model_invocation_ids TEXT NOT NULL DEFAULT '[]'" in statement
 
 
+def test_async_dispatch_jobs_schema_is_loaded_from_canonical_schema() -> None:
+    statement = schema_table_statement("async_dispatch_jobs")
+
+    assert statement.startswith("CREATE TABLE IF NOT EXISTS async_dispatch_jobs")
+    assert "dispatch_options TEXT NOT NULL DEFAULT '{}'" in statement
+    assert "sprint_worker_run_id TEXT" in statement
+
+
 def test_schema_statement_execution_uses_backend_client_hook() -> None:
     calls = []
 

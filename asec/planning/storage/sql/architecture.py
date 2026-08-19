@@ -26,6 +26,14 @@ WHERE project_id = ?
 ORDER BY created_at DESC
 """
 
+SELECT_LATEST_ARCHITECTURE_PACKAGE_BY_PROJECT = """
+SELECT *
+FROM architecture_packages
+WHERE project_id = ?
+ORDER BY created_at DESC
+LIMIT 1
+"""
+
 UPDATE_ARCHITECTURE_PACKAGE_VALUES = """
 UPDATE architecture_packages SET
     summary = ?,

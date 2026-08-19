@@ -61,15 +61,28 @@ class Config:
         state_dir = project_root / ".asec"
         settings_path = state_dir / "config.toml"
         db_path = state_dir / "state.db"
+        prompts_dir = _resolve_prompts_dir(project_root)
         return cls(
             root=project_root,
             state_dir=state_dir,
             db_path=db_path,
             artifacts_dir=state_dir / "artifacts",
-            prompts_dir=project_root / "prompts",
+            prompts_dir=prompts_dir,
             settings_path=settings_path,
             settings=_load_settings(settings_path),
             database=select_database(db_path),
+        )
+
+    def with_root(self, root: str | Path) -> "Config":
+        return Config(
+            root=Path(root).resolve(),
+            state_dir=self.state_dir,
+            db_path=self.db_path,
+            artifacts_dir=self.artifacts_dir,
+            prompts_dir=self.prompts_dir,
+            settings_path=self.settings_path,
+            settings=self.settings,
+            database=self.database,
         )
 
     @property
@@ -91,6 +104,14 @@ def _load_settings(path: Path) -> dict[str, Any]:
     if not isinstance(settings, dict):
         raise ValueError("runtime config must be a TOML table")
     return settings
+
+
+def _resolve_prompts_dir(project_root: Path) -> Path:
+    project_prompts_dir = project_root / "prompts"
+    if project_prompts_dir.exists():
+        return project_prompts_dir
+    package_prompts_dir = Path(__file__).resolve().parents[2] / "prompts"
+    return package_prompts_dir
 
 
 def select_database(sqlite_path: Path) -> DatabaseSelection:

@@ -65,15 +65,18 @@ pm_context_summary
 
 ### Sprint Planning
 
-Expected responsibility:
-
 ```text
 review_project_goal
   -> review_architecture
-  -> package_related_work
-  -> create_sprint_plan
-  -> create_task_candidates
-  -> sprint_plan_gate
+  -> review_previous_sprint_results
+  -> engineering_lead_generates_candidate_tasks
+  -> pm_reviews_scope
+  -> estimate_sprint_capacity
+  -> assign_owners
+  -> capability_requirement_extraction
+  -> sprint_plan_approval
+       needs_revision -> engineering_lead_generates_candidate_tasks
+       approved -> END
 ```
 
 ### Worker Team
@@ -103,10 +106,20 @@ Expected responsibility:
 ```text
 classify_failure
   -> determine_owner
-  -> suggest_repair
-  -> create_or_refine_follow_up_task
+  -> choose_resolution_strategy
+       retry_same_task
+       reformulate_task
+       split_task
+       substitute_task
+       remove_task
+       ask_client_or_request_integration
+  -> produce_revised_work_plan
   -> return_to_task_dispatch
 ```
+
+`unclear_requirements` is the planned failure category that routes back to PM clarification. This route should create or reuse a PM interview turn instead of producing an implementation follow-up task.
+
+Only requirements-level ambiguity should use this edge: user intent, acceptance criteria, workflow conflict, data semantics, integration expectations, or non-functional constraints. Tool failures, ownership/path expansion, test failures, implementation errors, dependency blockers, and maintainability findings stay with worker-team, engineering-lead, failure-triage, or operator gates.
 
 ### Architecture Drift
 

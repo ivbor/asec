@@ -69,6 +69,10 @@ def list_architecture_packages(conn: sqlite3.Connection, project_id: str | None 
     return architecture_repo.list_architecture_packages(conn, project_id)
 
 
+def get_latest_architecture_package(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+    return architecture_repo.get_latest_architecture_package_for_project(conn, project_id)
+
+
 def update_architecture_package(
     conn: sqlite3.Connection,
     config: Config,

@@ -14,9 +14,11 @@ from ..review.quality_benchmarks import (
     has_regression_coverage_evidence,
     is_code_path,
     regression_coverage_command_text,
+    requires_regression_coverage_benchmark,
 )
 from .execution_results import WorkerExecutionResult
 from .models import WorkerReviewCreate
+from .task_intent import has_discovery_activity, requires_implementation
 
 
 def attempt_status_from_execution(execution: WorkerExecutionResult) -> str:
@@ -52,6 +54,49 @@ def local_review_from_triage(worker_run_id: str, triage: dict[str, Any]) -> Work
             tests_reviewed=[],
             architecture_alignment="Tool contract correction is required before implementation review",
         )
+    if action == "request_result_contract_correction":
+        result = triage.get("related_work_packet", {}).get("subject", {}).get("result") or {}
+        result_contract_failures = [
+            str(failure)
+            for failure in result.get("failures", [])
+            if isinstance(failure, str) and "result_contract_error" in failure
+        ]
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="request_changes",
+            findings=[triage["reason"], "Worker submitted result claims contradicted by recorded execution evidence"],
+            required_changes=result_contract_failures + [
+                "Retry with a result package that only marks code/test/docs/tooling deliverables satisfied "
+                "when recorded changed_files and changed_file evidence prove the change; otherwise report "
+                "analysis_report or no_change_decision with concrete prose evidence"
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Result package correction is required before implementation review",
+        )
+    if action == "request_denied_tool_command_correction":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="request_changes",
+            findings=[triage["reason"], "The requested command is permanently forbidden and cannot be allowlisted"],
+            required_changes=[
+                "Retry with an allowed validation command, structured inspected-fact evidence, or prose/report evidence "
+                "instead of arbitrary shell, interpreter eval, generic utility, or inline-script execution"
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Validation method must comply with supervised tool policy before implementation review",
+        )
+    if action == "request_tool_policy_remediation":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="block",
+            findings=[triage["reason"], "Worker requested a supervised tool command that current policy denies"],
+            required_changes=[
+                "Escalate to engineering lead to either add the needed command to the allowlist "
+                "or choose an already allowed validation command"
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Blocked on tool policy, not implementation evidence",
+        )
     if action in {"needs_follow_up_candidate", "create_follow_up_candidate"}:
         return WorkerReviewCreate(
             worker_run_id=worker_run_id,
@@ -60,6 +105,15 @@ def local_review_from_triage(worker_run_id: str, triage: dict[str, Any]) -> Work
             required_changes=["Create or link the required follow-up task before retrying this implementation"],
             tests_reviewed=[],
             architecture_alignment="Blocked on scoped follow-up before local retry",
+        )
+    if action == "request_pm_clarification":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="block",
+            findings=[triage["reason"], "Worker-team lead requires engineering lead PM clarification before retry"],
+            required_changes=["Escalate the unclear requirement to PM/client before retrying implementation"],
+            tests_reviewed=[],
+            architecture_alignment="Blocked on product or requirements ambiguity",
         )
     if action == "request_structured_blocker_or_follow_up":
         return WorkerReviewCreate(
@@ -96,17 +150,39 @@ def critique_from_review(review: WorkerReviewCreate) -> str:
 def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> WorkerReviewCreate:
     result = triage["related_work_packet"]["subject"]["result"] or {}
     changed_files = result.get("changed_files", [])
-    failures = result.get("failures", [])
+    failures = _blocking_failures(result)
     test_status = result.get("test_status")
     acceptance_coverage = result.get("acceptance_criteria_coverage", [])
     tests_run = result.get("tests_run", [])
-    deliverable_failures = _deliverable_validation_failures(result)
+    subject = triage.get("related_work_packet", {}).get("subject", {})
+    task_identity_parts = [
+        subject.get("title", ""),
+        subject.get("goal", ""),
+    ]
+    discovery_only_completion = (
+        any(str(part or "").strip() for part in task_identity_parts)
+        and requires_implementation(task_identity_parts)
+        and has_discovery_activity(task_identity_parts)
+    )
+    if test_status == "blocked" and not failures:
+        test_status = "not_run"
+    deliverable_failures = _deliverable_validation_failures(result, failures=failures, test_status=test_status)
+    no_change_pressure_failures = _no_change_pressure_failures(
+        result,
+        discovery_only_completion=discovery_only_completion,
+    )
     changed_code_files = [path for path in changed_files if is_code_path(path)]
-    missing_regression_coverage = bool(changed_code_files) and not has_regression_coverage_evidence(tests_run)
+    regression_benchmarks = triage.get("repo_regression_benchmarks", {})
+    missing_regression_coverage = (
+        bool(changed_code_files)
+        and requires_regression_coverage_benchmark(regression_benchmarks)
+        and not has_regression_coverage_evidence(tests_run)
+    )
     no_change_completion = (
         not changed_files
         and not failures
         and not deliverable_failures
+        and not no_change_pressure_failures
         and bool(acceptance_coverage)
         and test_status in {"not_run", "not_applicable", "passed"}
     )
@@ -144,9 +220,10 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     if failures:
         required_changes.append("Resolve worker-reported failures before local subloop acceptance")
     required_changes.extend(deliverable_failures)
+    required_changes.extend(no_change_pressure_failures)
     if missing_regression_coverage:
         minimum_percent = (
-            triage.get("repo_regression_benchmarks", {})
+            regression_benchmarks
             .get("coverage", {})
             .get("minimum_percent", 88)
         )
@@ -167,14 +244,35 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     )
 
 
-def _deliverable_validation_failures(result: dict[str, Any]) -> list[str]:
+def _no_change_pressure_failures(
+    result: dict[str, Any],
+    *,
+    discovery_only_completion: bool,
+) -> list[str]:
+    changed_files = result.get("changed_files", [])
+    if changed_files:
+        return []
+    if discovery_only_completion:
+        return [
+            "Do not complete implementation/refactor work by only finding, locating, confirming, or mapping files; "
+            "continue into a bounded code change, submit a concrete no_change_decision, or report a structured blocker"
+        ]
+    return []
+
+
+def _deliverable_validation_failures(
+    result: dict[str, Any],
+    *,
+    failures: list[str] | None = None,
+    test_status: str | None = None,
+) -> list[str]:
     deliverables = result.get("deliverables", [])
     if not isinstance(deliverables, list) or not deliverables:
         return []
-    failures = result.get("failures", [])
+    failures = failures if failures is not None else result.get("failures", [])
     changed_files = result.get("changed_files", [])
     tests_run = result.get("tests_run", [])
-    test_status = result.get("test_status")
+    test_status = test_status if test_status is not None else result.get("test_status")
     validation_failures: list[str] = []
     for index, deliverable in enumerate(deliverables):
         if not isinstance(deliverable, dict):
@@ -240,3 +338,46 @@ def _evidence_status(evidence: dict[str, Any]) -> str:
 def _has_prose_evidence(evidence_items: list[Any]) -> bool:
     prose_types = {"prose_artifact", "report", "final_answer"}
     return any(isinstance(item, dict) and str(item.get("type") or "") in prose_types for item in evidence_items)
+
+
+def _blocking_failures(result: dict[str, Any]) -> list[str]:
+    raw_failures = result.get("failures", [])
+    if not isinstance(raw_failures, list):
+        return []
+    return [
+        str(failure)
+        for failure in raw_failures
+        if isinstance(failure, str) and not _is_nonblocking_analysis_failure(failure, result)
+    ]
+
+
+def _is_nonblocking_analysis_failure(failure: str, result: dict[str, Any]) -> bool:
+    text = failure.lower()
+    if _has_changed_files(result):
+        return False
+    if _has_only_analysis_deliverables(result):
+        if "no focused tests were run" in text:
+            return True
+        if "test gap" in text or "tests are missing" in text:
+            return True
+    if not any(marker in text for marker in ["schema_invalid", "tool_contract_error", "supervisor", "read_file"]):
+        return False
+    return any(marker in text for marker in ["corrected", "reconciled", "not used as evidence", "not used as completion evidence"])
+
+
+def _has_changed_files(result: dict[str, Any]) -> bool:
+    changed_files = result.get("changed_files", [])
+    return isinstance(changed_files, list) and bool(changed_files)
+
+
+def _has_only_analysis_deliverables(result: dict[str, Any]) -> bool:
+    deliverables = result.get("deliverables", [])
+    if not isinstance(deliverables, list) or not deliverables:
+        return False
+    allowed = {"analysis_report", "prose_answer", "no_change_decision", "blocker_report"}
+    for deliverable in deliverables:
+        if not isinstance(deliverable, dict):
+            return False
+        if str(deliverable.get("type") or "") not in allowed:
+            return False
+    return True

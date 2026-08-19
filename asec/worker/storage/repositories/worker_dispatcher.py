@@ -3,7 +3,11 @@ from __future__ import annotations
 from typing import Any
 
 from ..sql.worker_dispatcher import (
+    COUNT_ASYNC_DISPATCH_JOBS_FILTERED,
+    INSERT_ASYNC_DISPATCH_JOB,
     INSERT_SPRINT_WORKER_RUN,
+    SELECT_ASYNC_DISPATCH_JOB_BY_ID,
+    SELECT_ASYNC_DISPATCH_JOBS_FILTERED,
     SELECT_CANDIDATE_TASKS,
     SELECT_LOCK_WORKER_PATH_KEYS,
     SELECT_RUNNING_WORKER_SUBLOOPS,
@@ -16,8 +20,12 @@ from ..sql.worker_dispatcher import (
     SELECT_TASK_STATUS_BY_ID,
     SELECT_TERMINAL_WORKER_SUBLOOPS,
     SELECT_WORKER_RUN_RESULT_REF_BY_ID,
+    UPDATE_ASYNC_DISPATCH_JOB_ABANDONED,
     UPDATE_SPRINT_WORKER_RUN_COMPLETION,
-    UPDATE_TASK_READY,
+    UPDATE_ASYNC_DISPATCH_JOB_COMPLETED,
+    UPDATE_ASYNC_DISPATCH_JOB_FAILED,
+    UPDATE_ASYNC_DISPATCH_JOB_STARTED,
+    UPDATE_TASK_STATUS,
     UPDATE_WORKER_TEAM_TASK_SUBLOOP,
 )
 
@@ -29,6 +37,81 @@ def get_sprint_worker_run(conn: Any, sprint_worker_run_id: str) -> Any | None:
 def list_sprint_worker_runs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_SPRINT_WORKER_RUNS_FILTERED.format(where=where), params).fetchall())
+
+
+def get_async_dispatch_job(conn: Any, job_id: str) -> Any | None:
+    return conn.execute(SELECT_ASYNC_DISPATCH_JOB_BY_ID, (job_id,)).fetchone()
+
+
+def list_async_dispatch_jobs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return list(conn.execute(SELECT_ASYNC_DISPATCH_JOBS_FILTERED.format(where=where), params).fetchall())
+
+
+def count_async_dispatch_jobs(conn: Any, *, clauses: list[str], params: list[str]) -> int:
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    row = conn.execute(COUNT_ASYNC_DISPATCH_JOBS_FILTERED.format(where=where), params).fetchone()
+    return int(row["count"] if row is not None else 0)
+
+
+def insert_async_dispatch_job(
+    conn: Any,
+    *,
+    job_id: str,
+    project_id: str | None,
+    sprint_plan_id: str | None,
+    dispatch_options_json: str,
+    requested_by: str,
+    created_at: str,
+    metadata_json: str,
+) -> None:
+    conn.execute(
+        INSERT_ASYNC_DISPATCH_JOB,
+        (
+            job_id,
+            project_id,
+            sprint_plan_id,
+            "queued",
+            dispatch_options_json,
+            None,
+            None,
+            requested_by,
+            created_at,
+            None,
+            None,
+            metadata_json,
+        ),
+    )
+
+
+def mark_async_dispatch_job_started(conn: Any, *, job_id: str, started_at: str, metadata_json: str) -> None:
+    conn.execute(UPDATE_ASYNC_DISPATCH_JOB_STARTED, (started_at, metadata_json, job_id))
+
+
+def mark_async_dispatch_job_completed(
+    conn: Any,
+    *,
+    job_id: str,
+    sprint_worker_run_id: str,
+    completed_at: str,
+    metadata_json: str,
+) -> None:
+    conn.execute(UPDATE_ASYNC_DISPATCH_JOB_COMPLETED, (sprint_worker_run_id, completed_at, metadata_json, job_id))
+
+
+def mark_async_dispatch_job_failed(conn: Any, *, job_id: str, error: str, completed_at: str, metadata_json: str) -> None:
+    conn.execute(UPDATE_ASYNC_DISPATCH_JOB_FAILED, (error, completed_at, metadata_json, job_id))
+
+
+def mark_async_dispatch_job_abandoned(
+    conn: Any,
+    *,
+    job_id: str,
+    error: str,
+    completed_at: str,
+    metadata_json: str,
+) -> None:
+    conn.execute(UPDATE_ASYNC_DISPATCH_JOB_ABANDONED, (error, completed_at, metadata_json, job_id))
 
 
 def list_running_task_ids(conn: Any, *, project_id: str | None) -> list[Any]:
@@ -136,7 +219,11 @@ def get_task_status(conn: Any, task_id: str) -> Any | None:
 
 
 def set_task_ready(conn: Any, *, task_id: str, updated_at: str) -> None:
-    conn.execute(UPDATE_TASK_READY, ("ready", updated_at, task_id))
+    set_task_status(conn, task_id=task_id, status="ready", updated_at=updated_at)
+
+
+def set_task_status(conn: Any, *, task_id: str, status: str, updated_at: str) -> None:
+    conn.execute(UPDATE_TASK_STATUS, (status, updated_at, task_id))
 
 
 def get_dependency_task_status(conn: Any, dependency_id: str) -> Any | None:

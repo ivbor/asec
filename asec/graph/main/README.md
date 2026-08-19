@@ -21,6 +21,7 @@ It is intentionally narrow: it coordinates existing domain services and worker-t
 
 - Runs one tick or tick loop through the graph runner.
 - Records the aggregate tick log and audit event.
+- Accepts optional model-client factories for worker dispatch, architecture council, engineering-lead review, and sprint planning.
 
 `state.py`
 
@@ -73,6 +74,12 @@ It is intentionally narrow: it coordinates existing domain services and worker-t
 
 - Dispatches ready work into worker-team execution when server dispatch is enabled.
 - Hands control to the worker-team subgraph through the worker dispatcher; retry behavior remains inside the worker-team/worker-subloop path, not as a main graph retry edge.
+
+## Live Planning Model Calls
+
+The server CLI keeps planning model execution explicit. `asec server tick --execute-planning-models`
+passes Codex CLI clients into the architecture-council and sprint-planning subgraphs. Without the flag,
+those subgraphs run only their deterministic handoff nodes and skip model-backed persistence.
 
 ## Refactor Direction
 

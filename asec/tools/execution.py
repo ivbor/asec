@@ -54,8 +54,33 @@ def execute_tool(
     if tool_name == "git_status":
         return git_status.execute(config, timeout)
     if tool_name == "test_command":
-        return test_command.execute(args, workdir, timeout)
+        return test_command.execute(conn, request, args, workdir, timeout)
     raise ValueError(f"unsupported tool: {tool_name}")
+
+
+async def execute_tool_async(
+    conn: sqlite3.Connection,
+    config: Config,
+    request: sqlite3.Row,
+    args: dict[str, Any],
+    timeout: int,
+) -> ToolExecutionResult:
+    """Async adapter for tool execution.
+
+    This is intentionally limited to tool execution, not the full persisted tool
+    lifecycle. The lifecycle still owns locks, state transitions, artifacts, and
+    DB writes. Command-backed tools use native async subprocesses; fast in-process
+    tools reuse the sync adapter until the dispatcher migration reaches DB
+    connection ownership.
+    """
+
+    tool_name = request["tool_name"]
+    workdir = _resolve_workdir(config, request["working_directory"])
+    if tool_name == "git_status":
+        return await git_status.execute_async(config, timeout)
+    if tool_name == "test_command":
+        return await test_command.execute_async(conn, request, args, workdir, timeout)
+    return execute_tool(conn, config, request, args, timeout)
 
 
 def lock_keys(config: Config, tool_name: str, args: dict[str, Any], working_directory: str) -> list[str]:
@@ -77,6 +102,8 @@ def tool_error_class(exc: Exception) -> str:
     message = str(exc).lower()
     if "owned_paths" in message or "outside project root" in message:
         return "ownership_violation"
+    if "not in the configured allowlist" in message:
+        return "permission_denied"
     if "not in the phase 0 allowlist" in message or "permission" in message:
         return "permission_denied"
     if isinstance(exc, (KeyError, TypeError, ValueError)):
@@ -87,6 +114,7 @@ def tool_error_class(exc: Exception) -> str:
 def mark_written_path_stale(
     conn: sqlite3.Connection,
     config: Config,
+    path_config: Config,
     request: sqlite3.Row,
     arguments: dict[str, Any],
 ) -> None:
@@ -96,11 +124,14 @@ def mark_written_path_stale(
     project_id = request["project_id"] or _task_project_id(conn, request["task_id"])
     if project_id is None:
         return
+    absolute_path = Path(path)
+    if not absolute_path.is_absolute():
+        absolute_path = path_config.root / absolute_path
     mark_codebase_path_stale(
         conn,
         config,
         project_id=project_id,
-        path=path,
+        path=str(absolute_path),
         actor="tool_executor",
     )
 

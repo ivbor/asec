@@ -21,11 +21,20 @@ from .storage.repositories import worker_subloops as subloop_repo
 from .subloop_attempts import list_worker_attempts, record_worker_attempt, update_worker_attempt_review
 from .subloop_escalation import escalation_result_from_metadata, terminal_escalation_payload
 from .subloop_execution import (
+    execute_worker_subloop_attempt_async,
     execute_worker_subloop_attempt,
+    retry_worker_subloop_attempt_async,
     retry_worker_subloop_attempt,
+    run_worker_subloop_until_terminal_async,
     run_worker_subloop_until_terminal,
 )
-from .subloop_lifecycle import complete_worker_subloop, create_worker_subloop, get_worker_subloop, list_worker_subloops
+from .subloop_lifecycle import (
+    complete_worker_subloop,
+    create_worker_subloop,
+    extend_worker_subloop_attempt_limit,
+    get_worker_subloop,
+    list_worker_subloops,
+)
 from .subloop_local_review import review_worker_subloop_attempt
 from .subloop_results import WorkerSubloopEscalationResult
 from .subloop_views import subloop_dict
@@ -51,8 +60,8 @@ def escalate_worker_subloop_terminal(
     worker_run = subloop_repo.get_worker_run(conn, latest_attempt["worker_run_id"])
     if worker_run is None:
         raise ValueError(f"worker run not found: {latest_attempt['worker_run_id']}")
-    if worker_run["status"] != "reviewed":
-        raise ValueError("worker subloop escalation requires final worker run status reviewed")
+    if worker_run["status"] not in {"reviewed", "accepted"}:
+        raise ValueError("worker subloop escalation requires final worker run status reviewed or accepted")
 
     existing = subloop["metadata"].get("escalation")
     if isinstance(existing, dict):

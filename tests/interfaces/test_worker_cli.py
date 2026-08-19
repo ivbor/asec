@@ -176,6 +176,28 @@ def test_worker_cli_is_registered():
     )
     team_tasks_args = parser.parse_args( ["debug", "worker", "team", "tasks", "team-1", "--status", "pending"])
     team_task_show_args = parser.parse_args( ["debug", "worker", "team", "task", "show", "team-task-1"])
+    team_review_show_args = parser.parse_args(["debug", "worker", "team", "review", "show", "team-1"])
+    team_review_list_args = parser.parse_args(
+        [
+            "debug",
+            "worker",
+            "team",
+            "review",
+            "list",
+            "--project-id",
+            "project-1",
+            "--task-id",
+            "task-1",
+            "--status",
+            "failed",
+            "--decision",
+            "retry_all",
+            "--pending-only",
+        ]
+    )
+    team_review_apply_args = parser.parse_args(
+        ["debug", "worker", "team", "review", "apply", "team-1", "--decision", "retry_some", "--actor", "operator"]
+    )
     team_task_complete_args = parser.parse_args(
         [
             "debug",
@@ -304,6 +326,18 @@ def test_worker_cli_is_registered():
     assert team_tasks_args.status == "pending"
     assert team_task_show_args.func.__name__ == "cmd_worker_team_task_show"
     assert team_task_show_args.worker_team_task_id == "team-task-1"
+    assert team_review_show_args.func.__name__ == "cmd_worker_team_review_show"
+    assert team_review_show_args.worker_team_id == "team-1"
+    assert team_review_list_args.func.__name__ == "cmd_worker_team_review_list"
+    assert team_review_list_args.project_id == "project-1"
+    assert team_review_list_args.task_id == "task-1"
+    assert team_review_list_args.status == "failed"
+    assert team_review_list_args.decision == "retry_all"
+    assert team_review_list_args.pending_only is True
+    assert team_review_apply_args.func.__name__ == "cmd_worker_team_review_apply"
+    assert team_review_apply_args.worker_team_id == "team-1"
+    assert team_review_apply_args.decision == "retry_some"
+    assert team_review_apply_args.actor == "operator"
     assert team_task_complete_args.func.__name__ == "cmd_worker_team_task_complete"
     assert team_task_complete_args.worker_team_task_id == "team-task-1"
     assert team_task_complete_args.status == "blocked"

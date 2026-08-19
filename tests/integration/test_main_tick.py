@@ -1,8 +1,11 @@
+import asyncio
 import json
 from pathlib import Path
 
 from asec.planning.architecture_versions import create_architecture_package_revision
+from asec.planning.pm import list_interview_turns
 from asec.control.capability_reports import create_capability_check_report
+from asec.monitoring.artifacts import read_artifact, write_artifact
 from asec.monitoring.audit import list_events
 from asec.review.code_audits import list_code_audit_triggers
 from tests.review.test_code_audits import _accepted_worker_run, _project_with_scanned_map
@@ -12,7 +15,7 @@ from asec.control.models import CapabilityCheckReportCreate, ProjectCreate, Task
 from asec.planning.models import ArchitecturePackageRevisionCreate, SprintTaskCandidateCreate
 from asec.worker.models import WorkerResultCreate, WorkerReviewCreate, WorkerRunCreate
 from asec.model_clients.base import ModelRequest, ModelResponse
-from asec.graph.main import get_main_tick_status, run_main_tick
+from asec.graph.main import get_main_tick_status, run_main_loop_async, run_main_tick
 from asec.control.projects import create_project
 from asec.review.quality_benchmarks import regression_coverage_command_text
 from asec.monitoring.runtime_logs import list_runtime_logs
@@ -38,6 +41,8 @@ from asec.worker.workers import (
     list_worker_reviews,
     submit_worker_result,
 )
+from asec.worker.worker_dispatcher import get_sprint_worker_run
+from asec.worker.async_dispatch_jobs import AsyncDispatchJobCreate, create_async_dispatch_job, list_async_dispatch_jobs, schedule_queued_async_dispatch_jobs
 from tests.planning.test_architecture_versions import make_approved_package
 from tests.planning.test_sprint_plans import sprint_plan_create
 
@@ -106,6 +111,41 @@ class PromptAwareWorkerClient:
                         "failures": [],
                         "acceptance_criteria_coverage": payload["task"]["acceptance_criteria"],
                         "notes": "done",
+                    },
+                }
+            ),
+            exit_code=0,
+            model="fake-worker",
+        )
+
+
+class UnclearRequirementsBlockerClient:
+    def __init__(self) -> None:
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        return ModelResponse(
+            content=json.dumps(
+                {
+                    "tool_execution_requests": [],
+                    "worker_result": {
+                        "tests_run": [],
+                        "test_status": "blocked",
+                        "failures": [],
+                        "acceptance_criteria_coverage": [],
+                        "notes": "Blocked because product requirements are ambiguous.",
+                        "blocker_report": {
+                            "blocker_type": "unclear_requirements",
+                            "blocked_on": "Whether spreadsheet formulas must be preserved or only computed values are required.",
+                            "evidence": [
+                                "task asks for parser behavior but acceptance criteria do not define formula handling"
+                            ],
+                            "why_worker_cannot_continue": (
+                                "The implementation and regression tests differ depending on the product decision."
+                            ),
+                            "recommended_repair": "Ask PM/client to clarify formula preservation requirements.",
+                        },
                     },
                 }
             ),
@@ -191,6 +231,9 @@ def test_main_tick_scans_context_and_moves_planned_task_to_ready(conn, config):
     status = get_main_tick_status(conn, project_id=project_id)
     assert status.ready_tasks == 1
     assert status.planned_tasks == 0
+    assert status.queued_async_dispatch_jobs == 0
+    assert status.running_async_dispatch_jobs == 0
+    assert status.failed_async_dispatch_jobs == 0
     logs = list_runtime_logs(conn, project_id=project_id)
     assert [log["action_type"] for log in logs] == [
         "code_map.scan",
@@ -202,6 +245,8 @@ def test_main_tick_scans_context_and_moves_planned_task_to_ready(conn, config):
     trace_events = list_trace_events(conn, project_id=project_id)
     assert "graph.run.started" in [event["event_type"] for event in trace_events]
     assert [event["source"] for event in trace_events if event["event_type"] == "node.started"] == [
+        "main_tick.pm_interview",
+        "main_tick.planning_subgraphs",
         "main_tick.scan_code_maps",
         "main_tick.assemble_task_contexts",
         "main_tick.promote_ready_tasks",
@@ -280,6 +325,224 @@ def test_main_tick_uses_team_lead_client_for_dispatch_decomposition(conn, config
     assert payload["task"]["acceptance_criteria"] == ["first slice is done"]
     assert payload["parent_task"]["acceptance_criteria"] == ["first slice is done", "second slice is done"]
     assert get_task(conn, task_id)["status"] == "ready"
+
+
+def test_main_tick_can_dispatch_workers_through_async_bridge(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id = _planned_task(conn, config)
+    worker = PromptAwareWorkerClient()
+
+    result = run_main_tick(
+        conn,
+        config,
+        project_id=project_id,
+        dispatch_workers=True,
+        async_worker_dispatch=True,
+        enforce_tool_loop=False,
+        client_factory=lambda: worker,
+        team_lead_client_factory=lambda: DecompositionForModuleUpdateClient(),
+        isolate_worktrees=False,
+    )
+
+    assert result.dispatch_result is not None
+    assert result.dispatch_result.selected_task_ids == [task_id]
+    assert result.dispatch_result.task_results[0].worker_subloop_status == "succeeded"
+    run = get_sprint_worker_run(conn, result.dispatch_result.sprint_worker_run_id)
+    assert run["metadata"]["mode"] == "main_tick_server"
+    assert run["metadata"]["execution_mode"] == "async"
+    jobs = list_async_dispatch_jobs(conn, project_id=project_id)
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "completed"
+    assert jobs[0]["sprint_worker_run_id"] == result.dispatch_result.sprint_worker_run_id
+    assert jobs[0]["dispatch_options"]["max_workers"] == 1
+    status = get_main_tick_status(conn, project_id=project_id)
+    assert status.queued_async_dispatch_jobs == 0
+    assert status.running_async_dispatch_jobs == 0
+    assert status.failed_async_dispatch_jobs == 0
+
+
+def test_main_tick_async_dispatch_can_run_supervised_tool_loop(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id = _planned_task(conn, config)
+    client = IterativeToolClient()
+
+    result = run_main_tick(
+        conn,
+        config,
+        project_id=project_id,
+        dispatch_workers=True,
+        async_worker_dispatch=True,
+        client_factory=lambda: client,
+        team_lead_client_factory=lambda: DecompositionForModuleUpdateClient(),
+        isolate_worktrees=False,
+    )
+
+    assert result.dispatch_result is not None
+    task_result = result.dispatch_result.task_results[0]
+    assert result.dispatch_result.selected_task_ids == [task_id]
+    assert task_result.worker_subloop_status == "succeeded"
+    assert task_result.changed_files == ["pkg/module.py"]
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'server'\n"
+    run = get_worker_run(conn, task_result.worker_run_id)
+    assert len(run["tool_request_ids"]) == 1
+    tool_events = [
+        event
+        for event in list_trace_events(conn, tool_execution_id=run["tool_request_ids"][0])
+        if event["event_type"].startswith("tool.execution.")
+    ]
+    assert [event["metadata"]["execution_mode"] for event in tool_events] == ["async", "async"]
+
+
+def test_main_loop_async_schedules_background_worker_dispatch(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id = _planned_task(conn, config)
+    worker = PromptAwareWorkerClient()
+
+    results = asyncio.run(
+        run_main_loop_async(
+            conn,
+            config,
+            project_id=project_id,
+            dispatch_workers=True,
+            async_worker_dispatch=True,
+            background_async_worker_dispatch=True,
+            enforce_tool_loop=False,
+            client_factory=lambda: worker,
+            team_lead_client_factory=lambda: DecompositionForModuleUpdateClient(),
+            isolate_worktrees=False,
+            max_ticks=1,
+            interval_seconds=0.01,
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].dispatch_result is None
+    jobs = list_async_dispatch_jobs(conn, project_id=project_id)
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "completed"
+    assert jobs[0]["sprint_worker_run_id"] is not None
+    assert jobs[0]["dispatch_options"]["max_workers"] == 1
+    run = get_sprint_worker_run(conn, jobs[0]["sprint_worker_run_id"])
+    assert run["selected_task_ids"] == [task_id]
+    assert run["metadata"]["execution_mode"] == "async"
+
+
+def test_async_dispatch_scheduler_runs_multiple_queued_jobs_concurrently(conn, config):
+    _copy_worker_prompt(config)
+    project_id, first_task_id = _planned_task(conn, config)
+    (config.root / "pkg_two").mkdir()
+    (config.root / "pkg_two" / "module.py").write_text("def run_two():\n    return None\n", encoding="utf-8")
+    second_task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id,
+            title="Update second module",
+            goal="Update second module behavior",
+            owner_role="platform",
+            owned_paths=["pkg_two"],
+            acceptance_criteria=["second module is updated"],
+        ),
+    )
+    run_main_tick(conn, config, project_id=project_id)
+    first_job_id = create_async_dispatch_job(
+        conn,
+        config,
+        AsyncDispatchJobCreate(
+            project_id=project_id,
+            dispatch_options={
+                "task_ids": [first_task_id],
+                "max_workers": 1,
+                "execute_metadata": {"mode": "background_stress"},
+                "enforce_tool_loop": False,
+                "isolate_worktrees": False,
+            },
+        ),
+    )
+    second_job_id = create_async_dispatch_job(
+        conn,
+        config,
+        AsyncDispatchJobCreate(
+            project_id=project_id,
+            dispatch_options={
+                "task_ids": [second_task_id],
+                "max_workers": 1,
+                "execute_metadata": {"mode": "background_stress"},
+                "enforce_tool_loop": False,
+                "isolate_worktrees": False,
+            },
+        ),
+    )
+
+    async def run_scheduler():
+        result = await schedule_queued_async_dispatch_jobs(
+            conn,
+            config,
+            project_id=project_id,
+            client_factory=PromptAwareWorkerClient,
+            team_lead_client_factory=DecompositionForModuleUpdateClient,
+            actor="scheduler",
+            limit=2,
+        )
+        await asyncio.gather(*result.tasks)
+        return result
+
+    result = asyncio.run(run_scheduler())
+
+    assert result.scheduled_job_ids == [first_job_id, second_job_id]
+    jobs = list_async_dispatch_jobs(conn, project_id=project_id)
+    jobs_by_id = {job["id"]: job for job in jobs}
+    assert jobs_by_id[first_job_id]["status"] == "completed"
+    assert jobs_by_id[second_job_id]["status"] == "completed"
+    assert jobs_by_id[first_job_id]["sprint_worker_run_id"] != jobs_by_id[second_job_id]["sprint_worker_run_id"]
+    first_run = get_sprint_worker_run(conn, jobs_by_id[first_job_id]["sprint_worker_run_id"])
+    second_run = get_sprint_worker_run(conn, jobs_by_id[second_job_id]["sprint_worker_run_id"])
+    assert first_run["selected_task_ids"] == [first_task_id]
+    assert second_run["selected_task_ids"] == [second_task_id]
+    assert first_run["metadata"]["execution_mode"] == "async"
+    assert second_run["metadata"]["execution_mode"] == "async"
+
+
+def test_worker_dispatch_unclear_requirements_blocker_reaches_pm_on_first_escalation(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id = _planned_task(
+        conn,
+        config,
+        acceptance_criteria=["parser behavior is implemented according to clarified spreadsheet formula requirements"],
+    )
+    worker = UnclearRequirementsBlockerClient()
+
+    dispatch_result = run_main_tick(
+        conn,
+        config,
+        project_id=project_id,
+        dispatch_workers=True,
+        client_factory=lambda: worker,
+        team_lead_client_factory=lambda: DecompositionForModuleUpdateClient(),
+        isolate_worktrees=False,
+    )
+
+    assert dispatch_result.dispatch_result is not None
+    task_result = dispatch_result.dispatch_result.task_results[0]
+    assert task_result.worker_subloop_status == "blocked"
+    run = get_worker_run(conn, task_result.worker_run_id)
+    assert run["status"] == "reviewed"
+    local_review = list_worker_reviews(conn, worker_run_id=task_result.worker_run_id)[0]
+    assert local_review["reviewer_role"] == "team_lead"
+    assert local_review["verdict"] == "block"
+    turns = list_interview_turns(conn, project_id)
+    assert len(turns) == 1
+    assert turns[0]["source"] == f"engineering_lead:{task_result.worker_run_id}"
+    assert "formula preservation" in turns[0]["question"]
+
+    waiting_result = run_main_tick(conn, config, project_id=project_id)
+
+    actions = {action.action_type: action for action in waiting_result.actions}
+    assert actions["pm_interview.receive_client_answer"].status == "blocked"
+    assert "worker_subloop.escalate" not in actions
+    assert len(list_interview_turns(conn, project_id)) == 1
+    assert get_worker_subloop(conn, task_result.worker_subloop_id)["metadata"]["escalation"]["worker_run_id"] == task_result.worker_run_id
+    assert get_task(conn, task_id)["status"] == "needs_review"
 
 
 def test_main_tick_resumes_interrupted_running_worker_team(conn, config):
@@ -589,6 +852,50 @@ def test_main_tick_creates_follow_up_candidate_for_structured_worker_blocker(con
     assert get_task(conn, task_id)["status"] == "needs_review"
 
 
+def test_main_tick_routes_unclear_requirements_blocker_to_pm_clarification(conn, config):
+    project_id, task_id, run_id, plan_id = _approved_sprint_blocker_worker_run(conn, config)
+    conn.execute("DELETE FROM worker_blocker_follow_up_task_candidates WHERE worker_run_id = ?", (run_id,))
+    conn.execute("DELETE FROM sprint_task_candidates WHERE sprint_plan_id = ?", (plan_id,))
+    worker_run = get_worker_run(conn, run_id)
+    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (worker_run["result_ref"],)).fetchone()
+    result_payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    result_payload["blocker_report"] = {
+        "blocker_type": "unclear_requirements",
+        "blocked_on": "Whether the parser must preserve spreadsheet formulas or only final values.",
+        "evidence": ["task acceptance criteria says parse spreadsheets but does not define formula behavior"],
+        "why_worker_cannot_continue": "The implementation and regression tests differ depending on this product decision.",
+        "recommended_repair": "Ask PM/client to clarify formula preservation requirements.",
+    }
+    updated_ref = write_artifact(
+        conn,
+        config,
+        "worker_result",
+        result_payload,
+        created_by="worker",
+        project_id=project_id,
+        task_id=task_id,
+    )
+    conn.execute("UPDATE worker_runs SET result_ref = ? WHERE id = ?", (updated_ref, run_id))
+
+    result = run_main_tick(conn, config, project_id=project_id)
+
+    actions = {action.action_type: action for action in result.actions}
+    assert actions["pm_interview.clarification.create"].status == "done"
+    assert actions["pm_interview.clarification.create"].target_id == run_id
+    assert actions["worker_review.triage"].status == "done"
+    assert "worker_blocker.follow_up_candidate.create" not in actions
+    turns = list_interview_turns(conn, project_id)
+    assert len(turns) == 1
+    assert turns[0]["source"] == f"engineering_lead:{run_id}"
+    assert "formula preservation" in turns[0]["question"]
+    assert list_sprint_task_candidates(conn, sprint_plan_id=plan_id) == []
+    review = list_worker_reviews(conn, worker_run_id=run_id)[0]
+    assert review["verdict"] == "block"
+    assert review["required_changes"] == [
+        "Wait for the PM clarification answer, update requirements if needed, then retry with clarified scope"
+    ]
+
+
 def test_main_tick_blocks_worker_retry_when_follow_up_already_exists(conn, config):
     project_id, task_id, run_id, plan_id = _approved_sprint_blocker_worker_run(conn, config)
     create_follow_up_task_candidate_from_worker_blocker(
@@ -779,6 +1086,39 @@ def test_main_tick_creates_request_changes_review_for_tool_contract_error(conn, 
         "test_command requires command as a non-empty argv list"
     ]
     assert get_task(conn, task_id)["status"] == "needs_review"
+
+
+def test_main_tick_blocks_tool_policy_failure_for_engineering_lead_remediation(conn, config):
+    project_id, task_id = _planned_task(conn, config)
+    run_main_tick(conn, config, project_id=project_id)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            failures=[
+                "tool_policy_blocker: tool request abc denied by tool policy: "
+                "test_command is not in the configured allowlist"
+            ],
+            notes="Worker reached validation but the command is not allowed.",
+        ),
+        actor="worker",
+    )
+
+    result = run_main_tick(conn, config, project_id=project_id)
+
+    actions = {action.target_id: action for action in result.actions if action.action_type == "worker_review.triage"}
+    assert actions[run_id].status == "done"
+    assert get_worker_run(conn, run_id)["status"] == "reviewed"
+    review = list_worker_reviews(conn, worker_run_id=run_id)[0]
+    assert review["verdict"] == "block"
+    assert review["required_changes"] == [
+        "Engineering lead must either add the required command to the tool allowlist "
+        "or replan the task to use an already allowed validation command"
+    ]
+    assert "tool-policy configuration" in review["architecture_alignment"]
 
 
 def _planned_task(

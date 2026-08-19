@@ -36,6 +36,7 @@ def create_tool_request(
     config: Config,
     request: ToolRequestCreate,
     *,
+    workspace_config: Config | None = None,
     actor: str = "operator",
 ) -> str:
     request.validate()
@@ -43,14 +44,16 @@ def create_tool_request(
         raise ValueError(f"unsupported tool: {request.tool_name}")
     validate_tool_arguments(request.tool_name, request.arguments)
     decision = classify_tool(request.tool_name, request.arguments)
-    lock_keys_for_request = lock_keys(config, request.tool_name, request.arguments, request.working_directory)
+    project_id = _resolve_tool_request_project_id(conn, request)
+    lock_config = workspace_config or config
+    lock_keys_for_request = lock_keys(lock_config, request.tool_name, request.arguments, request.working_directory)
     status = "denied" if decision.denied else "waiting_for_approval" if decision.approval_required else "validated"
     approval_status = "denied" if decision.denied else "required" if decision.approval_required else "not_required"
     request_id = str(uuid.uuid4())
     tool_repo.insert_tool_request(
         conn,
         request_id=request_id,
-        project_id=request.project_id,
+        project_id=project_id,
         task_id=request.task_id,
         requesting_agent=request.requesting_agent,
         tool_name=request.tool_name,
@@ -178,3 +181,15 @@ def _request(conn: sqlite3.Connection, request_id: str) -> sqlite3.Row:
     if row is None:
         raise ValueError(f"tool request not found: {request_id}")
     return row
+
+
+def _resolve_tool_request_project_id(conn: sqlite3.Connection, request: ToolRequestCreate) -> str | None:
+    if request.task_id is None:
+        return request.project_id
+    task = tool_repo.get_task_project(conn, request.task_id)
+    if task is None:
+        raise ValueError(f"task not found: {request.task_id}")
+    task_project_id = task["project_id"]
+    if request.project_id is not None and request.project_id != task_project_id:
+        raise ValueError("tool request project_id must match task project_id")
+    return task_project_id

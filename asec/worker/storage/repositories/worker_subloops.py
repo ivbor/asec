@@ -15,6 +15,7 @@ from ..sql.worker_subloops import (
     SELECT_WORKER_SUBLOOPS_FILTERED,
     UPDATE_WORKER_ATTEMPT_REVIEW,
     UPDATE_WORKER_SUBLOOP_COMPLETION,
+    UPDATE_WORKER_SUBLOOP_MAX_ATTEMPTS,
     UPDATE_WORKER_SUBLOOP_METADATA,
     UPDATE_WORKER_SUBLOOP_STATUS,
 )
@@ -125,6 +126,10 @@ def complete_worker_subloop(conn: Any, *, worker_subloop_id: str, status: str, c
 
 def update_worker_subloop_metadata(conn: Any, *, worker_subloop_id: str, metadata_json: str) -> None:
     conn.execute(UPDATE_WORKER_SUBLOOP_METADATA, (metadata_json, worker_subloop_id))
+
+
+def update_worker_subloop_max_attempts(conn: Any, *, worker_subloop_id: str, max_attempts: int) -> None:
+    conn.execute(UPDATE_WORKER_SUBLOOP_MAX_ATTEMPTS, (max_attempts, worker_subloop_id))
 
 
 def list_worker_attempts(conn: Any, worker_subloop_id: str) -> list[Any]:

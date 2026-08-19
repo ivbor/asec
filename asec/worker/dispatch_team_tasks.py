@@ -32,6 +32,7 @@ from .worker_teams import (
     create_worker_team,
     create_worker_team_tasks,
     list_worker_teams,
+    replan_worker_team_if_requested,
     start_worker_team_task,
 )
 from .team_decomposition import decompose_worker_team_package_with_model, decompose_worker_team_task_with_model
@@ -76,6 +77,13 @@ def prepare_engineering_team_assignments(
             remaining_capacity = max_parallel_teams - len(assignments)
             if remaining_capacity <= 0:
                 break
+            replan_worker_team_if_requested(
+                conn,
+                config,
+                worker_team_id=team["id"],
+                team_lead_client=engineering_lead_client,
+                actor="team_lead",
+            )
             ready_tasks = select_parallel_ready_team_tasks(conn, team["id"], limit=remaining_capacity)
             if not ready_tasks:
                 resumable = select_resumable_running_team_tasks(conn, team["id"], limit=remaining_capacity)
@@ -178,6 +186,13 @@ def prepare_worker_team_slices(
     active_teams = [team for team in existing_teams if team["status"] in {"created", "planning", "running"}]
     if active_teams:
         worker_team_id = active_teams[-1]["id"]
+        replan_worker_team_if_requested(
+            conn,
+            config,
+            worker_team_id=worker_team_id,
+            team_lead_client=team_lead_client,
+            actor="team_lead",
+        )
     else:
         worker_team_id = create_decomposed_worker_team(
             conn,

@@ -48,6 +48,7 @@ def create_project(conn: Any, config: Config, project: ProjectCreate, *, actor: 
         conn,
         config,
         project_id=project_id,
+        repo_path=repo_path,
         actor="engineering_lead",
     )
     return project_id

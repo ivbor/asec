@@ -9,11 +9,13 @@ from ...planning.architecture import (
     create_architecture_decision,
     create_architecture_package,
     get_architecture_decision,
+    get_latest_architecture_package,
     get_architecture_package,
     list_architecture_decisions,
     list_architecture_packages,
     update_architecture_decision_status,
 )
+from ...planning.architecture_approval_flow import approve_architecture_for_sprint_planning
 from ...planning.architecture_reviews import create_architecture_review, list_architecture_reviews
 from ...storage.db import transaction
 from asec.planning.models import ArchitectureDecisionCreate, ArchitecturePackageCreate, ArchitectureReviewCreate, TeamBoundaryCreate
@@ -44,6 +46,11 @@ def register_architecture_commands(sub: argparse._SubParsersAction[argparse.Argu
     architecture_package_approve.add_argument("--actor", default="operator")
     architecture_package_approve.add_argument("--reason")
     architecture_package_approve.set_defaults(func=cmd_architecture_package_approve)
+    architecture_package_approve_for_sprint = architecture_package_sub.add_parser("approve-for-sprint")
+    architecture_package_approve_for_sprint.add_argument("package_id")
+    architecture_package_approve_for_sprint.add_argument("--actor", default="operator")
+    architecture_package_approve_for_sprint.add_argument("--reason")
+    architecture_package_approve_for_sprint.set_defaults(func=cmd_architecture_package_approve_for_sprint)
 
     architecture_adr = architecture_sub.add_parser("adr")
     architecture_adr_sub = architecture_adr.add_subparsers()
@@ -91,6 +98,9 @@ def register_architecture_commands(sub: argparse._SubParsersAction[argparse.Argu
     architecture_package_list = architecture_package_sub.add_parser("list")
     architecture_package_list.add_argument("--project-id")
     architecture_package_list.set_defaults(func=cmd_architecture_package_list)
+    architecture_package_latest = architecture_package_sub.add_parser("latest")
+    architecture_package_latest.add_argument("--project-id", required=True)
+    architecture_package_latest.set_defaults(func=cmd_architecture_package_latest)
     architecture_package_show = architecture_package_sub.add_parser("show")
     architecture_package_show.add_argument("package_id")
     architecture_package_show.set_defaults(func=cmd_architecture_package_show)
@@ -140,6 +150,12 @@ def cmd_architecture_package_list(args: argparse.Namespace) -> None:
         _print_rows(list_architecture_packages(conn, args.project_id))
 
 
+def cmd_architecture_package_latest(args: argparse.Namespace) -> None:
+    _, conn = conn_from_args(args)
+    with conn:
+        _print_row(get_latest_architecture_package(conn, args.project_id))
+
+
 def cmd_architecture_package_show(args: argparse.Namespace) -> None:
     _, conn = conn_from_args(args)
     with conn:
@@ -158,6 +174,19 @@ def cmd_architecture_package_approve(args: argparse.Namespace) -> None:
         )
     status = "approved" if changed else "already approved"
     print(f"{args.package_id} {status}")
+
+
+def cmd_architecture_package_approve_for_sprint(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn, transaction(conn):
+        result = approve_architecture_for_sprint_planning(
+            conn,
+            config,
+            args.package_id,
+            actor=args.actor,
+            reason=args.reason,
+        )
+    print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
 
 
 def cmd_architecture_adr_create(args: argparse.Namespace) -> None:

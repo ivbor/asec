@@ -17,6 +17,7 @@ def task_payload(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     return {
         "id": row["id"],
         "project_id": row["project_id"],
+        "repo_path": row["repo_path"],
         "title": row["title"],
         "goal": row["goal"],
         "owner_role": row["owner_role"],

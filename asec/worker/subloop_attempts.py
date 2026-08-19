@@ -36,7 +36,7 @@ def record_worker_attempt(
     if worker_run["task_id"] != subloop["task_id"]:
         raise ValueError("worker attempt run does not belong to subloop task")
     attempt_number = subloop_repo.next_attempt_number(conn, worker_subloop_id)
-    if attempt_number > subloop["max_attempts"]:
+    if _counted_attempts(conn, worker_subloop_id) >= subloop["max_attempts"]:
         raise ValueError("worker subloop attempt limit reached")
     attempt_id = str(uuid.uuid4())
     timestamp = now()
@@ -115,3 +115,30 @@ def update_worker_attempt_review(
 def list_worker_attempts(conn: sqlite3.Connection, worker_subloop_id: str) -> list[dict[str, Any]]:
     rows = subloop_repo.list_worker_attempts(conn, worker_subloop_id)
     return [attempt_dict(row) for row in rows]
+
+
+def counted_worker_attempt_count(conn: sqlite3.Connection, worker_subloop_id: str) -> int:
+    return _counted_attempts(conn, worker_subloop_id)
+
+
+def is_policy_only_attempt(attempt: dict[str, Any]) -> bool:
+    metadata = attempt.get("metadata") if isinstance(attempt.get("metadata"), dict) else {}
+    failures = metadata.get("failures") if isinstance(metadata, dict) else []
+    if bool(failures) and all(str(failure).startswith("tool_policy_blocker:") for failure in failures):
+        return True
+    return _legacy_policy_blocker_shape(attempt, metadata)
+
+
+def _counted_attempts(conn: sqlite3.Connection, worker_subloop_id: str) -> int:
+    attempts = [attempt_dict(row) for row in subloop_repo.list_worker_attempts(conn, worker_subloop_id)]
+    return len([attempt for attempt in attempts if not is_policy_only_attempt(attempt)])
+
+
+def _legacy_policy_blocker_shape(attempt: dict[str, Any], metadata: dict[str, Any]) -> bool:
+    return (
+        attempt.get("status") in {"blocked", "retry_requested"}
+        and attempt.get("review_id") is None
+        and metadata.get("failure_count") == 1
+        and metadata.get("exit_code") == 0
+        and metadata.get("changed_files") == []
+    )

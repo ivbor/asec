@@ -31,6 +31,9 @@ def test_sprint_plan_cli_is_registered():
     show_args = parser.parse_args( ["debug", "sprint", "plan", "show", "plan-1"])
     readiness_args = parser.parse_args( ["debug", "sprint", "plan", "readiness", "plan-1"])
     approve_args = parser.parse_args( ["debug", "sprint", "plan", "approve", "plan-1", "--actor", "lead", "--reason", "ok"])
+    approve_for_execution_args = parser.parse_args(
+        ["debug", "sprint", "plan", "approve-for-execution", "plan-1", "--actor", "lead", "--reason", "ok"]
+    )
 
     assert create_args.func.__name__ == "cmd_sprint_plan_create"
     assert create_args.project_id == "project-1"
@@ -50,6 +53,10 @@ def test_sprint_plan_cli_is_registered():
     assert approve_args.func.__name__ == "cmd_sprint_plan_approve"
     assert approve_args.actor == "lead"
     assert approve_args.reason == "ok"
+    assert approve_for_execution_args.func.__name__ == "cmd_sprint_plan_approve_for_execution"
+    assert approve_for_execution_args.plan_id == "plan-1"
+    assert approve_for_execution_args.actor == "lead"
+    assert approve_for_execution_args.reason == "ok"
 
 
 def test_sprint_task_cli_is_registered():

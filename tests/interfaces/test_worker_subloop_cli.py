@@ -3,6 +3,7 @@ import json
 from asec.cli import build_parser
 from asec.interfaces.cli.worker_subloops import (
     cmd_worker_subloop_create,
+    cmd_worker_subloop_extend_attempts,
     cmd_worker_subloop_list,
 )
 from tests.worker.test_workers import create_ready_task_with_context
@@ -122,6 +123,9 @@ def test_worker_subloop_cli_is_registered():
         ]
     )
     complete_args = parser.parse_args( ["debug", "worker", "subloop", "complete", "subloop-1", "--status", "succeeded"])
+    extend_args = parser.parse_args(
+        ["debug", "worker", "subloop", "extend-attempts", "subloop-1", "--max-attempts", "5", "--actor", "operator"]
+    )
     escalate_args = parser.parse_args( ["debug", "worker", "subloop", "escalate", "subloop-1", "--actor", "server"])
 
     assert create_args.func.__name__ == "cmd_worker_subloop_create"
@@ -176,6 +180,10 @@ def test_worker_subloop_cli_is_registered():
     assert run_local_args.model_timeout_seconds == 14
     assert run_local_args.allow_direct_edits is True
     assert complete_args.func.__name__ == "cmd_worker_subloop_complete"
+    assert extend_args.func.__name__ == "cmd_worker_subloop_extend_attempts"
+    assert extend_args.worker_subloop_id == "subloop-1"
+    assert extend_args.max_attempts == 5
+    assert extend_args.actor == "operator"
     assert escalate_args.func.__name__ == "cmd_worker_subloop_escalate"
     assert escalate_args.worker_subloop_id == "subloop-1"
     assert escalate_args.actor == "server"
@@ -234,3 +242,42 @@ def test_worker_subloop_cli_create_and_list(conn, config, capsys):
     assert [item["id"] for item in output] == [subloop_id]
     assert output[0]["task_id"] == task_id
     assert output[0]["metadata"] == {"source": "cli-test"}
+
+
+def test_worker_subloop_cli_extends_attempt_limit(conn, config, capsys):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    conn.commit()
+    parser = build_parser()
+    create_args = parser.parse_args(
+        [
+            "--root",
+            str(config.root),
+            "debug",
+            "worker",
+            "subloop",
+            "create",
+            "--task-id",
+            task_id,
+        ]
+    )
+    cmd_worker_subloop_create(create_args)
+    subloop_id = capsys.readouterr().out.strip()
+    extend_args = parser.parse_args(
+        [
+            "--root",
+            str(config.root),
+            "debug",
+            "worker",
+            "subloop",
+            "extend-attempts",
+            subloop_id,
+            "--max-attempts",
+            "5",
+        ]
+    )
+
+    cmd_worker_subloop_extend_attempts(extend_args)
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["id"] == subloop_id
+    assert output["max_attempts"] == 5

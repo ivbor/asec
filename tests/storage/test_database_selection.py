@@ -72,3 +72,23 @@ def test_config_includes_database_selection(monkeypatch, tmp_path: Path) -> None
 
     assert config.database.active_backend == "sqlite"
     assert config.database.sqlite_path == tmp_path / ".asec" / "state.db"
+
+
+def test_config_uses_project_prompts_when_present(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config_module, "probe_postgres", lambda: False)
+    prompts_dir = tmp_path / "prompts"
+    prompts_dir.mkdir()
+
+    config = Config.from_root(tmp_path)
+
+    assert config.prompts_dir == prompts_dir
+
+
+def test_config_falls_back_to_bundled_prompts_for_external_repo(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config_module, "probe_postgres", lambda: False)
+
+    config = Config.from_root(tmp_path)
+
+    assert config.prompts_dir.name == "prompts"
+    assert config.prompts_dir != tmp_path / "prompts"
+    assert (config.prompts_dir / "general_software_engineer.md").exists()

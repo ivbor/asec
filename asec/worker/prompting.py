@@ -36,6 +36,7 @@ def build_worker_execution_prompt(
     max_tool_rounds: int | None = None,
     edit_attempts_used: int = 0,
     read_file_requests_used: int = 0,
+    max_read_file_requests: int = MAX_WORKER_READ_FILE_REQUESTS,
 ) -> str:
     instruction = (
         "Plan the task and return supervised tool requests only. Do not edit files directly. "
@@ -51,6 +52,7 @@ def build_worker_execution_prompt(
             "review, approval, or post-merge validation work."
         )
     prompt_task, parent_task = team_task_prompt_scope(task, plan)
+    read_budget_remaining = max(max_read_file_requests - read_file_requests_used, 0)
     return json.dumps(
         {
             "instruction": instruction,
@@ -61,14 +63,26 @@ def build_worker_execution_prompt(
             "discovery_contract": {
                 "initial_context": "scoped",
                 "full_context_available_via": "code_intelligence_query",
+                "file_location_policy": {
+                    "source": "context_bundle.starting_points",
+                    "rule": (
+                        "Likely file and symbol locations are provided before worker execution. Do not treat "
+                        "locating files as a standalone deliverable; use starting_points first, then "
+                        "code_intelligence_query only for omitted structured context needed to implement, "
+                        "verify, or report a concrete blocker."
+                    ),
+                },
                 "read_file_budget": {
-                    "max_requests": MAX_WORKER_READ_FILE_REQUESTS,
+                    "max_requests": max_read_file_requests,
                     "used": read_file_requests_used,
-                    "remaining": max(MAX_WORKER_READ_FILE_REQUESTS - read_file_requests_used, 0),
+                    "remaining": read_budget_remaining,
+                    "status": _read_file_budget_status(read_budget_remaining),
                     "rules": [
                         "Use code_intelligence_query before raw read_file when navigating.",
                         "Use read_file only for files you truly need to inspect or edit.",
                         "Prefer start_line/end_line for focused reads.",
+                        "For narrow tasks that say only, do not inspect, or class declaration, use the smallest line range needed.",
+                        "Read-only analysis slices may use the larger focused-read budget, but must still keep each read focused.",
                         "code_intelligence_query calls are unlimited because they return structured context, not file contents.",
                     ],
                 },
@@ -82,6 +96,24 @@ def build_worker_execution_prompt(
                 "completion_signal": (
                     "Return an empty tool_execution_requests list when implementation and validation are complete."
                 ),
+            },
+            "test_command_policy": {
+                "allowed_purpose": (
+                    "Only exact recognized repo lifecycle operations: run tests for known files/packages, run a "
+                    "configured build/check/lint command, or start the developed program through a known project entrypoint."
+                ),
+                "forbidden": [
+                    "arbitrary shell execution",
+                    "interpreter eval such as python -c, node -e, ruby -e, perl -e, or php -r",
+                    "generic utilities such as printf, sleep, find, sed, cat, grep, or ad hoc scripts",
+                    "command strings that inspect or edit files instead of using supervised file tools",
+                ],
+                "use_tools_instead": {
+                    "read": "read_file, list_files, code_intelligence_query",
+                    "edit": "edit_file, write_file",
+                    "status": "git_status",
+                    "metadata_json_validation": "python -m json.tool <relative .asec/*.json> or prose/report evidence",
+                },
             },
             "tool_request_contract": {
                 "enabled": enforce_tool_loop,
@@ -169,13 +201,31 @@ def build_worker_execution_prompt(
             "result_expectation": (
                 "When done, summarize changed files, structured deliverables with evidence, acceptance coverage, "
                 "tests you ran, and unresolved risks. "
-                "If you changed Python code, include the repo regression coverage benchmark in tests_run. "
+                "If you changed Python code and repo_regression_benchmarks.coverage.command is available, include "
+                "that benchmark in tests_run. If the benchmark command is unavailable, use task test_expectations "
+                "or discovered repo-native verification commands. If no reliable repo-native command exists, "
+                "implement a scoped verification or coverage command when that fits the task boundary, then "
+                "request allowlist approval before running it. Escalate only when the required command, "
+                "dependency, or scope needs operator approval. For metadata-only validation under .asec, prefer "
+                "existing safe commands such as python -m json.tool <relative .asec/*.json> and prose evidence "
+                "from inspected facts; do not request bespoke python -c, shell, or inline assertion scripts just to validate "
+                "generated metadata. For validation-only work with no changed files, use analysis_report or "
+                "no_change_decision deliverables with concrete report/prose evidence instead of code_change, "
+                "test_change, docs_change, or tooling_change. "
                 "The supervisor will independently record changed files and review evidence."
             ),
         },
         indent=2,
         sort_keys=True,
     )
+
+
+def _read_file_budget_status(remaining: int) -> str:
+    if remaining <= 0:
+        return "exhausted: do not request read_file; use code_intelligence_query or report that decomposition is too broad"
+    if remaining <= 1:
+        return "critical: avoid additional read_file unless it targets the exact file and lines to edit"
+    return "available"
 
 
 def scope_worker_context_bundle(
@@ -219,6 +269,10 @@ def scope_worker_context_bundle(
         if isinstance(edge, dict)
         and (edge.get("source_path") in scoped_path_values or _context_item_in_owned_paths(edge, owned_paths))
     ][:SCOPED_CONTEXT_DEPENDENCY_LIMIT]
+    scoped_starting_points = _scoped_starting_points(
+        context_bundle.get("starting_points", {}),
+        owned_paths=owned_paths,
+    )
     return {
         "scope": "scoped_for_worker_prompt",
         "full_context_available_via": "code_intelligence_query",
@@ -233,6 +287,7 @@ def scope_worker_context_bundle(
             limit=12,
         ),
         "ranked_paths": scoped_ranked_paths,
+        "starting_points": scoped_starting_points,
         "selected_paths": scoped_selected_paths,
         "ranked_symbols": scoped_ranked_symbols,
         "selected_symbols": scoped_selected_symbols,
@@ -276,6 +331,31 @@ def _limit_context_items(items: Any, *, owned_paths: list[Any], limit: int) -> l
     if not scoped:
         scoped = items
     return scoped[:limit]
+
+
+def _scoped_starting_points(value: Any, *, owned_paths: list[Any]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {
+            "purpose": "No precomputed starting points were available; use ranked_paths before any raw reads.",
+            "primary_paths": [],
+            "primary_symbols": [],
+        }
+    return {
+        "purpose": value.get(
+            "purpose",
+            "Precomputed likely files and symbols for worker execution.",
+        ),
+        "primary_paths": _limit_context_items(
+            value.get("primary_paths", []),
+            owned_paths=owned_paths,
+            limit=SCOPED_CONTEXT_RANKED_PATH_LIMIT,
+        ),
+        "primary_symbols": _limit_context_items(
+            value.get("primary_symbols", []),
+            owned_paths=owned_paths,
+            limit=SCOPED_CONTEXT_SYMBOL_LIMIT,
+        ),
+    }
 
 
 def _context_item_in_owned_paths(item: Any, owned_paths: list[Any]) -> bool:

@@ -87,6 +87,47 @@ def list_worker_subloops(
     return [subloop_dict(row) for row in rows]
 
 
+def extend_worker_subloop_attempt_limit(
+    conn: sqlite3.Connection,
+    config: Config,
+    *,
+    worker_subloop_id: str,
+    max_attempts: int,
+    actor: str = "operator",
+) -> dict[str, Any]:
+    subloop = subloop_repo.get_worker_subloop(conn, worker_subloop_id)
+    if subloop is None:
+        raise ValueError(f"worker subloop not found: {worker_subloop_id}")
+    if subloop["status"] not in {"created", "running"}:
+        raise ValueError(f"worker subloop attempt limit can only be extended while active, got {subloop['status']}")
+    current_max_attempts = int(subloop["max_attempts"])
+    if max_attempts <= current_max_attempts:
+        raise ValueError(f"max_attempts must be greater than current value {current_max_attempts}")
+    subloop_repo.update_worker_subloop_max_attempts(
+        conn,
+        worker_subloop_id=worker_subloop_id,
+        max_attempts=max_attempts,
+    )
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="worker_subloop.max_attempts_extended",
+        target_type="worker_subloop",
+        target_id=worker_subloop_id,
+        metadata={
+            "task_id": subloop["task_id"],
+            "project_id": subloop["project_id"],
+            "previous_max_attempts": current_max_attempts,
+            "max_attempts": max_attempts,
+        },
+    )
+    updated = subloop_repo.get_worker_subloop(conn, worker_subloop_id)
+    if updated is None:
+        raise ValueError(f"worker subloop not found after update: {worker_subloop_id}")
+    return subloop_dict(updated)
+
+
 def complete_worker_subloop(
     conn: sqlite3.Connection,
     config: Config,

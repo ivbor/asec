@@ -92,6 +92,7 @@ def assemble_task_context(
         "unsupported_paths": unsupported_paths,
         "ranked_paths": ranking["ranked_paths"],
         "ranked_symbols": ranking["ranked_symbols"],
+        "starting_points": _starting_points(ranking),
     }
     artifact_id = write_artifact(
         conn,
@@ -195,6 +196,17 @@ def _fallback_reason(waiver: sqlite3.Row | None) -> str | None:
     metadata = json.loads(waiver["metadata"])
     reason = metadata.get("fallback_reason")
     return reason if isinstance(reason, str) and reason.strip() else waiver["reason"]
+
+
+def _starting_points(ranking: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    return {
+        "purpose": (
+            "Precomputed likely files and symbols for worker execution. Workers should begin from these "
+            "locations and should not spend a standalone task locating files."
+        ),
+        "primary_paths": ranking["ranked_paths"][:8],
+        "primary_symbols": ranking["ranked_symbols"][:12],
+    }
 
 
 def _path_in_scope(path: str, owned_paths: list[str]) -> bool:

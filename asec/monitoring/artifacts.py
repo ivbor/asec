@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,21 @@ import sqlite3
 from ..runtime.config import Config, ensure_runtime_dirs
 from ..runtime.constants import ARTIFACT_TYPES
 from .storage.repositories.artifacts import insert_artifact
+
+
+@dataclass(frozen=True)
+class ArtifactReadResult:
+    available: bool
+    content: str | None = None
+    reason: str | None = None
+    content_ref: str | None = None
+
+    def as_missing_payload(self) -> dict[str, Any]:
+        return {
+            "available": False,
+            "reason": self.reason,
+            "content_ref": self.content_ref,
+        }
 
 
 ARTIFACT_DIRS = {
@@ -89,4 +105,20 @@ def read_artifact(config: Config, content_ref: str) -> str:
     path = Path(content_ref)
     if not path.is_absolute():
         path = config.root / path
+    if not path.exists() and not Path(content_ref).is_absolute():
+        path = config.state_dir.parent / content_ref
     return path.read_text(encoding="utf-8")
+
+
+def try_read_artifact(config: Config, content_ref: str) -> ArtifactReadResult:
+    path = Path(content_ref)
+    if not path.is_absolute():
+        path = config.root / path
+    if not path.exists() and not Path(content_ref).is_absolute():
+        path = config.state_dir.parent / content_ref
+    try:
+        return ArtifactReadResult(available=True, content=path.read_text(encoding="utf-8"), content_ref=content_ref)
+    except FileNotFoundError:
+        return ArtifactReadResult(available=False, reason="missing_file", content_ref=content_ref)
+    except OSError as exc:
+        return ArtifactReadResult(available=False, reason=f"read_error:{type(exc).__name__}", content_ref=content_ref)

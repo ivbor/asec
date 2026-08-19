@@ -1,0 +1,1 @@
+"""Architecture council graph nodes."""

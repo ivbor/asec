@@ -9,6 +9,7 @@ TABLES = [
     "model_invocation_results",
     "runtime_logs",
     "trace_events",
+    "test_command_allowlist_requests",
 ]
 
 

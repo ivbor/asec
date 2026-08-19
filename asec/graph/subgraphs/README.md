@@ -6,6 +6,21 @@ They should be used when a unit of work has its own local loop, local review, re
 
 ## Current Subgraphs
 
+`pm_interview/`
+
+- Owns PM/client clarification sequencing.
+- Creates missing questions, waits for answers, summarizes complete requirements, and reports approval waits.
+
+`architecture_council/`
+
+- Owns the architecture council sequencing from approved PM context through architecture approval.
+- Routes architecture ambiguity back to PM/client through the shared PM clarification path.
+
+`sprint_planning/`
+
+- Owns sprint planning sequencing from project goal and approved architecture through sprint approval.
+- Routes sprint scope ambiguity back to PM/client through the shared PM clarification path.
+
 `worker_team/`
 
 - Owns execution for one team slice selected by the main graph.

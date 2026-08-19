@@ -118,7 +118,9 @@ def _candidate_from_blocker_report(
         suggested_task.get("goal"),
         _string_or_default(blocker_report.get("recommended_repair"), f"Repair blocker for task {task['id']}"),
     )
-    owned_paths = _string_list_or_default(suggested_task.get("owned_paths"), json.loads(task["owned_paths"]))
+    owned_paths = _normalize_target_repo_paths(
+        _string_list_or_default(suggested_task.get("owned_paths"), json.loads(task["owned_paths"]))
+    )
     acceptance_criteria = _string_list_or_default(
         suggested_task.get("acceptance_criteria"),
         [f"blocker resolved: {_string_or_default(blocker_report.get('blocked_on'), 'worker blocker')}"],
@@ -187,3 +189,19 @@ def _string_list_or_default(value: Any, default: list[str]) -> list[str]:
         if cleaned:
             return cleaned
     return default
+
+
+def _normalize_target_repo_paths(paths: list[str]) -> list[str]:
+    normalized = []
+    for path in paths:
+        clean = path.strip()
+        if clean == "/target_repo":
+            continue
+        if clean.startswith("/target_repo/"):
+            normalized.append(clean.removeprefix("/target_repo/"))
+            continue
+        if clean.startswith("target_repo/"):
+            normalized.append(clean.removeprefix("target_repo/"))
+            continue
+        normalized.append(clean)
+    return normalized

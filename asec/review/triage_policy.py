@@ -27,6 +27,12 @@ def decide_worker_triage(
             reason="worker run has no submitted result package",
         )
     if result.get("blocker_report") is not None:
+        if _is_unclear_requirements_blocker(result):
+            return WorkerTriageDecision(
+                recommended_action="request_pm_clarification",
+                recommended_operator_decision="request_changes",
+                reason="worker-team blocker describes unclear product or requirements context",
+            )
         return _blocker_triage(
             related_work_packet=related_work_packet,
             existing_follow_up=existing_follow_up,
@@ -38,17 +44,41 @@ def decide_worker_triage(
             recommended_operator_decision="reject",
             reason="model transport/init failure produced no implementation or blocker evidence",
         )
+    if _is_missing_historical_result(result):
+        return WorkerTriageDecision(
+            recommended_action="reject_attempt",
+            recommended_operator_decision="reject",
+            reason="historical worker result artifact is missing and cannot be reviewed",
+        )
     if _has_ownership_blocker_without_report(result):
         return WorkerTriageDecision(
             recommended_action="request_structured_blocker_or_follow_up",
             recommended_operator_decision="request_changes",
             reason="worker found an ownership blocker before structured blocker reporting was available",
         )
+    if _has_tool_policy_blocker(result):
+        if _has_permanently_denied_tool_command(result) or _has_rejected_allowlist_request(result):
+            return WorkerTriageDecision(
+                recommended_action="request_denied_tool_command_correction",
+                recommended_operator_decision="request_changes",
+                reason="worker requested a denied supervised tool command that must be replaced",
+            )
+        return WorkerTriageDecision(
+            recommended_action="request_tool_policy_remediation",
+            recommended_operator_decision="request_changes",
+            reason="worker is blocked by supervised tool policy or allowlist configuration",
+        )
     if _has_tool_contract_error(result):
         return WorkerTriageDecision(
             recommended_action="request_tool_contract_correction",
             recommended_operator_decision="request_changes",
             reason="worker used invalid supervised tool request schemas",
+        )
+    if _has_result_contract_error(result):
+        return WorkerTriageDecision(
+            recommended_action="request_result_contract_correction",
+            recommended_operator_decision="request_changes",
+            reason="worker result package made a claim contradicted by deterministic execution evidence",
         )
     if _needs_implementation_review(result):
         return WorkerTriageDecision(
@@ -117,6 +147,17 @@ def _is_transport_failure(result: dict[str, Any]) -> bool:
     return bool(failures) and any("worker model exited with code" in failure for failure in failures)
 
 
+def _is_missing_historical_result(result: dict[str, Any]) -> bool:
+    availability = result.get("artifact_availability")
+    failures = clean_list(result.get("failures"))
+    return (
+        isinstance(availability, dict)
+        and availability.get("available") is False
+        and availability.get("reason") == "missing_file"
+        and any("historical worker result unavailable" in failure for failure in failures)
+    )
+
+
 def _has_ownership_blocker_without_report(result: dict[str, Any]) -> bool:
     if isinstance(result.get("blocker_report"), dict):
         return False
@@ -128,6 +169,41 @@ def _has_ownership_blocker_without_report(result: dict[str, Any]) -> bool:
 
 def _has_tool_contract_error(result: dict[str, Any]) -> bool:
     return any("tool_contract_error" in failure for failure in clean_list(result.get("failures")))
+
+
+def _has_result_contract_error(result: dict[str, Any]) -> bool:
+    return any("result_contract_error" in failure for failure in clean_list(result.get("failures")))
+
+
+def _has_tool_policy_blocker(result: dict[str, Any]) -> bool:
+    failures = " ".join(clean_list(result.get("failures"))).lower()
+    return (
+        "tool_policy_blocker" in failures
+        or "permission_denied" in failures
+        or "not in the configured allowlist" in failures
+    )
+
+
+def _has_permanently_denied_tool_command(result: dict[str, Any]) -> bool:
+    failures = " ".join(clean_list(result.get("failures"))).lower()
+    return (
+        "arbitrary interpreter evaluation commands are forbidden" in failures
+        or "arbitrary shell evaluation commands are forbidden" in failures
+        or "test_command must be an exact recognized test, build, check, or program-start command" in failures
+    )
+
+
+def _has_rejected_allowlist_request(result: dict[str, Any]) -> bool:
+    statuses = result.get("allowlist_request_statuses")
+    return isinstance(statuses, dict) and any(status == "rejected" for status in statuses.values())
+
+
+def _is_unclear_requirements_blocker(result: dict[str, Any]) -> bool:
+    blocker_report = result.get("blocker_report")
+    if not isinstance(blocker_report, dict):
+        return False
+    blocker_type = str(blocker_report.get("blocker_type") or "").strip()
+    return blocker_type == "unclear_requirements"
 
 
 def _needs_implementation_review(result: dict[str, Any]) -> bool:

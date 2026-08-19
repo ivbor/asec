@@ -5,7 +5,7 @@ import sqlite3
 from typing import Any
 
 from ..control.storage.repositories.tasks import get_task
-from ..monitoring.artifacts import read_artifact
+from ..monitoring.artifacts import try_read_artifact
 from ..monitoring.storage.repositories.artifacts import get_artifact
 from ..runtime.config import Config
 from ..worker.storage.repositories.workers import get_task_status, get_worker_run
@@ -101,6 +101,7 @@ def compact_result(result: dict[str, Any] | None) -> dict[str, Any] | None:
         "deliverables": result.get("deliverables", []),
         "path_expansion_requests": result.get("path_expansion_requests", []),
         "notes": result.get("notes"),
+        "artifact_availability": result.get("artifact_availability"),
         "has_blocker_report": blocker_report is not None,
         "blocker_report": blocker_report,
     }
@@ -166,9 +167,34 @@ def _worker_result_payload(conn: sqlite3.Connection, config: Config, result_ref:
         return None
     artifact = get_artifact(conn, result_ref)
     if artifact is None:
-        return None
-    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+        return _missing_result_payload(result_ref, "missing_artifact_record", None)
+    read_result = try_read_artifact(config, artifact["content_ref"])
+    if not read_result.available:
+        return _missing_result_payload(result_ref, read_result.reason or "unavailable", artifact["content_ref"])
+    try:
+        payload = json.loads(read_result.content or "")
+    except json.JSONDecodeError:
+        return _missing_result_payload(result_ref, "invalid_json", artifact["content_ref"])
     return payload if isinstance(payload, dict) else None
+
+
+def _missing_result_payload(result_ref: str, reason: str, content_ref: str | None) -> dict[str, Any]:
+    return {
+        "test_status": "unknown",
+        "tests_run": [],
+        "changed_files": [],
+        "failures": [f"historical worker result unavailable: {reason}"],
+        "acceptance_criteria_coverage": [],
+        "deliverables": [],
+        "path_expansion_requests": [],
+        "notes": "Historical worker result artifact is unavailable; use current attempt evidence for review.",
+        "artifact_availability": {
+            "available": False,
+            "result_ref": result_ref,
+            "reason": reason,
+            "content_ref": content_ref,
+        },
+    }
 
 
 def _related_worker_item(subject: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:

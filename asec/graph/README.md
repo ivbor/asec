@@ -15,6 +15,9 @@ Graph modules should not own persistence, model-provider details, CLI presentati
 - `main/edges.py`: ordered main graph edge list and edge conditions.
 - `main/actions.py`: domain-service action adapters used by main graph nodes.
 - `main/nodes/`: one observable top-level node per runtime step.
+- `subgraphs/pm_interview/`: nested PM interview graph for requirement clarification and approval waiting.
+- `subgraphs/architecture_council/`: nested architecture council graph for architecture proposal, debate, ADR, and approval loops.
+- `subgraphs/sprint_planning/`: nested sprint planning graph for candidate task generation, PM scope review, capability extraction, and sprint approval loops.
 - `subgraphs/worker_team/`: nested worker-team execution graph.
 
 ## Package Map
@@ -45,6 +48,24 @@ Graph modules should not own persistence, model-provider details, CLI presentati
 - It prepares one team task, runs the worker subloop, and records the team result.
 - Retry behavior belongs inside this subgraph, not in the main graph.
 - Main graph dispatch can enter worker-team execution, but it must not add top-level retry edges for worker attempts.
+
+`subgraphs/pm_interview/`
+
+- A nested graph for requirement clarification before automated planning begins.
+- It checks requirement completeness, asks missing PM questions, waits for unanswered turns, summarizes complete requirements when needed, and reports the operator approval wait.
+- CLI commands remain an interface for answering PM turns; sequencing belongs to the graph.
+
+`subgraphs/architecture_council/`
+
+- A nested graph for the architecture council loop from `plan.md`.
+- It sequences PM context, engineering-lead analysis, architect proposal, PM constraints review, debate, ADR recording, and approval looping.
+- Architecture persistence and model calls remain in planning/model-client services; the subgraph owns control flow and PM clarification handoff for architecture ambiguity.
+
+`subgraphs/sprint_planning/`
+
+- A nested graph for the sprint planning loop from `plan.md`.
+- It sequences goal review, architecture review, previous sprint review, candidate task generation, PM scope review, capacity estimation, owner assignment, capability extraction, and approval looping.
+- Sprint persistence and capability reports remain in planning/control services; the subgraph owns control flow and PM clarification handoff for scope ambiguity.
 
 ## Naming Rule
 

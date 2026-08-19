@@ -55,6 +55,9 @@ def test_assemble_task_context_uses_ready_codebase_map(conn, config):
     assert context["code_intelligence"]["map_status"] == "ready"
     assert context["code_intelligence"]["waived"] is False
     assert context["selected_paths"] == ["pkg/module.py"]
+    assert context["starting_points"]["primary_paths"] == context["ranked_paths"][:8]
+    assert context["starting_points"]["primary_symbols"] == context["ranked_symbols"][:12]
+    assert "should not spend a standalone task locating files" in context["starting_points"]["purpose"]
     assert [symbol["qualified_name"] for symbol in context["selected_symbols"]] == ["Worker", "Worker.run"]
     assert [edge["target"] for edge in context["dependency_edges"]] == ["json"]
     task = get_task(conn, task_id)
@@ -62,6 +65,7 @@ def test_assemble_task_context_uses_ready_codebase_map(conn, config):
     artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (context["context_bundle_id"],)).fetchone()
     payload = json.loads(read_artifact(config, artifact["content_ref"]))
     assert payload["selected_paths"] == ["pkg/module.py"]
+    assert payload["starting_points"] == context["starting_points"]
     assert artifact["artifact_type"] == "context_bundle"
     context_traces = list_trace_events(conn, task_id=task_id, event_type="code_intelligence.context.assembled")
     assert len(context_traces) == 1

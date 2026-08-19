@@ -6,6 +6,7 @@ services:
     working_dir: /workspace
     volumes:
       - .:/workspace
+      - ${ASEC_TARGET_REPO:?ASEC_TARGET_REPO must be set to an absolute target repository path}:/target_repo
       - /home/ivbor/.nvm/versions/node/v24.18.0:/opt/node:ro
       - pip-cache:/root/.cache/pip
     environment:

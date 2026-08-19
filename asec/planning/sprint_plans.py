@@ -127,6 +127,7 @@ def validate_sprint_approval_readiness(conn: sqlite3.Connection, plan_id: str) -
                 "capabilities": waived_capabilities,
             }
         )
+    warnings.extend(_unresolved_dependency_warnings(candidates))
     consolidation_checks = _candidate_consolidation_checks(candidates)
     return {
         "sprint_plan_id": plan_id,
@@ -244,6 +245,35 @@ def _candidate_consolidation_checks(candidates: list[sqlite3.Row]) -> list[dict[
             }
         )
     return checks
+
+
+def _unresolved_dependency_warnings(candidates: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    candidate_titles = {candidate["title"] for candidate in candidates}
+    warnings = []
+    for candidate in candidates:
+        unresolved = [
+            dependency
+            for dependency in json.loads(candidate["dependencies"])
+            if not _is_executable_dependency_reference(dependency, candidate_titles)
+        ]
+        if unresolved:
+            warnings.append(
+                {
+                    "type": "unresolved_candidate_dependencies",
+                    "message": "candidate dependencies not matching earlier task titles are treated as risk notes, not executable blockers",
+                    "candidate_id": candidate["id"],
+                    "dependencies": unresolved,
+                }
+            )
+    return warnings
+
+
+def _is_executable_dependency_reference(dependency: Any, candidate_titles: set[str]) -> bool:
+    if not isinstance(dependency, str):
+        return False
+    if dependency in candidate_titles:
+        return True
+    return dependency.startswith(("source_task:", "source:task:", "source_worker_run:", "source:worker_run:"))
 
 
 def _latest_capability_report(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:

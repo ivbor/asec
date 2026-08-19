@@ -76,6 +76,8 @@ Return a single JSON object with this shape:
 5. When splitting is necessary, include the split rationale in `risk_notes` and make dependencies explicit.
 6. Keep unrelated owned paths in separate candidates so parallel dispatch remains safe.
 7. Prefer task candidates that a worker subloop can finish through local review/retry without returning to the full top-level loop after every small correction.
+8. Use `dependencies` only for titles of earlier task candidates in the same output when execution order is required.
+9. Put external prerequisites, assumptions, available services, mounted repositories, discovery outputs, or verification preconditions in `risk_notes` or acceptance criteria, not in `dependencies`.
 
 ## Do Not
 
@@ -85,3 +87,4 @@ Return a single JSON object with this shape:
 4. Do not start worker execution.
 5. Do not create broad tasks that span unrelated owned paths.
 6. Do not create tiny serial tasks for steps that are naturally one coherent implementation package.
+7. Do not put prose prerequisites such as "repository mounted", "code intelligence output", or "Docker available" in `dependencies`.

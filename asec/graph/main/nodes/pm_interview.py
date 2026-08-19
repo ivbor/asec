@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+from asec.control.projects import list_projects
+from asec.control.storage.repositories.tasks import count_tasks_for_main_tick
+from asec.graph import GraphState, NodeResult, run_graph
+from asec.graph.main.results import MainTickActionResult
+from asec.graph.subgraphs.pm_interview import build_pm_interview_graph
+from asec.tracing import TraceContext
+
+from .common import append_actions, node_result, state_actor, state_config, state_project_id
+
+
+def pm_interview_node(conn: sqlite3.Connection, context: TraceContext, state: GraphState) -> NodeResult:
+    actions: list[MainTickActionResult] = []
+    for project_id in _target_project_ids(conn, state_project_id(state)):
+        if _has_existing_task_work(conn, project_id):
+            continue
+        graph_result = run_graph(
+            conn,
+            build_pm_interview_graph(),
+            state={"config": state_config(state), "project_id": project_id, "actor": state_actor(state)},
+            trace_context=context,
+            actor=state_actor(state),
+        )
+        actions.extend(_action_from_dict(action) for action in graph_result.state.get("pm_interview_actions", []))
+    append_actions(state, actions)
+    return node_result("pm_interview", actions)
+
+
+def _target_project_ids(conn: sqlite3.Connection, project_id: str | None) -> list[str]:
+    if project_id is not None:
+        return [project_id]
+    return [row["id"] for row in list_projects(conn)]
+
+
+def _has_existing_task_work(conn: sqlite3.Connection, project_id: str) -> bool:
+    return any(
+        count_tasks_for_main_tick(conn, project_id=project_id, status=status) > 0
+        for status in ["planned", "ready"]
+    )
+
+
+def _action_from_dict(action: dict[str, Any]) -> MainTickActionResult:
+    return MainTickActionResult(
+        action_type=action["action_type"],
+        target_type=action["target_type"],
+        target_id=action["target_id"],
+        status=action["status"],
+        summary=action["summary"],
+        metadata=action.get("metadata", {}),
+    )

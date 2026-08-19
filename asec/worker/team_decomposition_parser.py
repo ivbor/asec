@@ -11,6 +11,8 @@ from .team_specs import (
     DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
     WorkerTeamTaskSpec,
 )
+from .task_intent import file_location_only_reason, implementation_pressure_reason, requires_implementation
+from .tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS, MAX_WORKER_READ_FILE_REQUESTS
 
 
 def parse_model_decomposition(
@@ -33,6 +35,7 @@ def parse_model_decomposition(
     parent_owned_paths = json.loads(parent_task["owned_paths"])
     parent_acceptance = json.loads(parent_task["acceptance_criteria"])
     parent_tests = json.loads(parent_task["test_expectations"])
+    parent_parts = [parent_task["title"], parent_task["goal"], *parent_acceptance]
     specs: list[WorkerTeamTaskSpec] = []
     for index, item in enumerate(raw_tasks):
         if not isinstance(item, dict):
@@ -44,6 +47,7 @@ def parse_model_decomposition(
             parent_owned_paths=parent_owned_paths,
             parent_acceptance=parent_acceptance,
             parent_tests=parent_tests,
+            parent_parts=parent_parts,
         )
         if error is not None:
             return None, error
@@ -81,6 +85,7 @@ def _parse_task_spec(
     parent_owned_paths: list[str],
     parent_acceptance: list[str],
     parent_tests: list[str],
+    parent_parts: list[str],
 ) -> tuple[WorkerTeamTaskSpec | None, str | None]:
     title = _string_field(item, "title", fallback=parent_task["title"])
     goal = _string_field(item, "goal")
@@ -115,8 +120,17 @@ def _parse_task_spec(
             f"internal_tasks[{index}].estimated_writes exceeds max_writes_per_worker; "
             "split this work into smaller worker tasks"
         )
+    location_only_reason = file_location_only_reason([title, goal, *acceptance])
+    if location_only_reason is not None:
+        return None, f"internal_tasks[{index}] is file-location-only: {location_only_reason}"
+    pressure_reason = implementation_pressure_reason(parent_parts, [title, goal, *acceptance])
+    if pressure_reason is not None:
+        return None, f"internal_tasks[{index}] is discovery-only: {pressure_reason}"
     split_reason = _string_field(item, "split_reason", fallback="within worker read/write budget")
     parallel_group = _string_field(item, "parallel_group")
+    max_read_file_requests = (
+        MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS if estimated_writes == 0 else MAX_WORKER_READ_FILE_REQUESTS
+    )
     assert title is not None
     assert assigned_role is not None
     return (
@@ -135,8 +149,10 @@ def _parse_task_spec(
                 "estimated_writes": estimated_writes,
                 "max_reads_per_worker": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
                 "max_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
+                "max_read_file_requests": max_read_file_requests,
                 "split_reason": split_reason,
                 "parallel_group": parallel_group,
+                "implementation_pressure": requires_implementation(parent_parts),
             },
         ),
         None,

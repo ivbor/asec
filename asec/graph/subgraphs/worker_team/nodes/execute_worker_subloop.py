@@ -4,6 +4,7 @@ import sqlite3
 
 from asec.graph import GraphState, NodeResult
 from asec.tracing import TraceContext
+from asec.worker.team_evidence import worker_team_memory_packet
 from asec.worker.worker_subloops import run_worker_subloop_until_terminal
 from asec.worker.worker_teams import worker_team_task_plan
 
@@ -15,10 +16,20 @@ def execute_worker_subloop_node(conn: sqlite3.Connection, context: TraceContext,
     if not isinstance(team_task, dict):
         raise ValueError("execute worker subloop node requires prepared worker team task")
     worker_team_id = str(state["worker_team_id"])
-    scoped_plan = worker_team_task_plan(team_task, state_plan(state))
+    config = state_config(state)
+    scoped_plan = worker_team_task_plan(
+        team_task,
+        state_plan(state),
+        team_memory=worker_team_memory_packet(
+            conn,
+            config,
+            worker_team_id=worker_team_id,
+            current_team_task=team_task,
+        ),
+    )
     result = run_worker_subloop_until_terminal(
         conn,
-        state_config(state),
+        config,
         task_id=state_task_id(state),
         worker_subloop_id=team_task.get("worker_subloop_id") if team_task.get("status") == "running" else None,
         client=state_client(state, "worker_client"),

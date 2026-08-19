@@ -77,9 +77,15 @@ State:
 - what was tested
 - what remains uncertain
 - whether this is production-ready, partial, or proof of concept
-- if Python code changed, whether repo regression coverage was run with `.venv/bin/python -m pytest --cov=asec --cov-report=term-missing:skip-covered -q`
+- if Python code changed, whether the provided `repo_regression_benchmarks.coverage.command` was run when that command is available
+- if `repo_regression_benchmarks.coverage.command` is empty or marked unavailable, do not invent or run ASEC-specific coverage; use task `test_expectations` or discovered repo-native test commands
+- if no reliable repo-native verification command exists, implement a scoped verification or coverage command when that fits the task boundary, then request allowlist approval before running it; escalate only when the required command, dependency, or scope needs operator approval
 
 The model does not execute coverage or other commands directly. If coverage needs to be checked, request it with a supervised `test_command`; the supervisor executes that tool separately. Model invocation timeout, tool execution timeout, and test-command timeout are independent. For targeted tests, include a bounded `timeout_seconds` when useful. For a full-repo pytest run such as `[".venv/bin/python", "-m", "pytest"]`, omit `timeout_seconds` so the supervisor does not kill the full suite early.
+
+`test_command` is only for exact recognized repo lifecycle operations: run tests for known files/packages, run a configured build/check/lint command, or start the developed program through a known project entrypoint. Do not request arbitrary shell execution, interpreter eval, generic utilities, custom inline scripts, or command strings that inspect/edit files. Use `read_file`, `list_files`, `edit_file`, `write_file`, `git_status`, and `code_intelligence_query` for those exact operations instead.
+
+For metadata-only validation under `.asec`, prefer existing safe commands such as `python -m json.tool <relative .asec/*.json>` and prose evidence from inspected facts. Do not request bespoke `python -c`, shell, or inline assertion scripts just to validate generated metadata; those commands are forbidden and cannot be allowlisted.
 
 8. Final summary
 Prepare a reviewable `worker_result` with changed files, tool traces, tests run, test status, failures, acceptance criteria coverage, notes, and unresolved questions.
@@ -93,14 +99,19 @@ Use `worker_result.deliverables` to make completion evidence explicit. Supported
 - `prose_answer`: answer-only task with no required file change; requires prose/final-answer evidence.
 - `no_change_decision`: no file change is needed because the requested condition is already satisfied; requires evidence explaining what was checked.
 
-Do not use `code_change`, `test_change`, `docs_change`, or `tooling_change` for validation-only work when no files changed. For verification-only slices, use `analysis_report` or `no_change_decision` and cite the commands, inspected facts, or final explanation as evidence.
+Do not use `code_change`, `test_change`, `docs_change`, or `tooling_change` for validation-only work when no files changed. For verification-only slices, use `analysis_report` or `no_change_decision` and cite the commands, inspected facts, or final explanation as evidence. If a prior review says a deliverable lacks prose/report evidence, include a concrete report/prose evidence item; do not resubmit the same deliverable type with empty or generic evidence.
 
 If this is a retry and `subloop_retry.deliverable_evidence_checklist` is present, address every checklist item in `worker_result.deliverables`. Passing code or tests is not enough when the prior review failed because deliverable evidence was missing.
 
 Also include:
 "What could make this look done while still being wrong?"
 
-For focused source inspection, `read_file` accepts `path` and optional 1-based inclusive `start_line` and `end_line` arguments.
+If `plan.team_memory.accepted_results` is present, treat those entries as accepted prior team evidence. Use their
+`accepted_facts` and `result_ref` before asking to rediscover the same information.
+
+For focused source inspection, `read_file` accepts `path` and optional 1-based inclusive `start_line` and `end_line`
+arguments. For narrow tasks that say `only`, `do not inspect`, `do not read`, or `class declaration`, request the
+smallest line range needed after locating the symbol with structured context.
 
 ## Output Contract
 
@@ -138,12 +149,13 @@ Return structured JSON with:
     "remaining_concerns": []
   },
   "repo_regression_benchmarks": {
-    "code_change_policy": "If Python code changes, run repo regression coverage.",
+    "code_change_policy": "If Python code changes, run the provided repo regression coverage command only when available.",
     "coverage": {
-      "command": [".venv/bin/python", "-m", "pytest", "--cov=asec", "--cov-report=term-missing:skip-covered", "-q"],
-      "minimum_percent": 88,
-      "measured_package": "asec",
-      "prompts_excluded": true
+      "command": [],
+      "minimum_percent": null,
+      "measured_package": null,
+      "prompts_excluded": false,
+      "status": "repo_specific_command_required"
     }
   },
   "tool_execution_requests": [

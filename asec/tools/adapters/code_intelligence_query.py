@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from asec.monitoring.artifacts import read_artifact
 from asec.runtime.config import Config
 from asec.tools.results import ToolExecutionResult
 from asec.tools.storage.repositories import tools as tool_repo
@@ -36,7 +37,7 @@ def execute(
     artifact = tool_repo.get_artifact_content_ref(conn, task["context_bundle_id"])
     if artifact is None:
         return ToolExecutionResult(1, "", "context bundle artifact not found", "missing context bundle", "missing_context_bundle", 0)
-    payload = json.loads((config.root / artifact["content_ref"]).read_text(encoding="utf-8"))
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
     kind = args["kind"]
     limit = min(args.get("limit", 50), 200)
     query = str(args.get("query", "")).casefold()

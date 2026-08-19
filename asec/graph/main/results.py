@@ -40,6 +40,9 @@ class MainTickStatus:
     worker_results_needing_review: int
     accepted_worker_runs: int
     pending_code_audit_triggers: int
+    queued_async_dispatch_jobs: int
+    running_async_dispatch_jobs: int
+    failed_async_dispatch_jobs: int
 
     def to_dict(self) -> dict[str, Any]:
         return self.__dict__.copy()

@@ -26,9 +26,13 @@ def test_architecture_package_cli_is_registered():
         ]
     )
     list_args = parser.parse_args( ["debug", "architecture", "package", "list", "--project-id", "project-1"])
+    latest_args = parser.parse_args( ["debug", "architecture", "package", "latest", "--project-id", "project-1"])
     show_args = parser.parse_args( ["debug", "architecture", "package", "show", "package-1"])
     approve_args = parser.parse_args(
          ["debug", "architecture", "package", "approve", "package-1", "--actor", "lead", "--reason", "ready"]
+    )
+    approve_for_sprint_args = parser.parse_args(
+         ["debug", "architecture", "package", "approve-for-sprint", "package-1", "--actor", "lead", "--reason", "ready"]
     )
 
     assert create_args.func.__name__ == "cmd_architecture_package_create"
@@ -37,11 +41,17 @@ def test_architecture_package_cli_is_registered():
     assert create_args.security_assumption == ["local supervised execution"]
     assert list_args.func.__name__ == "cmd_architecture_package_list"
     assert list_args.project_id == "project-1"
+    assert latest_args.func.__name__ == "cmd_architecture_package_latest"
+    assert latest_args.project_id == "project-1"
     assert show_args.func.__name__ == "cmd_architecture_package_show"
     assert show_args.package_id == "package-1"
     assert approve_args.func.__name__ == "cmd_architecture_package_approve"
     assert approve_args.actor == "lead"
     assert approve_args.reason == "ready"
+    assert approve_for_sprint_args.func.__name__ == "cmd_architecture_package_approve_for_sprint"
+    assert approve_for_sprint_args.package_id == "package-1"
+    assert approve_for_sprint_args.actor == "lead"
+    assert approve_for_sprint_args.reason == "ready"
 
 
 def test_architecture_adr_cli_is_registered():

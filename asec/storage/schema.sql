@@ -261,6 +261,24 @@ CREATE TABLE IF NOT EXISTS sprint_worker_runs (
     FOREIGN KEY(sprint_plan_id) REFERENCES sprint_plans(id)
 );
 
+CREATE TABLE IF NOT EXISTS async_dispatch_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    sprint_plan_id TEXT,
+    status TEXT NOT NULL,
+    dispatch_options TEXT NOT NULL DEFAULT '{}',
+    sprint_worker_run_id TEXT,
+    error TEXT,
+    requested_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    completed_at TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    FOREIGN KEY(sprint_plan_id) REFERENCES sprint_plans(id),
+    FOREIGN KEY(sprint_worker_run_id) REFERENCES sprint_worker_runs(id)
+);
+
 CREATE TABLE IF NOT EXISTS worker_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -635,6 +653,25 @@ CREATE TABLE IF NOT EXISTS tool_results (
     duration_ms INTEGER NOT NULL,
     token_usage TEXT,
     FOREIGN KEY(tool_request_id) REFERENCES tool_requests(id)
+);
+
+CREATE TABLE IF NOT EXISTS test_command_allowlist_requests (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    task_id TEXT,
+    tool_request_id TEXT,
+    command TEXT NOT NULL,
+    command_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT,
+    requested_by TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
+    approval_id TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    FOREIGN KEY(tool_request_id) REFERENCES tool_requests(id),
+    FOREIGN KEY(approval_id) REFERENCES approvals(id)
 );
 
 CREATE TABLE IF NOT EXISTS model_invocation_results (

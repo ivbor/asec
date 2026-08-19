@@ -38,6 +38,8 @@ UPDATE_WORKER_SUBLOOP_COMPLETION = "UPDATE worker_subloops SET status = ?, compl
 
 UPDATE_WORKER_SUBLOOP_METADATA = "UPDATE worker_subloops SET metadata = ? WHERE id = ?"
 
+UPDATE_WORKER_SUBLOOP_MAX_ATTEMPTS = "UPDATE worker_subloops SET max_attempts = ? WHERE id = ?"
+
 UPDATE_WORKER_ATTEMPT_REVIEW = """
 UPDATE worker_attempts
 SET status = ?, review_id = ?, critique = ?, completed_at = ?

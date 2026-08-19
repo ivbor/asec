@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from pathlib import Path
 
+from asec.control.approvals import create_approval
+from asec.control.models import ApprovalCreate
+from asec.control.ownership import normalize_relative
 from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
 from ..runtime.config import Config
@@ -107,11 +111,18 @@ def promote_sprint_task_candidates(
         raise ValueError("sprint task promotion requires at least one task candidate")
     _validate_task_packaging_before_promotion(candidates)
     task_ids = []
+    promoted_task_by_candidate_title = _promoted_task_ids_by_candidate_title(candidates)
+    waived_capabilities = _latest_waived_capabilities(conn, sprint_plan_id)
     timestamp = now()
     for candidate in candidates:
         if candidate["status"] == "promoted" and candidate["promoted_task_id"]:
             task_ids.append(candidate["promoted_task_id"])
             continue
+        _validate_concrete_owned_paths(config.root, json.loads(candidate["owned_paths"]))
+        dependencies = _executable_task_dependencies(
+            json.loads(candidate["dependencies"]),
+            promoted_task_by_candidate_title=promoted_task_by_candidate_title,
+        )
         task_id = create_task(
             conn,
             config,
@@ -123,12 +134,22 @@ def promote_sprint_task_candidates(
                 owner_role=candidate["owner_role"],
                 owned_paths=json.loads(candidate["owned_paths"]),
                 acceptance_criteria=json.loads(candidate["acceptance_criteria"]),
-                dependencies=json.loads(candidate["dependencies"]),
+                dependencies=dependencies,
                 required_capabilities=json.loads(candidate["required_capabilities"]),
                 test_expectations=json.loads(candidate["test_expectations"]),
             ),
             actor=actor,
         )
+        _create_task_capability_waivers(
+            conn,
+            config,
+            task_id=task_id,
+            project_id=candidate["project_id"],
+            required_capabilities=json.loads(candidate["required_capabilities"]),
+            waived_capabilities=waived_capabilities,
+            actor=actor,
+        )
+        promoted_task_by_candidate_title[candidate["title"]] = task_id
         sprint_work_repo.mark_sprint_task_candidate_promoted(
             conn,
             candidate_id=candidate["id"],
@@ -146,6 +167,86 @@ def promote_sprint_task_candidates(
         )
         task_ids.append(task_id)
     return task_ids
+
+
+def _latest_waived_capabilities(conn: sqlite3.Connection, sprint_plan_id: str) -> set[str]:
+    report = sprint_work_repo.get_latest_capability_report(conn, sprint_plan_id)
+    if report is None:
+        return set()
+    return set(json.loads(report["waived_capabilities"]))
+
+
+def _create_task_capability_waivers(
+    conn: sqlite3.Connection,
+    config: Config,
+    *,
+    task_id: str,
+    project_id: str,
+    required_capabilities: list[str],
+    waived_capabilities: set[str],
+    actor: str,
+) -> None:
+    for capability in sorted(set(required_capabilities) & waived_capabilities):
+        create_approval(
+            conn,
+            config,
+            ApprovalCreate(
+                target_type="capability_waiver",
+                target_id=task_id,
+                project_id=project_id,
+                task_id=task_id,
+                decision="approved",
+                actor=actor,
+                reason=(
+                    "Sprint capability waiver copied to task execution; worker must implement the missing "
+                    "capability or analyze alternatives according to task scope."
+                ),
+                metadata={"capability": capability, "action": "implement_missing_capability"},
+            ),
+        )
+
+
+def _promoted_task_ids_by_candidate_title(candidates: list[sqlite3.Row]) -> dict[str, str]:
+    return {
+        candidate["title"]: candidate["promoted_task_id"]
+        for candidate in candidates
+        if candidate["status"] == "promoted" and candidate["promoted_task_id"]
+    }
+
+
+def _executable_task_dependencies(
+    dependencies: list[str],
+    *,
+    promoted_task_by_candidate_title: dict[str, str],
+) -> list[str]:
+    executable_dependencies = []
+    for dependency in dependencies:
+        if dependency.startswith(("source_task:", "source:task:", "source_worker_run:", "source:worker_run:")):
+            executable_dependencies.append(dependency)
+            continue
+        task_id = promoted_task_by_candidate_title.get(dependency)
+        if task_id is not None:
+            executable_dependencies.append(task_id)
+    return executable_dependencies
+
+
+def _validate_concrete_owned_paths(project_root: Path, owned_paths: list[str]) -> None:
+    placeholder_fragments = [
+        "discovered during code intelligence",
+        "outside /target_repo",
+        "ASEC workflow",
+        "ASEC proposal",
+    ]
+    for path in owned_paths:
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("sprint task candidate owned path must be a non-empty string")
+        if any(fragment in path for fragment in placeholder_fragments):
+            raise ValueError(f"sprint task candidate owned path is not concrete: {path}")
+        if Path(path).is_absolute():
+            raise ValueError(f"sprint task candidate owned path must be repo-relative: {path}")
+        relative = normalize_relative(project_root, path)
+        if str(relative) in {"", "."}:
+            raise ValueError("sprint task candidate owned path must not target the whole repo")
 
 
 def _validate_task_packaging_before_promotion(candidates: list[sqlite3.Row]) -> None:

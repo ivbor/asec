@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
 import shutil
@@ -19,6 +20,37 @@ class CodexCliClient:
     bypass_approvals_and_sandbox: bool = True
 
     def complete(self, request: ModelRequest) -> ModelResponse:
+        command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
+        try:
+            completed = _run_codex_command(
+                command,
+                prompt=prompt,
+                cwd=cwd,
+                env=env,
+                timeout=self.timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return _timeout_response(exc)
+        return _completed_response(completed)
+
+    async def complete_async(self, request: ModelRequest) -> ModelResponse:
+        command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
+        try:
+            completed = await _run_codex_command_async(
+                command,
+                prompt=prompt,
+                cwd=cwd,
+                env=env,
+                timeout=self.timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return _timeout_response(exc)
+        return _completed_response(completed)
+
+    def _request_execution_parts(
+        self,
+        request: ModelRequest,
+    ) -> tuple[list[str], str, Path, dict[str, str], Path]:
         cwd = Path(request.working_directory or ".").resolve()
         runtime_dir = _runtime_dir(cwd, self.runtime_dir)
         env = _codex_subprocess_env(runtime_dir)
@@ -36,27 +68,7 @@ class CodexCliClient:
             "Use the role instructions above and answer the evaluation request below.\n\n"
             f"{request.prompt}"
         )
-        try:
-            completed = _run_codex_command(
-                command,
-                prompt=prompt,
-                cwd=cwd,
-                env=env,
-                timeout=self.timeout_seconds,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return ModelResponse(
-                content=_decode_timeout_output(exc.stdout),
-                exit_code=124,
-                stderr=_timeout_stderr(exc),
-                model="codex-cli",
-            )
-        return ModelResponse(
-            content=completed.stdout,
-            exit_code=completed.returncode,
-            stderr=_with_outer_sandbox_hint(completed.stderr),
-            model="codex-cli",
-        )
+        return command, prompt, cwd, env, runtime_dir
 
     def _permission_args(self) -> list[str]:
         if self.bypass_approvals_and_sandbox:
@@ -124,6 +136,39 @@ def _run_codex_command(
     return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
 
 
+async def _run_codex_command_async(
+    command: list[str],
+    *,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int | float,
+) -> subprocess.CompletedProcess[str]:
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(prompt.encode()), timeout=timeout)
+    except TimeoutError as exc:
+        _terminate_async_process_group(process)
+        stdout_bytes, stderr_bytes = await process.communicate()
+        raise subprocess.TimeoutExpired(
+            command,
+            timeout,
+            output=_decode_timeout_output(stdout_bytes),
+            stderr=_decode_timeout_output(stderr_bytes),
+        ) from exc
+    stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
+    stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
+    return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
+
+
 def _terminate_process_group(process: subprocess.Popen[str]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -131,6 +176,33 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
         return
     except OSError:
         process.kill()
+
+
+def _terminate_async_process_group(process: asyncio.subprocess.Process) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except OSError:
+        process.kill()
+
+
+def _timeout_response(exc: subprocess.TimeoutExpired) -> ModelResponse:
+    return ModelResponse(
+        content=_decode_timeout_output(exc.stdout),
+        exit_code=124,
+        stderr=_timeout_stderr(exc),
+        model="codex-cli",
+    )
+
+
+def _completed_response(completed: subprocess.CompletedProcess[str]) -> ModelResponse:
+    return ModelResponse(
+        content=completed.stdout,
+        exit_code=completed.returncode,
+        stderr=_with_outer_sandbox_hint(completed.stderr),
+        model="codex-cli",
+    )
 
 
 def _sanitized_path(path_value: str) -> str:

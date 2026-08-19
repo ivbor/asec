@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .migration_steps import code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
+from .migration_steps import async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
 from .migration_steps import quality_review
+from .migration_steps import tools_policy
 from .migration_steps import worker_runtime
 
 
@@ -91,5 +92,15 @@ MIGRATION_STEPS = (
         id="0008_prompt_registry_cleanup",
         description="Remove runtime prompt evaluation status from prompt registry records.",
         apply=prompt_registry.apply,
+    ),
+    MigrationStep(
+        id="0009_tools_policy_backfill",
+        description="Backfill test command allowlist request table.",
+        apply=tools_policy.apply,
+    ),
+    MigrationStep(
+        id="0010_async_dispatch_jobs",
+        description="Backfill async dispatch job table.",
+        apply=async_dispatch_jobs.apply,
     ),
 )

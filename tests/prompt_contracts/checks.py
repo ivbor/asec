@@ -122,6 +122,18 @@ ENGINEERING_LEAD_REQUIRED_OUTPUT_KEYS = [
     "next_action",
 ]
 
+ARCHITECTURE_REENTRY_GATE_REQUIRED_PROMPT_MARKERS = [
+    "ARCHITECTURE RE-ENTRY GATE PROMPT",
+    "Role Boundary",
+    "Input Contract",
+    "Output Contract",
+    "rerun_architecture",
+    "operator_decision",
+    "no_rerun",
+    "PM clarifications",
+    "Do Not",
+]
+
 ENGINEERING_LEAD_REQUIRED_REVIEW_KEYS = [
     "reviewer_role",
     "verdict",
@@ -406,6 +418,15 @@ def evaluate_engineering_lead_prompt_file(path: str | Path) -> PromptCheckResult
     return evaluate_engineering_lead_prompt_text(Path(path).read_text(encoding="utf-8"))
 
 
+def evaluate_architecture_reentry_gate_prompt_text(text: str) -> PromptCheckResult:
+    missing = [marker for marker in ARCHITECTURE_REENTRY_GATE_REQUIRED_PROMPT_MARKERS if marker not in text]
+    return PromptCheckResult(passed=not missing, missing=missing)
+
+
+def evaluate_architecture_reentry_gate_prompt_file(path: str | Path) -> PromptCheckResult:
+    return evaluate_architecture_reentry_gate_prompt_text(Path(path).read_text(encoding="utf-8"))
+
+
 def evaluate_sprint_planner_prompt_text(text: str) -> PromptCheckResult:
     missing = [marker for marker in SPRINT_PLANNER_REQUIRED_PROMPT_MARKERS if marker not in text]
     return PromptCheckResult(passed=not missing, missing=missing)
@@ -513,6 +534,19 @@ def validate_engineering_lead_output(payload: str | dict[str, Any]) -> PromptChe
             missing.append(f"sprint_planning_readiness.{key}")
     _list(data.get("team_boundary_feedback"), "team_boundary_feedback", missing)
     _list(data.get("questions_for_pm"), "questions_for_pm", missing)
+    return PromptCheckResult(passed=not missing, missing=missing)
+
+
+def validate_architecture_reentry_gate_output(payload: str | dict[str, Any]) -> PromptCheckResult:
+    data = json.loads(payload) if isinstance(payload, str) else payload
+    missing: list[str] = []
+    decision = data.get("decision")
+    if decision not in {"rerun_architecture", "operator_decision", "no_rerun"}:
+        missing.append("decision must be rerun_architecture, operator_decision, or no_rerun")
+    if not isinstance(data.get("reason"), str) or not data["reason"].strip():
+        missing.append("reason")
+    if not isinstance(data.get("required_changes"), list):
+        missing.append("required_changes")
     return PromptCheckResult(passed=not missing, missing=missing)
 
 

@@ -196,7 +196,7 @@ def test_sprint_task_candidates_promote_to_executable_tasks_after_approval(conn,
     assert task["owner_role"] == "platform"
     assert task["status"] == "planned"
     assert json.loads(task["owned_paths"]) == ["asec/sprint_tasks.py"]
-    assert json.loads(task["dependencies"]) == ["sprint plan exists"]
+    assert json.loads(task["dependencies"]) == []
     assert json.loads(task["required_capabilities"]) == ["sqlite"]
     assert json.loads(task["acceptance_criteria"]) == ["candidate can be persisted and listed"]
     assert json.loads(task["test_expectations"]) == ["pytest tests/test_sprint_tasks.py"]
@@ -206,6 +206,83 @@ def test_sprint_task_candidates_promote_to_executable_tasks_after_approval(conn,
     event_types = [event["event_type"] for event in list_events(conn, limit=10)]
     assert "task.created" in event_types
     assert "sprint_task_candidate.promoted" in event_types
+
+
+def test_sprint_task_promotion_resolves_candidate_title_dependencies(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+    create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(
+            plan_id,
+            project_id,
+            title="Prepare code intelligence",
+            owned_paths=["asec/code_intelligence"],
+            dependencies=[],
+        ),
+    )
+    create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(
+            plan_id,
+            project_id,
+            title="Assess backend parser",
+            owned_paths=["asec/backend"],
+            dependencies=["Prepare code intelligence", "Mounted /target_repo availability"],
+        ),
+    )
+    approve_plan_for_promotion(conn, config, project_id, plan_id)
+
+    first_task_id, second_task_id = promote_sprint_task_candidates(conn, config, plan_id, actor="planner")
+
+    assert json.loads(get_task(conn, first_task_id)["dependencies"]) == []
+    assert json.loads(get_task(conn, second_task_id)["dependencies"]) == [first_task_id]
+
+
+def test_sprint_task_promotion_rejects_placeholder_owned_paths(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+    create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(
+            plan_id,
+            project_id,
+            owned_paths=["/target_repo backend paths discovered during code intelligence"],
+            dependencies=[],
+        ),
+    )
+    approve_plan_for_promotion(conn, config, project_id, plan_id)
+
+    with pytest.raises(ValueError, match="owned path is not concrete"):
+        promote_sprint_task_candidates(conn, config, plan_id, actor="planner")
+
+
+@pytest.mark.parametrize(
+    ("owned_path", "message"),
+    [
+        ("", "owned path must be a non-empty string"),
+        ("/tmp/outside.py", "owned path must be repo-relative"),
+        ("../outside.py", "path is outside project root"),
+        (".", "owned path must not target the whole repo"),
+    ],
+)
+def test_sprint_task_promotion_rejects_invalid_owned_path_scope(conn, config, owned_path, message):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+    create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(
+            plan_id,
+            project_id,
+            owned_paths=[owned_path],
+            dependencies=[],
+        ),
+    )
+    approve_plan_for_promotion(conn, config, project_id, plan_id)
+
+    with pytest.raises(ValueError, match=message):
+        promote_sprint_task_candidates(conn, config, plan_id, actor="planner")
 
 
 def test_sprint_task_candidate_promotion_requires_approved_plan(conn, config):

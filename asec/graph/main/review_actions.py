@@ -7,15 +7,29 @@ import sqlite3
 from asec.control.storage.repositories.tasks import get_task_sprint_id
 from asec.graph.main.action_helpers import skipped_action
 from asec.graph.main.results import MainTickActionResult
-from asec.review.engineering_lead import ensure_worker_blocker_follow_up_relation, triage_worker_result
+from asec.planning.pm import list_interview_turns
+from asec.review.engineering_lead import (
+    create_pm_clarification_from_worker_blocker,
+    ensure_worker_blocker_follow_up_relation,
+    triage_worker_result,
+)
 from asec.review.quality_benchmarks import (
     has_regression_coverage_evidence,
     is_code_path,
     regression_coverage_command_text,
+    requires_regression_coverage_benchmark,
 )
 from asec.runtime.config import Config
 from asec.worker.storage.repositories.workers import list_worker_runs_for_main_review
 from asec.worker.models import WorkerReviewCreate
+from asec.worker.team_results import WORKER_TEAM_PARENT_REVIEW_SCHEMA_VERSION
+from asec.worker.worker_subloops import list_worker_attempts
+from asec.worker.worker_teams import (
+    apply_worker_team_parent_review,
+    create_worker_team_parent_review,
+    ensure_parent_task_needs_review_after_team_acceptance,
+    list_worker_teams,
+)
 from asec.worker.workers import create_follow_up_task_candidate_from_worker_blocker, create_worker_review
 
 
@@ -32,6 +46,36 @@ def review_submitted_worker_results(
         try:
             sprint_plan_id = get_task_sprint_id(conn, row["task_id"])
             triage = triage_worker_result(conn, config, worker_run_id=row["id"], sprint_plan_id=sprint_plan_id)
+            if triage["recommended_action"] == "request_pm_clarification":
+                turn_id = create_pm_clarification_from_worker_blocker(
+                    conn,
+                    config,
+                    worker_run_id=row["id"],
+                    actor=actor,
+                )
+                actions.append(
+                    MainTickActionResult(
+                        action_type="pm_interview.clarification.create",
+                        target_type="worker_run",
+                        target_id=row["id"],
+                        status="done",
+                        summary="created PM clarification turn from worker-team requirements blocker",
+                        metadata={"pm_interview_turn_id": turn_id, "triage": triage},
+                    )
+                )
+                review = _deterministic_triage_review(row["id"], triage)
+                review_id = create_worker_review(conn, config, review, actor=actor)
+                actions.append(
+                    MainTickActionResult(
+                        action_type="worker_review.triage",
+                        target_type="worker_run",
+                        target_id=row["id"],
+                        status="done",
+                        summary=f"created {review.verdict} engineering-lead triage review",
+                        metadata={"pm_interview_turn_id": turn_id, "review_id": review_id, "triage": triage},
+                    )
+                )
+                continue
             if triage["recommended_action"] == "create_follow_up_candidate":
                 if sprint_plan_id is None:
                     raise ValueError("structured blocker follow-up requires task sprint lineage")
@@ -76,6 +120,7 @@ def review_submitted_worker_results(
                 "reject_attempt",
                 "request_structured_blocker_or_follow_up",
                 "request_tool_contract_correction",
+                "request_tool_policy_remediation",
                 "blocked_by_existing_follow_up",
                 "recheck_blocker_after_follow_up_completion",
             }:
@@ -118,7 +163,146 @@ def review_submitted_worker_results(
             )
         except Exception as exc:
             actions.append(skipped_action("worker_review.create", "worker_run", row["id"], exc))
+    actions.extend(review_completed_worker_teams(conn, config, project_id=project_id, actor=actor))
     return actions
+
+
+def review_completed_worker_teams(
+    conn: sqlite3.Connection,
+    config: Config,
+    *,
+    project_id: str | None,
+    actor: str,
+) -> list[MainTickActionResult]:
+    actions: list[MainTickActionResult] = []
+    for status in ["succeeded", "blocked", "failed"]:
+        for team in list_worker_teams(conn, project_id=project_id, status=status):
+            try:
+                if _parent_team_review_acceptance_already_applied(team):
+                    ensure_parent_task_needs_review_after_team_acceptance(
+                        conn,
+                        config,
+                        task_id=str(team["task_id"]),
+                        actor=actor,
+                    )
+                    actions.append(
+                        MainTickActionResult(
+                            action_type="worker_team_review.skip",
+                            target_type="worker_team",
+                            target_id=team["id"],
+                            status="done",
+                            summary="skipped already-applied parent-task acceptance review",
+                            metadata={"decision": "accept", "task_id": team["task_id"]},
+                        )
+                    )
+                    continue
+                existing_review = team["metadata"].get("parent_review", {})
+                if existing_review.get("schema_version") == WORKER_TEAM_PARENT_REVIEW_SCHEMA_VERSION:
+                    review = existing_review
+                    actions.append(
+                        MainTickActionResult(
+                            action_type="worker_team_review.resume",
+                            target_type="worker_team",
+                            target_id=team["id"],
+                            status="done",
+                            summary=f"resumed pending parent-task review recommending {review['recommended_action']}",
+                            metadata={"review": review},
+                        )
+                    )
+                else:
+                    review = create_worker_team_parent_review(
+                        conn,
+                        config,
+                        worker_team_id=team["id"],
+                        actor=actor,
+                    )
+                    actions.append(
+                        MainTickActionResult(
+                            action_type="worker_team_review.create",
+                            target_type="worker_team",
+                            target_id=team["id"],
+                            status="done",
+                            summary=f"created parent-task review recommending {review['recommended_action']}",
+                            metadata={"review": review},
+                        )
+                    )
+                if review["recommended_action"] in {"retry_some", "retry_all"} and _review_waits_for_pm_clarification(
+                    conn,
+                    config,
+                    review,
+                ):
+                    actions.append(
+                        MainTickActionResult(
+                            action_type="worker_team_review.apply",
+                            target_type="worker_team",
+                            target_id=team["id"],
+                            status="blocked",
+                            summary="parent-task retry is waiting for PM clarification before reopening work",
+                            metadata={"review": review, "decision": review["recommended_action"]},
+                        )
+                    )
+                    continue
+                applied_review = apply_worker_team_parent_review(
+                    conn,
+                    config,
+                    worker_team_id=team["id"],
+                    decision=str(review["recommended_action"]),
+                    actor=actor,
+                )
+                actions.append(
+                    MainTickActionResult(
+                        action_type="worker_team_review.apply",
+                        target_type="worker_team",
+                        target_id=team["id"],
+                        status="done",
+                        summary=f"applied parent-task review decision {review['recommended_action']}",
+                        metadata={"review": applied_review, "decision": review["recommended_action"]},
+                    )
+                )
+            except Exception as exc:
+                actions.append(skipped_action("worker_team_review.create", "worker_team", team["id"], exc))
+    return actions
+
+
+def _parent_team_review_acceptance_already_applied(team: dict[str, Any]) -> bool:
+    metadata = team.get("metadata", {})
+    if metadata.get("parent_review"):
+        return False
+    last_decision = metadata.get("last_parent_review_decision")
+    if not isinstance(last_decision, dict):
+        return False
+    if last_decision.get("decision") != "accept":
+        return False
+    review = last_decision.get("review")
+    if not isinstance(review, dict):
+        return False
+    return review.get("final_result_ref") == metadata.get("final_result_ref")
+
+
+def _review_waits_for_pm_clarification(
+    conn: sqlite3.Connection,
+    config: Config,
+    review: dict[str, Any],
+) -> bool:
+    retry_ids = {str(task_id) for task_id in review.get("retry_internal_task_ids", [])}
+    for task in review.get("internal_tasks", []):
+        if retry_ids and str(task.get("id")) not in retry_ids:
+            continue
+        worker_subloop_id = task.get("worker_subloop_id")
+        if not isinstance(worker_subloop_id, str) or not worker_subloop_id:
+            continue
+        attempts = list_worker_attempts(conn, worker_subloop_id)
+        if not attempts:
+            continue
+        worker_run_id = attempts[-1]["worker_run_id"]
+        triage = triage_worker_result(conn, config, worker_run_id=worker_run_id, sprint_plan_id=None)
+        if triage["recommended_action"] != "request_pm_clarification":
+            continue
+        source = f"engineering_lead:{worker_run_id}"
+        for turn in list_interview_turns(conn, str(review["project_id"])):
+            if turn["source"] == source and turn["answer"] is None:
+                return True
+    return False
 
 def _deterministic_worker_review(worker_run_id: str, triage: dict[str, Any]) -> WorkerReviewCreate:
     result = triage["related_work_packet"]["subject"]["result"] or {}
@@ -128,7 +312,12 @@ def _deterministic_worker_review(worker_run_id: str, triage: dict[str, Any]) -> 
     acceptance_coverage = result.get("acceptance_criteria_coverage", [])
     tests_run = result.get("tests_run", [])
     changed_code_files = [path for path in changed_files if is_code_path(path)]
-    missing_regression_coverage = bool(changed_code_files) and not has_regression_coverage_evidence(tests_run)
+    regression_benchmarks = triage.get("repo_regression_benchmarks", {})
+    missing_regression_coverage = (
+        bool(changed_code_files)
+        and requires_regression_coverage_benchmark(regression_benchmarks)
+        and not has_regression_coverage_evidence(tests_run)
+    )
     if test_status == "passed" and not failures and (changed_files or acceptance_coverage) and not missing_regression_coverage:
         return WorkerReviewCreate(
             worker_run_id=worker_run_id,
@@ -147,7 +336,7 @@ def _deterministic_worker_review(worker_run_id: str, triage: dict[str, Any]) -> 
         required_changes.append("Resolve worker-reported failures before operator acceptance")
     if missing_regression_coverage:
         minimum_percent = (
-            triage.get("repo_regression_benchmarks", {})
+            regression_benchmarks
             .get("coverage", {})
             .get("minimum_percent", 88)
         )
@@ -205,6 +394,20 @@ def _deterministic_triage_review(worker_run_id: str, triage: dict[str, Any]) -> 
             tests_reviewed=[],
             architecture_alignment="Original implementation remains blocked until task scope is explicitly expanded",
         )
+    if triage["recommended_action"] == "request_pm_clarification":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="block",
+            findings=[
+                triage["reason"],
+                "Worker-team escalation requires engineering lead to ask PM/client clarification before retry",
+            ],
+            required_changes=[
+                "Wait for the PM clarification answer, update requirements if needed, then retry with clarified scope"
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Implementation remains blocked by requirements ambiguity",
+        )
     if triage["recommended_action"] == "request_tool_contract_correction":
         return WorkerReviewCreate(
             worker_run_id=worker_run_id,
@@ -219,6 +422,21 @@ def _deterministic_triage_review(worker_run_id: str, triage: dict[str, Any]) -> 
             ],
             tests_reviewed=[],
             architecture_alignment="Partial implementation cannot be accepted until tool-contract failures are corrected",
+        )
+    if triage["recommended_action"] == "request_tool_policy_remediation":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="block",
+            findings=[
+                triage["reason"],
+                "The worker reached a validation step that the current supervised tool policy denies",
+            ],
+            required_changes=[
+                "Engineering lead must either add the required command to the tool allowlist "
+                "or replan the task to use an already allowed validation command"
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Implementation remains blocked by tool-policy configuration, not PM requirements",
         )
     if triage["recommended_action"] == "blocked_by_existing_follow_up":
         return WorkerReviewCreate(

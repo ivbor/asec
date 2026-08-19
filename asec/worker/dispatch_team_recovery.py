@@ -10,6 +10,8 @@ from .storage.repositories import worker_dispatcher as dispatcher_repo
 from .worker_subloops import get_worker_subloop, list_worker_attempts
 from .worker_teams import complete_worker_team_task, list_worker_team_tasks, list_worker_teams
 
+RESUMABLE_SUBLOOP_STATUSES = {"created", "running"}
+
 
 def has_resumable_worker_team(conn: sqlite3.Connection, task_id: str) -> bool:
     teams = list_worker_teams(conn, task_id=task_id)
@@ -17,7 +19,7 @@ def has_resumable_worker_team(conn: sqlite3.Connection, task_id: str) -> bool:
     for team in active_teams:
         for team_task in list_worker_team_tasks(conn, team["id"], status="running"):
             worker_subloop_id = team_task.get("worker_subloop_id")
-            if worker_subloop_id and get_worker_subloop(conn, str(worker_subloop_id))["status"] == "running":
+            if worker_subloop_id and get_worker_subloop(conn, str(worker_subloop_id))["status"] in RESUMABLE_SUBLOOP_STATUSES:
                 return True
             if running_subloop_for_team_task(
                 conn,
@@ -114,7 +116,7 @@ def select_resumable_running_team_tasks(
                 worker_subloop_id=worker_subloop_id,
             )
             team_task = {**team_task, "worker_subloop_id": worker_subloop_id}
-        if subloop["status"] != "running":
+        if subloop["status"] not in RESUMABLE_SUBLOOP_STATUSES:
             continue
         selected.append(team_task)
         if len(selected) >= limit:

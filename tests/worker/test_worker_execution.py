@@ -1,13 +1,21 @@
+import asyncio
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from asec.monitoring.artifacts import read_artifact
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.model_clients.invocations import get_model_invocation_result
-from asec.control.tasks import get_task
+from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
+from asec.control.models import ProjectCreate, TaskCreate
+from asec.control.projects import create_project
+from asec.control.states import transition_task
+from asec.control.tasks import create_task, get_task
 from asec.tracing import list_trace_events
 from asec.worker.tool_contracts import MAX_WORKER_READ_FILE_REQUESTS
-from asec.worker.worker_execution import execute_worker_task
+from asec.worker.worker_execution import execute_worker_task, execute_worker_task_async
 from asec.worker.workers import get_worker_run
 from tests.worker.test_workers import create_ready_task_with_context
 
@@ -50,6 +58,36 @@ class ToolRequestClient:
         else:
             content = self.contents[-1]
         return ModelResponse(content=content, exit_code=0, model="fake-worker")
+
+
+class AsyncEditingClient:
+    def __init__(self, root: Path, edits: dict[str, str], *, content: str | None = None) -> None:
+        self.root = root
+        self.edits = edits
+        self.content = content or "Updated implementation."
+        self.requests: list[ModelRequest] = []
+
+    async def complete_async(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        for relative_path, content in self.edits.items():
+            path = self.root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        return ModelResponse(content=self.content, exit_code=0, model="fake-async-worker")
+
+
+class AsyncToolRequestClient:
+    def __init__(self, *contents: str) -> None:
+        self.contents = list(contents)
+        self.requests: list[ModelRequest] = []
+
+    async def complete_async(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        if len(self.requests) <= len(self.contents):
+            content = self.contents[len(self.requests) - 1]
+        else:
+            content = self.contents[-1]
+        return ModelResponse(content=content, exit_code=0, model="fake-async-worker")
 
 
 def test_execute_worker_task_records_invocation_and_reviewable_result(conn, config):
@@ -99,6 +137,155 @@ def test_execute_worker_task_records_invocation_and_reviewable_result(conn, conf
     assert payload["failures"] == []
 
 
+def test_execute_worker_task_repairs_missing_context_bundle_before_run(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, context = create_ready_task_with_context(conn, config)
+    artifact = conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (context["context_bundle_id"],)).fetchone()
+    (config.root / artifact["content_ref"]).unlink()
+    client = EditingClient(config.root, {"pkg/module.py": "def run():\n    return 'repaired'\n"})
+
+    result = execute_worker_task(
+        conn,
+        config,
+        task_id=task_id,
+        client=client,
+        plan={"summary": "Change the module return value."},
+        enforce_tool_loop=False,
+    )
+
+    run = get_worker_run(conn, result.worker_run_id)
+    assert run["context_bundle_id"] != context["context_bundle_id"]
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+
+
+def test_execute_worker_task_async_records_invocation_and_result(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "worker_result": {
+                "tests_run": ["pytest tests/test_worker_execution.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["worker module is updated"],
+            }
+        }
+    )
+    client = AsyncEditingClient(config.root, {"pkg/module.py": "def run():\n    return 'async'\n"}, content=content)
+
+    result = asyncio.run(
+        execute_worker_task_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=client,
+            plan={"summary": "Change the module return value asynchronously."},
+            enforce_tool_loop=False,
+        )
+    )
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+    assert result.model == "fake-async-worker"
+    assert len(client.requests) == 1
+    invocation = get_model_invocation_result(conn, result.model_invocation_ids[0])
+    assert json.loads(invocation["metadata"])["execution_mode"] == "async"
+    assert invocation["model"] == "fake-async-worker"
+
+
+def test_execute_worker_task_async_repairs_missing_context_bundle_before_run(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, context = create_ready_task_with_context(conn, config)
+    artifact = conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (context["context_bundle_id"],)).fetchone()
+    (config.root / artifact["content_ref"]).unlink()
+    content = json.dumps(
+        {
+            "worker_result": {
+                "tests_run": ["pytest tests/test_worker_execution.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["worker module is updated"],
+            }
+        }
+    )
+    client = AsyncEditingClient(config.root, {"pkg/module.py": "def run():\n    return 'async repaired'\n"}, content=content)
+
+    result = asyncio.run(
+        execute_worker_task_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=client,
+            plan={"summary": "Change the module return value asynchronously."},
+            enforce_tool_loop=False,
+        )
+    )
+
+    run = get_worker_run(conn, result.worker_run_id)
+    assert run["context_bundle_id"] != context["context_bundle_id"]
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+
+
+def test_execute_worker_task_async_runs_supervised_tool_loop(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    tool_content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'async tool'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["worker module is updated"],
+                "notes": "Requested an async supervised write.",
+            },
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["worker module is updated"],
+                "notes": "Async tool execution completed.",
+            },
+        }
+    )
+    client = AsyncToolRequestClient(tool_content, final_content)
+
+    result = asyncio.run(
+        execute_worker_task_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=client,
+            enforce_tool_loop=True,
+        )
+    )
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+    assert len(result.model_invocation_ids) == 2
+    assert len(client.requests) == 2
+    assert json.loads(client.requests[1].prompt)["tool_loop"]["tool_traces"][0]["summary"] == "wrote pkg/module.py"
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'async tool'\n"
+    run = get_worker_run(conn, result.worker_run_id)
+    assert len(run["tool_request_ids"]) == 1
+    traces = list_trace_events(conn, tool_execution_id=run["tool_request_ids"][0])
+    tool_traces = [trace for trace in traces if trace["event_type"].startswith("tool.execution.")]
+    assert [trace["metadata"]["execution_mode"] for trace in tool_traces] == ["async", "async"]
+
+
 def test_execute_worker_task_prompts_with_scoped_context_and_discovery_contract(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -130,7 +317,12 @@ def test_execute_worker_task_prompts_with_scoped_context_and_discovery_contract(
     prompt = json.loads(client.requests[0].prompt)
     assert prompt["context_bundle"]["scope"] == "scoped_for_worker_prompt"
     assert prompt["context_bundle"]["full_context_available_via"] == "code_intelligence_query"
+    assert prompt["context_bundle"]["starting_points"]["primary_paths"]
+    assert "standalone task locating files" in prompt["context_bundle"]["starting_points"]["purpose"]
+    assert prompt["discovery_contract"]["file_location_policy"]["source"] == "context_bundle.starting_points"
+    assert "Do not treat locating files as a standalone deliverable" in prompt["discovery_contract"]["file_location_policy"]["rule"]
     assert prompt["discovery_contract"]["read_file_budget"]["max_requests"] == MAX_WORKER_READ_FILE_REQUESTS
+    assert prompt["discovery_contract"]["read_file_budget"]["status"] == "available"
     assert "code_intelligence_query" in prompt["tool_request_contract"]["schemas"]
     assert "code_intelligence_query" in prompt["tool_request_contract"]["shape"][0]["tool_name"]
 
@@ -182,6 +374,90 @@ def test_execute_worker_task_preserves_structured_worker_result_summary(conn, co
     assert payload["deliverables"][0]["id"] == "D1"
     assert payload["deliverables"][0]["status"] == "satisfied"
     assert payload["notes"] == "Implementation completed with focused test evidence."
+
+
+def test_execute_worker_task_blocks_satisfied_file_change_deliverable_without_changed_files(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "worker_result": {
+                "tests_run": ["pytest tests/test_worker_execution.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["coverage tooling was updated"],
+                "deliverables": [
+                    {
+                        "id": "D1",
+                        "type": "tooling_change",
+                        "description": "Add coverage command wiring.",
+                        "required": True,
+                        "status": "satisfied",
+                        "evidence": [
+                            {"type": "test_result", "ref": "pytest tests/test_worker_execution.py", "status": "passed"}
+                        ],
+                    }
+                ],
+                "notes": "Claimed a tooling change without making one.",
+            }
+        }
+    )
+    client = EditingClient(config.root, {}, content=content)
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, enforce_tool_loop=False)
+
+    assert result.changed_files == []
+    assert any("result_contract_error" in failure for failure in result.failures)
+    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["test_status"] == "blocked"
+    assert payload["deliverables"][0]["status"] == "unsatisfied"
+    assert payload["deliverables"][0]["evidence"][-1]["type"] == "result_contract"
+
+
+def test_execute_worker_task_requires_matching_changed_file_evidence_for_file_change_deliverable(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "worker_result": {
+                "tests_run": ["pytest tests/test_worker_execution.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["worker module is updated"],
+                "deliverables": [
+                    {
+                        "id": "D1",
+                        "type": "code_change",
+                        "description": "Update worker module behavior.",
+                        "required": True,
+                        "status": "satisfied",
+                        "evidence": [
+                            {"type": "test_result", "ref": "pytest tests/test_worker_execution.py", "status": "passed"}
+                        ],
+                    }
+                ],
+                "notes": "Implementation completed but omitted changed_file evidence.",
+            }
+        }
+    )
+    client = EditingClient(
+        config.root,
+        {"pkg/module.py": "def run():\n    return 'updated'\n"},
+        content=content,
+    )
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, enforce_tool_loop=False)
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == [
+        "result_contract_error: deliverable D1 claimed satisfied code_change "
+        "without changed_file evidence matching recorded changed files"
+    ]
+    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["test_status"] == "blocked"
+    assert payload["deliverables"][0]["status"] == "unsatisfied"
 
 
 def test_execute_worker_task_preserves_structured_report_details(conn, config):
@@ -242,6 +518,149 @@ def test_execute_worker_task_preserves_structured_report_details(conn, config):
     assert structured["follow_up_recommendations"][0]["title"] == "Strengthen worker result reporting"
     assert structured["deferred_themes"] == ["Architecture drift review", "Benchmarking"]
     assert structured["unresolved_questions"] == ["Should full transcripts remain ignored artifacts only?"]
+
+
+def test_execute_worker_task_uses_project_repo_path_for_supervised_tools(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'external'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["external repo module is updated"],
+                "notes": "Requested supervised write in target repo.",
+            },
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_applicable",
+                "failures": [],
+                "acceptance_criteria_coverage": ["external repo module is updated"],
+                "notes": "Done.",
+            },
+        }
+    )
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=ToolRequestClient(content, final_content))
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+    assert (repo / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'external'\n"
+    assert not (config.root / "pkg" / "module.py").exists()
+
+
+def test_execute_worker_task_sets_model_working_directory_to_project_repo_path(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+    client = ToolRequestClient(
+        json.dumps(
+            {
+                "tool_execution_requests": [],
+                "worker_result": {
+                    "tests_run": [],
+                    "test_status": "not_applicable",
+                    "failures": [],
+                    "acceptance_criteria_coverage": ["external repo module inspected"],
+                    "notes": "No changes needed.",
+                },
+            }
+        )
+    )
+
+    execute_worker_task(conn, config, task_id=task_id, client=client)
+
+    assert client.requests[0].working_directory == str(repo.resolve())
+
+
+def test_execute_worker_task_detects_direct_edits_in_project_repo_path(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+
+    result = execute_worker_task(
+        conn,
+        config,
+        task_id=task_id,
+        client=EditingClient(repo, {"pkg/module.py": "def run():\n    return 'direct'\n"}),
+    )
+
+    assert result.changed_files == []
+    assert result.failures == [
+        "worker modified workspace directly instead of using supervised tool requests: pkg/module.py",
+    ]
+    assert (repo / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'direct'\n"
+
+
+def test_execute_worker_task_blocks_project_root_edits_during_isolated_tool_loop(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _init_git_repo(repo)
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+
+    result = execute_worker_task(
+        conn,
+        config,
+        task_id=task_id,
+        client=EditingClient(repo, {"pkg/module.py": "def run():\n    return 'wrong-root'\n"}),
+        isolate_worktree=True,
+    )
+
+    assert result.changed_files == []
+    assert result.failures == [
+        "worker modified project root outside isolated worktree: pkg/module.py",
+    ]
+
+
+def test_execute_worker_task_async_blocks_project_root_edits_during_isolated_tool_loop(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _init_git_repo(repo)
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+
+    result = asyncio.run(
+        execute_worker_task_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=AsyncEditingClient(repo, {"pkg/module.py": "def run():\n    return 'wrong-root'\n"}),
+            isolate_worktree=True,
+        )
+    )
+
+    assert result.changed_files == []
+    assert result.failures == [
+        "worker modified project root outside isolated worktree: pkg/module.py",
+    ]
 
 
 def test_execute_worker_task_allows_no_change_when_worker_reports_passing_evidence(conn, config):
@@ -644,6 +1063,70 @@ def test_execute_worker_task_counts_only_edit_attempts_against_tool_loop_limit(c
     assert final_prompt["tool_loop"]["max_edits"] == 1
 
 
+def test_execute_worker_task_blocks_broad_read_for_narrow_internal_task(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    broad_read = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "read_file",
+                    "arguments": {"path": "pkg/module.py", "start_line": 1, "end_line": 80},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {"tests_run": [], "test_status": "not_run", "failures": [], "notes": "read broad"},
+        }
+    )
+    focused_read = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "read_file",
+                    "arguments": {"path": "pkg/module.py", "start_line": 1, "end_line": 4},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {"tests_run": [], "test_status": "not_run", "failures": [], "notes": "read focused"},
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_applicable",
+                "failures": [],
+                "acceptance_criteria_coverage": ["class declaration located"],
+                "notes": "Done.",
+            },
+        }
+    )
+    plan = {
+        "mode": "worker_team_internal_task",
+        "team_task": {
+            "id": "team-task-1",
+            "title": "Locate class declaration only",
+            "goal": "Confirm only the class declaration location; do not inspect model bodies.",
+            "owned_paths": ["pkg"],
+            "acceptance_criteria": ["class declaration location is confirmed only"],
+            "test_expectations": [],
+        },
+    }
+
+    client = ToolRequestClient(broad_read, focused_read, final_content)
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, plan=plan)
+
+    assert result.failures == []
+    assert len(client.requests) == 3
+    second_prompt = json.loads(client.requests[1].prompt)
+    blocked_trace = second_prompt["tool_loop"]["tool_traces"][0]
+    assert blocked_trace["status"] == "schema_invalid"
+    assert blocked_trace["error_class"] == "tool_contract_error"
+    assert "violates narrow read scope" in blocked_trace["summary"]
+    assert "smallest start_line/end_line" in blocked_trace["correction"]
+
+
 def test_execute_worker_task_limits_raw_file_reads(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -871,6 +1354,60 @@ def test_execute_worker_task_prompt_includes_concrete_tool_schemas(conn, config)
     assert coverage["lifecycle"] == "initial_scaffolding"
 
 
+def test_execute_worker_task_prompt_marks_external_repo_coverage_unavailable(conn, config):
+    _copy_worker_prompt(config)
+    target_repo = config.root / "target_repo"
+    (target_repo / "pkg").mkdir(parents=True)
+    (target_repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    project_id = create_project(conn, config, ProjectCreate("External Worker Project", "Desc", str(target_repo)))
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Update external module",
+            goal="Change external module behavior",
+            owner_role="platform",
+            owned_paths=["pkg"],
+            acceptance_criteria=["external module is updated"],
+            test_expectations=["python -m pytest pkg"],
+        ),
+    )
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "blocked",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "stop",
+            },
+        }
+    )
+    client = ToolRequestClient(content)
+
+    execute_worker_task(conn, config, task_id=task_id, client=client)
+
+    prompt = json.loads(client.requests[0].prompt)
+    coverage = prompt["repo_regression_benchmarks"]["coverage"]
+    assert coverage["command"] == []
+    assert coverage["status"] == "repo_specific_command_required"
+    assert coverage["measured_package"] is None
+    assert "implement" in prompt["repo_regression_benchmarks"]["code_change_policy"]
+    assert "allowlist approval" in prompt["repo_regression_benchmarks"]["code_change_policy"]
+    assert "implement a scoped verification or coverage command" in prompt["result_expectation"]
+    assert "metadata-only validation under .asec" in prompt["result_expectation"]
+    assert "do not request bespoke python -c, shell, or inline assertion scripts" in prompt["result_expectation"]
+    assert "test_command_policy" in prompt
+    assert "arbitrary shell execution" in prompt["test_command_policy"]["forbidden"]
+    assert prompt["task"]["test_expectations"] == ["python -m pytest pkg"]
+
+
 def test_execute_worker_task_rejects_outside_repo_write_tool_request(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -933,6 +1470,37 @@ def test_execute_worker_task_rejects_outside_repo_test_working_directory(conn, c
     assert run["tool_request_ids"] == []
 
 
+def test_execute_worker_task_reports_test_command_allowlist_as_tool_policy_blocker(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "test_command",
+                    "arguments": {"command": ["npm", "test"], "timeout_seconds": 30},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": ["npm test"],
+                "test_status": "blocked",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Need frontend test execution.",
+            },
+        }
+    )
+    client = ToolRequestClient(content)
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, max_tool_rounds=3)
+
+    assert len(client.requests) == 1
+    assert len(result.failures) == 1
+    assert result.failures[0].startswith("tool_policy_blocker:")
+    assert "test_command is not in the configured allowlist" in result.failures[0]
+
+
 def test_execute_worker_task_rejects_direct_edits_when_tool_loop_is_enforced(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -950,25 +1518,85 @@ def test_execute_worker_task_rejects_direct_edits_when_tool_loop_is_enforced(con
     ]
 
 
-def test_execute_worker_task_records_worktree_setup_failure_as_failed_result(conn, config):
+def test_execute_worker_task_falls_back_when_worktree_isolation_has_non_git_root(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
+    client = ToolRequestClient(
+        json.dumps(
+            {
+                "tool_execution_requests": [],
+                "worker_result": {
+                    "tests_run": [],
+                    "test_status": "not_applicable",
+                    "failures": [],
+                    "acceptance_criteria_coverage": ["worker module inspected"],
+                    "notes": "No changes required.",
+                },
+            }
+        )
+    )
 
     result = execute_worker_task(
         conn,
         config,
         task_id=task_id,
-        client=EditingClient(config.root, {"pkg/module.py": "def run():\n    return 'updated'\n"}),
+        client=client,
         isolate_worktree=True,
     )
 
     assert result.changed_files == []
-    assert result.failures == ["worker model exited with code 1"]
+    assert result.failures == []
+    assert client.requests[0].metadata["worktree_isolated"] == "False"
     assert get_task(conn, task_id)["status"] == "needs_review"
     invocation = get_model_invocation_result(conn, result.model_invocation_ids[0])
-    assert invocation["error_class"] == "transport_error"
-    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (invocation["stderr_ref"],)).fetchone()
-    assert "git worktree isolation requires" in read_artifact(config, artifact["content_ref"])
+    assert invocation["error_class"] == "none"
+
+
+def test_execute_worker_task_with_worktree_isolation_fallback_updates_external_non_git_repo(conn, config, tmp_path):
+    _copy_worker_prompt(config)
+    repo = tmp_path / "external-repo"
+    repo.mkdir()
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
+    _, task_id, _ = _create_ready_external_repo_task(conn, config, repo)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'external'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["external repo module is updated"],
+                "notes": "Requested supervised write in target repo.",
+            },
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_applicable",
+                "failures": [],
+                "acceptance_criteria_coverage": ["external repo module is updated"],
+                "notes": "Done.",
+            },
+        }
+    )
+    client = ToolRequestClient(content, final_content)
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, isolate_worktree=True)
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == []
+    assert client.requests[0].metadata["worktree_isolated"] == "False"
+    assert (repo / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'external'\n"
 
 
 def _copy_worker_prompt(config):
@@ -976,4 +1604,47 @@ def _copy_worker_prompt(config):
     (config.prompts_dir / "general_software_engineer.md").write_text(
         source_prompt.read_text(encoding="utf-8"),
         encoding="utf-8",
+    )
+
+
+def _create_ready_external_repo_task(conn, config, repo: Path):
+    project_id = create_project(conn, config, ProjectCreate("External Worker Project", "Desc", str(repo)))
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Update external worker module",
+            goal="Change external worker module behavior",
+            owner_role="platform",
+            owned_paths=["pkg"],
+            acceptance_criteria=["external repo module is updated"],
+        ),
+    )
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    context = assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    return project_id, task_id, context
+
+
+def _init_git_repo(repo: Path) -> None:
+    subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True, text=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.email=asec-tests@example.com",
+            "-c",
+            "user.name=ASEC Tests",
+            "commit",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     )

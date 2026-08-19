@@ -211,7 +211,7 @@ integration_requirements
 team_boundaries
 risk_register
 =============================================================================
-4. print planning subgraph
+4. sprint planning subgraph
 =============================================================================
 SPRINT_PLANNING_SUBGRAPH
 

@@ -34,20 +34,22 @@ def sprint_plan_create(project_id: str, package_id: str, revision_id: str, *, nu
     )
 
 
-def sprint_task_candidate_create(sprint_plan_id: str, project_id: str) -> SprintTaskCandidateCreate:
-    return SprintTaskCandidateCreate(
-        sprint_plan_id=sprint_plan_id,
-        project_id=project_id,
-        title="Add sprint task persistence",
-        goal="Store task candidates with ownership and verification criteria",
-        owner_role="platform",
-        owned_paths=["asec/sprint_tasks.py"],
-        acceptance_criteria=["candidate can be persisted and listed"],
-        test_expectations=["pytest tests/test_sprint_tasks.py"],
-        dependencies=["sprint plan exists"],
-        required_capabilities=["sqlite"],
-        risk_notes=["plan task id list can drift"],
-    )
+def sprint_task_candidate_create(sprint_plan_id: str, project_id: str, **overrides) -> SprintTaskCandidateCreate:
+    data = {
+        "sprint_plan_id": sprint_plan_id,
+        "project_id": project_id,
+        "title": "Add sprint task persistence",
+        "goal": "Store task candidates with ownership and verification criteria",
+        "owner_role": "platform",
+        "owned_paths": ["asec/sprint_tasks.py"],
+        "acceptance_criteria": ["candidate can be persisted and listed"],
+        "test_expectations": ["pytest tests/test_sprint_tasks.py"],
+        "dependencies": [],
+        "required_capabilities": ["sqlite"],
+        "risk_notes": ["plan task id list can drift"],
+    }
+    data.update(overrides)
+    return SprintTaskCandidateCreate(**data)
 
 
 def test_sprint_plan_can_be_created_from_matching_architecture_revision(conn, config):
@@ -294,6 +296,34 @@ def test_sprint_approval_readiness_warns_that_waivers_require_implementation_or_
             "type": "waived_capabilities",
             "message": "waived capabilities must drive implementation work or alternative analysis",
             "capabilities": ["sqlite"],
+        }
+    ]
+
+
+def test_sprint_approval_readiness_warns_on_unresolved_candidate_dependencies(conn, config):
+    project_id, package_id = make_approved_package(conn, config)
+    revision_id = create_architecture_package_revision(
+        conn,
+        config,
+        ArchitecturePackageRevisionCreate(architecture_package_id=package_id),
+    )
+    plan_id = create_sprint_plan(conn, config, sprint_plan_create(project_id, package_id, revision_id))
+    candidate_id = create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(plan_id, project_id, dependencies=["Mounted /target_repo availability"]),
+    )
+    upsert_capability(conn, project_id=project_id, name="sqlite", kind="database", status="available")
+    create_capability_check_report(conn, config, CapabilityCheckReportCreate(sprint_plan_id=plan_id))
+
+    readiness = validate_sprint_approval_readiness(conn, plan_id)
+
+    assert readiness["warnings"] == [
+        {
+            "type": "unresolved_candidate_dependencies",
+            "message": "candidate dependencies not matching earlier task titles are treated as risk notes, not executable blockers",
+            "candidate_id": candidate_id,
+            "dependencies": ["Mounted /target_repo availability"],
         }
     ]
 

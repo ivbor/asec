@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -5,8 +6,13 @@ import pytest
 from asec.monitoring.audit import list_events
 from asec.code_intelligence import assemble_task_context
 from asec.control.models import TaskCreate
+from asec.tools.allowlist import (
+    approve_test_command_allowlist_request,
+    ensure_test_command_allowlist_request,
+    reject_test_command_allowlist_request,
+)
 from asec.tools.models import ToolRequestCreate
-from asec.worker.models import WorkerResultCreate, WorkerReviewCreate, WorkerRunCreate
+from asec.worker.models import WorkerDecisionCreate, WorkerResultCreate, WorkerReviewCreate, WorkerRunCreate
 from asec.worker.path_expansions import (
     PathExpansionRequestCreate,
     approved_paths_for_task,
@@ -14,6 +20,7 @@ from asec.worker.path_expansions import (
     revoke_path_expansion_request,
     review_path_expansion_request,
 )
+from asec.worker.subloop_reviews import local_review_from_triage
 from asec.control.states import transition_task
 from asec.control.tasks import create_task, get_task
 from asec.tools.executor import create_tool_request, run_tool_request
@@ -22,17 +29,20 @@ from asec.worker.worker_subloops import (
     complete_worker_subloop,
     create_worker_subloop,
     escalate_worker_subloop_terminal,
+    execute_worker_subloop_attempt_async,
     execute_worker_subloop_attempt,
+    extend_worker_subloop_attempt_limit,
     get_worker_subloop,
     list_worker_attempts,
     list_worker_subloops,
     record_worker_attempt,
     review_worker_subloop_attempt,
     retry_worker_subloop_attempt,
+    run_worker_subloop_until_terminal_async,
     run_worker_subloop_until_terminal,
     update_worker_attempt_review,
 )
-from asec.worker.workers import create_worker_review, create_worker_run, get_worker_run, submit_worker_result
+from asec.worker.workers import create_worker_review, create_worker_run, decide_worker_run, get_worker_run, submit_worker_result
 from asec.model_clients.base import ModelRequest, ModelResponse
 from tests.review.test_reconciliation import sprint_plan_for_project
 from tests.worker.test_worker_execution import EditingClient, FailingClient, ToolRequestClient, _copy_worker_prompt
@@ -57,6 +67,180 @@ class SequenceClient:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
         return ModelResponse(content=self.contents[index], exit_code=0, model="fake-worker")
+
+
+class AsyncSequenceClient(SequenceClient):
+    async def complete_async(self, request: ModelRequest) -> ModelResponse:
+        return self.complete(request)
+
+
+def test_local_review_does_not_require_asec_coverage_for_external_repo_benchmark():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {
+            "coverage": {
+                "command": [],
+                "status": "repo_specific_command_required",
+                "minimum_percent": None,
+            }
+        },
+        "related_work_packet": {
+            "subject": {
+                "result": {
+                    "changed_files": ["pkg/module.py"],
+                    "failures": [],
+                    "test_status": "passed",
+                    "tests_run": ["python -m pytest pkg -q"],
+                    "acceptance_criteria_coverage": ["external module is updated"],
+                    "deliverables": [
+                        {
+                            "id": "D1",
+                            "type": "code_change",
+                            "required": True,
+                            "status": "satisfied",
+                            "evidence": [
+                                {"type": "changed_file", "ref": "pkg/module.py", "status": "passed"},
+                                {"type": "test_result", "ref": "python -m pytest pkg -q", "status": "passed"},
+                            ],
+                        }
+                    ],
+                }
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert not any("--cov=asec" in change for change in review.required_changes)
+
+
+def test_local_review_accepts_corrected_analysis_only_tool_contract_history():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "result": {
+                    "changed_files": [],
+                    "failures": [
+                        "schema_invalid read_file request was corrected and not used as completion evidence",
+                        "No focused tests were run for successful analysis-only deliverables.",
+                    ],
+                    "test_status": "blocked",
+                    "tests_run": [],
+                    "acceptance_criteria_coverage": ["repo maintainability findings were reported"],
+                    "deliverables": [
+                        {
+                            "id": "D1",
+                            "type": "analysis_report",
+                            "required": True,
+                            "status": "satisfied",
+                            "evidence": [
+                                {
+                                    "type": "report",
+                                    "ref": "worker_result.notes",
+                                    "status": "satisfied",
+                                    "summary": "Reported maintainability findings without changing code.",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert review.tests_reviewed == ["no tests run because no code changed"]
+
+
+def test_local_review_accepts_assessment_report_without_code_or_tests():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "title": "Assess parser candidate files",
+                "goal": "Locate files that may contain parser wiring and report the findings.",
+                "result": {
+                    "changed_files": [],
+                    "failures": [],
+                    "test_status": "not_run",
+                    "tests_run": [],
+                    "acceptance_criteria_coverage": ["candidate files are identified"],
+                    "deliverables": [
+                        {
+                            "id": "D1",
+                            "type": "analysis_report",
+                            "required": True,
+                            "status": "satisfied",
+                            "evidence": [
+                                {
+                                    "type": "report",
+                                    "ref": "worker_result.notes",
+                                    "status": "satisfied",
+                                    "summary": "Found pkg/parser.py as the candidate file.",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert review.tests_reviewed == ["no tests run because no code changed"]
+
+
+def test_local_review_retries_discovery_only_no_change_for_implementation_slice():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "title": "Refactor parser candidate files",
+                "goal": "Locate files that may contain parser wiring before implementing the parser refactor.",
+                "result": {
+                    "changed_files": [],
+                    "failures": [],
+                    "test_status": "not_run",
+                    "tests_run": [],
+                    "acceptance_criteria_coverage": ["candidate files are identified"],
+                    "deliverables": [
+                        {
+                            "id": "D1",
+                            "type": "analysis_report",
+                            "required": True,
+                            "status": "satisfied",
+                            "evidence": [
+                                {
+                                    "type": "report",
+                                    "ref": "worker_result.notes",
+                                    "status": "satisfied",
+                                    "summary": "Found pkg/parser.py as the candidate file.",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "request_changes"
+    assert any("Do not complete implementation/refactor work" in change for change in review.required_changes)
 
 
 def path_expansion_approval_client() -> ToolRequestClient:
@@ -389,8 +573,8 @@ def test_worker_subloop_local_review_rejects_contradictory_satisfied_deliverable
     attempts = list_worker_attempts(conn, result.worker_subloop_id)
     assert attempts[0]["status"] == "retry_requested"
     assert attempts[0]["review_id"] == review_id
-    assert "marked satisfied while worker failures exist" in attempts[0]["critique"]
-    assert "non-passing evidence" in attempts[0]["critique"]
+    assert "result_contract_error" in attempts[0]["critique"]
+    assert "without recorded changed files" in attempts[0]["critique"]
     review = conn.execute("SELECT reviewer_role FROM reviews WHERE id = ?", (review_id,)).fetchone()
     assert review["reviewer_role"] == "team_lead"
 
@@ -876,6 +1060,131 @@ def test_worker_subloop_retry_requires_retry_requested_latest_attempt(conn, conf
         )
 
 
+def test_worker_subloop_retry_allows_approved_policy_only_blocker_past_attempt_limit(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    subloop_id = create_worker_subloop(conn, config, task_id=task_id, max_attempts=1)
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata={"worker_subloop_id": subloop_id}),
+    )
+    request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=["python", "-m", "json.tool", ".asec/sprint_planning_context.json"],
+        project_id=project_id,
+        task_id=task_id,
+        tool_request_id=None,
+        requested_by="worker",
+        reason="worker requested a test_command that is not in the configured allowlist",
+    )
+    record_worker_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        worker_run_id=run_id,
+        status="blocked",
+        metadata={
+            "failures": [
+                "tool_policy_blocker: tool request tool-request-1 denied by tool policy: "
+                f"test_command is not in the configured allowlist; allowlist_request_id={request_id}"
+            ]
+        },
+    )
+    approve_test_command_allowlist_request(conn, config, request_id)
+
+    result = retry_worker_subloop_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        client=EditingClient(config.root, {}),
+        enforce_tool_loop=False,
+    )
+
+    assert result.attempt_status == "submitted"
+    attempts = list_worker_attempts(conn, subloop_id)
+    assert [attempt["attempt_number"] for attempt in attempts] == [1, 2]
+
+
+def test_worker_subloop_retry_allows_rejected_policy_only_blocker_for_correction(conn, config):
+    _copy_worker_prompt(config)
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    subloop_id = create_worker_subloop(conn, config, task_id=task_id, max_attempts=1)
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata={"worker_subloop_id": subloop_id}),
+    )
+    request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=["npm", "test"],
+        project_id=project_id,
+        task_id=task_id,
+        tool_request_id=None,
+        requested_by="worker",
+        reason="worker requested a test_command that is not in the configured allowlist",
+    )
+    record_worker_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        worker_run_id=run_id,
+        status="blocked",
+        metadata={
+            "failures": [
+                "tool_policy_blocker: tool request tool-request-1 denied by tool policy: "
+                f"test_command is not in the configured allowlist; allowlist_request_id={request_id}"
+            ]
+        },
+    )
+    reject_test_command_allowlist_request(conn, config, request_id)
+
+    result = retry_worker_subloop_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        client=EditingClient(config.root, {}),
+        enforce_tool_loop=False,
+    )
+
+    assert result.attempt_status == "submitted"
+    attempts = list_worker_attempts(conn, subloop_id)
+    assert [attempt["attempt_number"] for attempt in attempts] == [1, 2]
+
+
+def test_worker_subloop_retry_excludes_legacy_policy_blocker_shape_from_attempt_limit(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    subloop_id = create_worker_subloop(conn, config, task_id=task_id, max_attempts=1)
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata={"worker_subloop_id": subloop_id}),
+    )
+    record_worker_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        worker_run_id=run_id,
+        status="retry_requested",
+        metadata={"changed_files": [], "exit_code": 0, "failure_count": 1},
+    )
+
+    result = retry_worker_subloop_attempt(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        client=EditingClient(config.root, {}),
+        enforce_tool_loop=False,
+    )
+
+    assert result.attempt_status == "submitted"
+    attempts = list_worker_attempts(conn, subloop_id)
+    assert [attempt["attempt_number"] for attempt in attempts] == [1, 2]
+
+
 def test_worker_subloop_run_retries_until_local_success(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -924,6 +1233,218 @@ def test_worker_subloop_run_retries_until_local_success(conn, config):
     assert get_worker_subloop(conn, result.worker_subloop_id)["status"] == "succeeded"
     assert "Provide passing test evidence" in client.requests[1].prompt
     assert "subloop_retry" in client.requests[1].prompt
+
+
+def test_worker_subloop_run_async_retries_until_local_success(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    incomplete = json.dumps(
+        {
+            "worker_result": {
+                "changed_files": ["pkg/module.py"],
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["implementation changed"],
+            }
+        }
+    )
+    complete = json.dumps(
+        {
+            "worker_result": {
+                "changed_files": [],
+                "tests_run": ["pytest tests/test_workers.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["retry addressed local review"],
+            }
+        }
+    )
+    client = AsyncSequenceClient(
+        [incomplete, complete],
+        edits=[{"pkg/module.py": "def run():\n    return 'attempt-1'\n"}, {}],
+        root=config.root,
+    )
+
+    result = asyncio.run(
+        run_worker_subloop_until_terminal_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=client,
+            plan={"summary": "Run async local worker subloop."},
+            enforce_tool_loop=False,
+        )
+    )
+
+    attempts = list_worker_attempts(conn, result.worker_subloop_id)
+    assert result.status == "succeeded"
+    assert len(result.attempt_results) == 2
+    assert len(result.review_ids) == 2
+    assert [attempt["status"] for attempt in attempts] == ["retry_requested", "succeeded"]
+    assert attempts[0]["metadata"]["execution_mode"] == "async"
+    assert get_worker_subloop(conn, result.worker_subloop_id)["status"] == "succeeded"
+    assert "Provide passing test evidence" in client.requests[1].prompt
+    assert "subloop_retry" in client.requests[1].prompt
+    trace_events = list_trace_events(conn, task_id=task_id)
+    async_attempt_events = [
+        event for event in trace_events if event["source"] == "worker_subloop.async_attempt"
+    ]
+    assert [event["event_type"] for event in async_attempt_events] == [
+        "worker_subloop.attempt.started",
+        "worker_subloop.attempt.finished",
+        "worker_subloop.attempt.started",
+        "worker_subloop.attempt.finished",
+    ]
+    assert [event["metadata"]["execution_mode"] for event in async_attempt_events] == ["async"] * 4
+
+
+def test_worker_subloop_attempt_async_runs_supervised_tool_loop(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'async subloop tool'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["implementation changed"],
+            },
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["implementation changed"],
+                "notes": "Async supervised tool completed.",
+            },
+        }
+    )
+
+    result = asyncio.run(
+        execute_worker_subloop_attempt_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=AsyncSequenceClient([content, final_content]),
+            enforce_tool_loop=True,
+        )
+    )
+
+    attempts = list_worker_attempts(conn, result.worker_subloop_id)
+    assert result.attempt_status == "submitted"
+    assert attempts[0]["status"] == "submitted"
+    assert attempts[0]["metadata"]["changed_files"] == ["pkg/module.py"]
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'async subloop tool'\n"
+    tool_request_ids = get_worker_run(conn, result.worker_execution.worker_run_id)["tool_request_ids"]
+    tool_traces = [
+        trace for trace in list_trace_events(conn, tool_execution_id=tool_request_ids[0]) if trace["event_type"].startswith("tool.execution.")
+    ]
+    assert [trace["metadata"]["execution_mode"] for trace in tool_traces] == ["async", "async"]
+
+
+def test_worker_subloop_run_async_supervised_tool_loop_retries_until_success(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    first_tool = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'first async tool'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["implementation changed"],
+            },
+        }
+    )
+    first_final = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": ["implementation changed"],
+                "notes": "First async tool execution completed.",
+            },
+        }
+    )
+    second_tool = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "def run():\n    return 'final async tool'\n"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": ["pytest tests/test_workers.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["retry addressed local review"],
+            },
+        }
+    )
+    second_final = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": ["pytest tests/test_workers.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["retry addressed local review"],
+                "notes": "Second async tool execution completed.",
+            },
+        }
+    )
+
+    result = asyncio.run(
+        run_worker_subloop_until_terminal_async(
+            conn,
+            config,
+            task_id=task_id,
+            client=AsyncSequenceClient([first_tool, first_final, second_tool, second_final]),
+            plan={"summary": "Run async supervised local worker subloop."},
+            enforce_tool_loop=True,
+        )
+    )
+
+    attempts = list_worker_attempts(conn, result.worker_subloop_id)
+    assert result.status == "succeeded"
+    assert [attempt["status"] for attempt in attempts] == ["retry_requested", "retry_requested", "succeeded"]
+    assert len(result.attempt_results) == 3
+    assert len(result.review_ids) == 3
+    assert (config.root / "pkg" / "module.py").read_text(encoding="utf-8") == "def run():\n    return 'final async tool'\n"
+    trace_events = list_trace_events(conn, task_id=task_id)
+    async_attempt_events = [event for event in trace_events if event["source"] == "worker_subloop.async_attempt"]
+    assert [event["event_type"] for event in async_attempt_events] == [
+        "worker_subloop.attempt.started",
+        "worker_subloop.attempt.finished",
+        "worker_subloop.attempt.started",
+        "worker_subloop.attempt.finished",
+        "worker_subloop.attempt.started",
+        "worker_subloop.attempt.finished",
+    ]
+    tool_events = [event for event in trace_events if event["event_type"].startswith("tool.execution.")]
+    assert [event["metadata"]["execution_mode"] for event in tool_events] == ["async"] * 4
 
 
 def test_worker_subloop_run_stops_when_attempt_limit_is_reached(conn, config):
@@ -1017,6 +1538,96 @@ def test_worker_subloop_classifies_structured_follow_up_blocker_as_blocked(conn,
     assert get_worker_subloop(conn, result.worker_subloop_id)["status"] == "blocked"
 
 
+def test_worker_subloop_blocks_tool_policy_failure_without_local_retries(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    blocked = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "test_command",
+                    "arguments": {"command": ["npm", "test"], "timeout_seconds": 30},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": ["npm test"],
+                "test_status": "blocked",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Need frontend test execution.",
+            },
+        }
+    )
+
+    result = run_worker_subloop_until_terminal(conn, config, task_id=task_id, client=SequenceClient([blocked]))
+
+    attempts = list_worker_attempts(conn, result.worker_subloop_id)
+    assert result.status == "blocked"
+    assert [attempt["status"] for attempt in attempts] == ["blocked"]
+    assert "add the needed command to the allowlist" in attempts[0]["critique"]
+
+
+def test_worker_subloop_retries_permanently_denied_test_command_with_feedback(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    blocked = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "test_command",
+                    "arguments": {"command": ["python", "-c", "print('metadata validation')"], "timeout_seconds": 30},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": ["python -c metadata validation"],
+                "test_status": "blocked",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Need metadata validation.",
+            },
+        }
+    )
+    corrected = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "changed_files": [],
+                "tests_run": [],
+                "test_status": "not_applicable",
+                "failures": [],
+                "acceptance_criteria_coverage": ["metadata was described with prose evidence instead of python -c"],
+                "notes": "Corrected validation method after permanent command denial.",
+                "deliverables": [
+                    {
+                        "id": "D1",
+                        "type": "analysis_report",
+                        "required": True,
+                        "status": "satisfied",
+                        "description": "Metadata validation summary.",
+                        "evidence": [
+                            {
+                                "type": "report",
+                                "ref": "worker_result.notes",
+                                "status": "satisfied",
+                                "summary": "Used prose evidence instead of arbitrary python execution.",
+                            }
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+
+    result = run_worker_subloop_until_terminal(conn, config, task_id=task_id, client=SequenceClient([blocked, corrected]))
+
+    attempts = list_worker_attempts(conn, result.worker_subloop_id)
+    assert result.status == "succeeded"
+    assert [attempt["status"] for attempt in attempts] == ["retry_requested", "succeeded"]
+    assert "instead of arbitrary shell, interpreter eval, generic utility, or inline-script execution" in attempts[0]["critique"]
+
+
 def test_worker_subloop_escalates_success_to_operator_gate(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
@@ -1054,6 +1665,46 @@ def test_worker_subloop_escalates_success_to_operator_gate(conn, config):
     repeated = escalate_worker_subloop_terminal(conn, config, worker_subloop_id=result.worker_subloop_id)
 
     assert repeated.to_dict() == {**escalation.to_dict(), "already_escalated": True}
+
+
+def test_worker_subloop_escalates_after_operator_acceptance(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    complete = json.dumps(
+        {
+            "worker_result": {
+                "changed_files": [],
+                "tests_run": ["pytest tests/test_workers.py"],
+                "test_status": "passed",
+                "failures": [],
+                "acceptance_criteria_coverage": ["task is already satisfied"],
+            }
+        }
+    )
+    result = run_worker_subloop_until_terminal(
+        conn,
+        config,
+        task_id=task_id,
+        client=SequenceClient([complete]),
+        enforce_tool_loop=False,
+    )
+    worker_run_id = result.attempt_results[-1].worker_execution.worker_run_id
+    decide_worker_run(
+        conn,
+        config,
+        WorkerDecisionCreate(
+            worker_run_id=worker_run_id,
+            decision="accept",
+            actor="operator",
+            reason="local review approved before subloop escalation",
+        ),
+    )
+
+    escalation = escalate_worker_subloop_terminal(conn, config, worker_subloop_id=result.worker_subloop_id)
+
+    assert escalation.status == "succeeded"
+    assert escalation.worker_run_id == worker_run_id
+    assert escalation.recommended_operator_decision == "accept"
 
 
 def test_worker_subloop_escalates_failed_attempt_limit_to_operator_gate(conn, config):
@@ -1188,7 +1839,7 @@ def test_worker_subloop_escalation_rejects_nonterminal_or_unreviewed_state(conn,
     run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
     record_worker_attempt(conn, config, worker_subloop_id=other_subloop_id, worker_run_id=run_id, status="submitted")
     complete_worker_subloop(conn, config, worker_subloop_id=other_subloop_id, status="succeeded")
-    with pytest.raises(ValueError, match="final worker run status reviewed"):
+    with pytest.raises(ValueError, match="final worker run status reviewed or accepted"):
         escalate_worker_subloop_terminal(conn, config, worker_subloop_id=other_subloop_id)
 
     with pytest.raises(ValueError, match="worker subloop not found"):
@@ -1209,3 +1860,34 @@ def test_worker_subloop_creation_validation(conn, config):
 
     with pytest.raises(ValueError, match="task not found"):
         create_worker_subloop(conn, config, task_id="missing")
+
+
+def test_worker_subloop_attempt_limit_can_be_extended_while_active(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    subloop_id = create_worker_subloop(conn, config, task_id=task_id, max_attempts=3)
+
+    updated = extend_worker_subloop_attempt_limit(
+        conn,
+        config,
+        worker_subloop_id=subloop_id,
+        max_attempts=5,
+        actor="operator",
+    )
+
+    assert updated["max_attempts"] == 5
+    assert get_worker_subloop(conn, subloop_id)["max_attempts"] == 5
+    event = next(event for event in list_events(conn) if event["event_type"] == "worker_subloop.max_attempts_extended")
+    assert event["target_id"] == subloop_id
+    assert json.loads(event["metadata"])["previous_max_attempts"] == 3
+
+
+def test_worker_subloop_attempt_limit_extension_rejects_lower_or_terminal_subloops(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    subloop_id = create_worker_subloop(conn, config, task_id=task_id, max_attempts=3)
+
+    with pytest.raises(ValueError, match="greater than current value 3"):
+        extend_worker_subloop_attempt_limit(conn, config, worker_subloop_id=subloop_id, max_attempts=3)
+
+    complete_worker_subloop(conn, config, worker_subloop_id=subloop_id, status="failed")
+    with pytest.raises(ValueError, match="can only be extended while active"):
+        extend_worker_subloop_attempt_limit(conn, config, worker_subloop_id=subloop_id, max_attempts=4)

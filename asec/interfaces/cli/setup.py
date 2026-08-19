@@ -4,6 +4,7 @@ import argparse
 import json
 from typing import Any
 
+from ...control.approvals import list_approvals
 from ...control.capabilities import list_capabilities, upsert_capability
 from ...storage.db import transaction
 from ...prompt_contracts.registry import list_prompts, register_prompt_seeds
@@ -22,6 +23,9 @@ def register_setup_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     capability_set.add_argument("--status", required=True)
     capability_set.add_argument("--project-id")
     capability_set.set_defaults(func=cmd_capability_set)
+    capability_waiver_list = capability_sub.add_parser("waiver-list")
+    capability_waiver_list.add_argument("--task-id", required=True)
+    capability_waiver_list.set_defaults(func=cmd_capability_waiver_list)
 
     prompt = sub.add_parser("prompt")
     prompt_sub = prompt.add_subparsers()
@@ -49,6 +53,12 @@ def cmd_capability_set(args: argparse.Namespace) -> None:
             config=config,
         )
     print(cap_id)
+
+
+def cmd_capability_waiver_list(args: argparse.Namespace) -> None:
+    _, conn = conn_from_args(args)
+    with conn:
+        _print_rows(list_approvals(conn, target_type="capability_waiver", task_id=args.task_id))
 
 
 def cmd_prompt_register(args: argparse.Namespace) -> None:

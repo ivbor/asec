@@ -3,10 +3,12 @@ from __future__ import annotations
 import sqlite3
 
 from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
+from asec.control.storage.repositories.tasks import get_task_sprint_id
 from asec.control.storage.repositories.tasks import list_tasks_for_main_tick
 from asec.control.states import transition_task, validate_worker_dispatch_readiness
 from asec.graph.main.action_helpers import failed_action, skipped_action
 from asec.graph.main.results import MainTickActionResult
+from asec.review.engineering_lead import create_pm_clarification_from_worker_blocker, triage_worker_result
 from asec.review.code_audits import list_code_audit_triggers
 from asec.runtime.config import Config
 from asec.worker.worker_subloops import (
@@ -156,9 +158,40 @@ def escalate_terminal_worker_subloops(
                     metadata=escalation.to_dict(),
                 )
             )
+            pm_action = _pm_clarification_action_for_escalation(
+                conn,
+                config,
+                escalation.worker_run_id,
+                actor=actor,
+            )
+            if pm_action is not None:
+                actions.append(pm_action)
         except Exception as exc:
             actions.append(skipped_action("worker_subloop.escalate", "worker_subloop", subloop["id"], exc))
     return actions
+
+
+def _pm_clarification_action_for_escalation(
+    conn: sqlite3.Connection,
+    config: Config,
+    worker_run_id: str,
+    *,
+    actor: str,
+) -> MainTickActionResult | None:
+    task_id = conn.execute("SELECT task_id FROM worker_runs WHERE id = ?", (worker_run_id,)).fetchone()["task_id"]
+    sprint_plan_id = get_task_sprint_id(conn, task_id)
+    triage = triage_worker_result(conn, config, worker_run_id=worker_run_id, sprint_plan_id=sprint_plan_id)
+    if triage["recommended_action"] != "request_pm_clarification":
+        return None
+    turn_id = create_pm_clarification_from_worker_blocker(conn, config, worker_run_id=worker_run_id, actor=actor)
+    return MainTickActionResult(
+        action_type="pm_interview.clarification.create",
+        target_type="worker_run",
+        target_id=worker_run_id,
+        status="done",
+        summary="created PM clarification turn from escalated worker-team requirements blocker",
+        metadata={"pm_interview_turn_id": turn_id, "triage": triage},
+    )
 
 
 def finalize_exhausted_worker_subloops(

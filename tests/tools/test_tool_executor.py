@@ -1,8 +1,11 @@
+import asyncio
 import json
+import sys
 
 import pytest
 
 import asec.tools.adapters.test_command as test_command_adapter
+from asec.monitoring.artifacts import now
 from asec.monitoring.audit import list_events
 from asec.code_intelligence import (
     assemble_task_context,
@@ -24,9 +27,16 @@ from asec.tools.executor import (
     get_tool_request_trace,
     list_tool_request_summaries,
     run_tool_request,
+    run_tool_request_async,
     ToolExecutionResult,
 )
+from asec.tools.allowlist import approve_test_command_allowlist_request, command_key, list_test_command_allowlist_requests
+from asec.tools.allowlist import ensure_test_command_allowlist_request
+from asec.tools.adapters.command_runner import run_command_async
+from asec.tools.execution import execute_tool_async
+from asec.tools.storage.repositories.allowlist import get_open_test_command_allowlist_request
 from asec.tracing import list_trace_events
+from asec.worker.worker_subloops import create_worker_subloop
 
 
 def test_dry_run_tool_succeeds(conn, config):
@@ -47,6 +57,26 @@ def test_dry_run_tool_succeeds(conn, config):
     assert traces[1]["metadata"]["error_class"] == "none"
 
 
+def test_async_command_runner_executes_subprocess(tmp_path):
+    result = asyncio.run(
+        run_command_async([sys.executable, "-c", "print('async-ok')"], cwd=tmp_path, timeout=10)
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "async-ok"
+    assert result.error_class == "none"
+
+
+def test_async_command_runner_reports_timeout(tmp_path):
+    result = asyncio.run(
+        run_command_async([sys.executable, "-c", "import time; time.sleep(1)"], cwd=tmp_path, timeout=1)
+    )
+
+    assert result.exit_code == 1
+    assert result.error_class == "timeout"
+    assert result.summary == "command timed out"
+
+
 def test_tool_result_rerun_replaces_existing_result(conn, config):
     request_id = create_tool_request(
         conn,
@@ -60,6 +90,388 @@ def test_tool_result_rerun_replaces_existing_result(conn, config):
     rows = conn.execute("SELECT * FROM tool_results WHERE tool_request_id = ?", (request_id,)).fetchall()
     assert len(rows) == 1
     assert rows[0]["result_summary"] == "dry run validated"
+
+
+def test_test_command_allowlist_denial_is_permission_error(conn, config):
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, "."),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+    trace = get_tool_request_trace(conn, request_id)
+
+    assert result.exit_code == 1
+    assert result.error_class == "permission_denied"
+    assert "test_command is not in the configured allowlist" in result.stderr
+    assert "allowlist_request_id=" in result.stderr
+    assert trace["result"]["error_class"] == "permission_denied"
+    requests = list_test_command_allowlist_requests(conn, status="requested")
+    assert len(requests) == 1
+    assert requests[0]["command"] == ["npm", "test"]
+
+
+@pytest.mark.parametrize("python_command", [["python", "-c", "print('nope')"], [sys.executable, "-c", "print('nope')"]])
+def test_python_eval_test_command_is_permanently_denied_without_allowlist_request(conn, config, python_command):
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": python_command}, "."),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.exit_code == 1
+    assert result.error_class == "permission_denied"
+    assert "arbitrary interpreter evaluation commands are forbidden" in result.stderr
+    assert "allowlist_request_id=" not in result.stderr
+    assert list_test_command_allowlist_requests(conn, status="requested") == []
+
+
+def test_python_eval_test_command_cannot_be_seeded_as_allowlist_request(conn, config):
+    with pytest.raises(ValueError, match="arbitrary interpreter evaluation commands are forbidden"):
+        ensure_test_command_allowlist_request(
+            conn,
+            config,
+            command=["python", "-c", "print('nope')"],
+            project_id=None,
+            task_id=None,
+            tool_request_id=None,
+            requested_by="tester",
+            reason="should never be approvable",
+        )
+
+
+def test_generic_utility_test_command_cannot_be_seeded_as_allowlist_request(conn, config):
+    with pytest.raises(ValueError, match="exact recognized test, build, check, or program-start command"):
+        ensure_test_command_allowlist_request(
+            conn,
+            config,
+            command=["printf", "not a test command"],
+            project_id=None,
+            task_id=None,
+            tool_request_id=None,
+            requested_by="tester",
+            reason="generic utility command should not be approvable",
+        )
+
+
+def test_existing_python_eval_allowlist_request_cannot_be_approved(conn, config):
+    command = ["python", "-c", "print('nope')"]
+    conn.execute(
+        """
+        INSERT INTO test_command_allowlist_requests
+            (id, project_id, task_id, tool_request_id, command, command_key, status, reason, requested_by, requested_at, metadata)
+        VALUES (?, NULL, NULL, NULL, ?, ?, 'requested', ?, 'tester', ?, ?)
+        """,
+        (
+            "python-eval-request",
+            json.dumps(command),
+            command_key(command),
+            "legacy request before permanent deny policy",
+            now(),
+            "{}",
+        ),
+    )
+
+    with pytest.raises(ValueError, match="arbitrary interpreter evaluation commands are forbidden"):
+        approve_test_command_allowlist_request(conn, config, "python-eval-request")
+
+
+def test_json_validation_test_command_is_builtin_allowed(conn, config, monkeypatch):
+    calls = []
+
+    def fake_run_command(command, workdir, timeout):
+        calls.append(command)
+        return ToolExecutionResult(0, "ok", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command", fake_run_command)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": [sys.executable, "-m", "json.tool", ".asec/sprint_planning_context.json"]},
+            ".",
+        ),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.exit_code == 0
+    assert calls == [[sys.executable, "-m", "json.tool", ".asec/sprint_planning_context.json"]]
+    assert list_test_command_allowlist_requests(conn, status="requested") == []
+
+
+def test_shell_eval_test_command_is_permanently_denied_without_allowlist_request(conn, config):
+    command = [
+        "bash",
+        "-lc",
+        "printf 'TOP_LEVEL_FILES\\n'; find . -maxdepth 2 -type f | sed 's#^./##' | sort | head -200; "
+        "printf '\\nTEST_HINTS\\n'; find . -maxdepth 3 \\( -name 'pytest.ini' -o -name 'pyproject.toml' "
+        "-o -name 'tox.ini' -o -name 'setup.cfg' -o -name 'conftest.py' -o -path './tests/*' \\) "
+        "| sed 's#^./##' | sort | head -200",
+    ]
+
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": command}, "."),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.exit_code == 1
+    assert result.error_class == "permission_denied"
+    assert "arbitrary shell evaluation commands are forbidden" in result.stderr
+    assert list_test_command_allowlist_requests(conn, status="requested") == []
+
+
+def test_json_validation_rejects_parent_directory_path(conn, config):
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": [sys.executable, "-m", "json.tool", "../x.json"]}, "."),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.error_class == "permission_denied"
+    assert "exact recognized test, build, check, or program-start command" in result.stderr
+    assert list_test_command_allowlist_requests(conn, status="requested") == []
+
+
+def test_approved_test_command_allowlist_request_allows_command(conn, config, monkeypatch):
+    calls = []
+
+    def fake_run_command(command, workdir, timeout):
+        calls.append((command, workdir, timeout))
+        return ToolExecutionResult(0, "ok", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command", fake_run_command)
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Test allowlist approval", str(config.root)))
+    task_id = _ready_task_for_project(conn, config, project_id, "Allowed command task")
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=task_id),
+    )
+    denied = run_tool_request(conn, config, request_id)
+    allowlist_request_id = list_test_command_allowlist_requests(conn, status="requested")[0]["id"]
+    approve_test_command_allowlist_request(conn, config, allowlist_request_id)
+
+    allowed = run_tool_request(conn, config, request_id)
+
+    assert denied.error_class == "permission_denied"
+    assert allowed.exit_code == 0
+    assert calls[0][0] == ["npm", "test"]
+
+
+def test_approved_test_command_allowlist_request_is_repo_scoped(conn, config, monkeypatch):
+    calls = []
+
+    def fake_run_command(command, workdir, timeout):
+        calls.append(command)
+        return ToolExecutionResult(0, "ok", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command", fake_run_command)
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Test allowlist scope", str(config.root)))
+    first_task_id = _ready_task_for_project(conn, config, project_id, "First task")
+    second_task_id = _ready_task_for_project(conn, config, project_id, "Second task")
+    (config.root / "other").mkdir()
+    other_project_id = create_project(conn, config, ProjectCreate("Other Repo", "Test allowlist isolation", str(config.root / "other")))
+    other_task_id = _ready_task_for_project(conn, config, other_project_id, "Other task")
+    first_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=first_task_id),
+    )
+    same_repo_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=second_task_id),
+    )
+    other_repo_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=other_task_id),
+    )
+
+    denied = run_tool_request(conn, config, first_request_id)
+    approve_test_command_allowlist_request(conn, config, list_test_command_allowlist_requests(conn, status="requested")[0]["id"])
+    same_repo = run_tool_request(conn, config, same_repo_request_id)
+    other_repo = run_tool_request(conn, config, other_repo_request_id)
+
+    assert denied.error_class == "permission_denied"
+    assert same_repo.exit_code == 0
+    assert other_repo.error_class == "permission_denied"
+    assert calls == [["npm", "test"]]
+
+
+def test_execute_tool_async_uses_test_command_allowlist(conn, config, monkeypatch):
+    async def fake_run_command_async(command_arg, workdir, timeout):
+        return ToolExecutionResult(0, "allowed-async\n", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command_async", fake_run_command_async)
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Async tool execution", str(config.root)))
+    task_id = _ready_task_for_project(conn, config, project_id, "Async command task")
+    command = ["npm", "test"]
+    allowlist_request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=command,
+        project_id=project_id,
+        task_id=None,
+        tool_request_id=None,
+        requested_by="tester",
+        reason="async command execution test",
+    )
+    approve_test_command_allowlist_request(conn, config, allowlist_request_id)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": command, "timeout_seconds": 10},
+            ".",
+            task_id=task_id,
+            project_id=project_id,
+        ),
+    )
+    row = conn.execute("SELECT * FROM tool_requests WHERE id = ?", (request_id,)).fetchone()
+
+    result = asyncio.run(execute_tool_async(conn, config, row, json.loads(row["arguments"]), timeout=30))
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "allowed-async"
+
+
+def test_run_tool_request_async_persists_command_result_and_trace(conn, config, monkeypatch):
+    async def fake_run_command_async(command_arg, workdir, timeout):
+        return ToolExecutionResult(0, "persisted-async\n", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command_async", fake_run_command_async)
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Async persisted command", str(config.root)))
+    task_id = _ready_task_for_project(conn, config, project_id, "Async persisted command task")
+    command = ["npm", "test"]
+    allowlist_request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=command,
+        project_id=project_id,
+        task_id=None,
+        tool_request_id=None,
+        requested_by="tester",
+        reason="async persisted tool lifecycle test",
+    )
+    approve_test_command_allowlist_request(conn, config, allowlist_request_id)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": command, "timeout_seconds": 10},
+            ".",
+            task_id=task_id,
+            project_id=project_id,
+        ),
+    )
+
+    result = asyncio.run(run_tool_request_async(conn, config, request_id, timeout=30))
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "persisted-async"
+    row = conn.execute("SELECT * FROM tool_results WHERE tool_request_id = ?", (request_id,)).fetchone()
+    assert row["error_class"] == "none"
+    request = conn.execute("SELECT * FROM tool_requests WHERE id = ?", (request_id,)).fetchone()
+    assert request["status"] == "succeeded"
+    traces = list_trace_events(conn, tool_execution_id=request_id)
+    tool_traces = [trace for trace in traces if trace["event_type"].startswith("tool.execution.")]
+    lock_traces = [trace for trace in traces if trace["event_type"].startswith("lock.")]
+    assert [trace["event_type"] for trace in tool_traces] == ["tool.execution.started", "tool.execution.finished"]
+    assert [trace["metadata"]["execution_mode"] for trace in tool_traces] == ["async", "async"]
+    assert [trace["event_type"] for trace in lock_traces] == ["lock.acquired", "lock.released"]
+
+
+def test_run_tool_request_async_persists_timeout_result_and_trace(conn, config, monkeypatch):
+    async def fake_run_command_async(command_arg, workdir, timeout):
+        return ToolExecutionResult(1, "", "timed out", "command timed out", "timeout", 1)
+
+    monkeypatch.setattr(test_command_adapter, "run_command_async", fake_run_command_async)
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Async timeout command", str(config.root)))
+    task_id = _ready_task_for_project(conn, config, project_id, "Async timeout command task")
+    command = ["npm", "test"]
+    allowlist_request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=command,
+        project_id=project_id,
+        task_id=None,
+        tool_request_id=None,
+        requested_by="tester",
+        reason="async timeout tool lifecycle test",
+    )
+    approve_test_command_allowlist_request(conn, config, allowlist_request_id)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": command},
+            ".",
+            task_id=task_id,
+            project_id=project_id,
+        ),
+    )
+
+    result = asyncio.run(run_tool_request_async(conn, config, request_id, timeout=0))
+
+    assert result.exit_code == 1
+    assert result.error_class == "timeout"
+    row = conn.execute("SELECT * FROM tool_results WHERE tool_request_id = ?", (request_id,)).fetchone()
+    assert row["error_class"] == "timeout"
+    request = conn.execute("SELECT * FROM tool_requests WHERE id = ?", (request_id,)).fetchone()
+    assert request["status"] == "failed"
+    tool_traces = [
+        trace for trace in list_trace_events(conn, tool_execution_id=request_id) if trace["event_type"].startswith("tool.execution.")
+    ]
+    assert [trace["event_type"] for trace in tool_traces] == ["tool.execution.started", "tool.execution.failed"]
+    assert tool_traces[1]["metadata"]["error_class"] == "timeout"
+    assert tool_traces[1]["metadata"]["execution_mode"] == "async"
+
+
+def test_open_test_command_allowlist_query_uses_explicit_null_clauses():
+    class FakeCursor:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, query, params):
+            self.calls.append((query, params))
+            return FakeCursor()
+
+    conn = FakeConnection()
+
+    get_open_test_command_allowlist_request(
+        conn,
+        command_key='["npm","test"]',
+        project_id=None,
+        task_id="task-1",
+    )
+
+    query, params = conn.calls[0]
+    assert "project_id IS NULL" in query
+    assert "task_id = ?" not in query
+    assert "IS NULL) OR" not in query
+    assert params == ('["npm","test"]',)
 
 
 def test_read_file_under_root_succeeds(conn, config):
@@ -363,6 +775,7 @@ def test_tool_request_trace_joins_request_result_approvals_and_events(conn, conf
 
 def test_tool_request_summaries_filter_by_project_and_task(conn, config):
     task_id = _ready_write_task(conn, config)
+    project_id = conn.execute("SELECT project_id FROM tasks WHERE id = ?", (task_id,)).fetchone()["project_id"]
     first_id = create_tool_request(
         conn,
         config,
@@ -371,7 +784,6 @@ def test_tool_request_summaries_filter_by_project_and_task(conn, config):
             "write_file",
             {"path": "src/example.txt", "content": "hello"},
             ".",
-            project_id="project-1",
             task_id=task_id,
         ),
     )
@@ -382,13 +794,31 @@ def test_tool_request_summaries_filter_by_project_and_task(conn, config):
     )
     run_tool_request(conn, config, first_id)
 
-    assert [row["id"] for row in list_tool_request_summaries(conn, project_id="project-1")] == [first_id]
+    assert [row["id"] for row in list_tool_request_summaries(conn, project_id=project_id)] == [first_id]
     assert [row["id"] for row in list_tool_request_summaries(conn, task_id=task_id)] == [first_id]
     all_rows = list_tool_request_summaries(conn)
 
     assert [row["id"] for row in all_rows] == [first_id, second_id]
     assert all_rows[0]["result"]["error_class"] == "none"
     assert all_rows[1]["result"] is None
+
+
+def test_task_scoped_tool_request_rejects_mismatched_project(conn, config):
+    task_id = _ready_write_task(conn, config)
+
+    with pytest.raises(ValueError, match="project_id must match task project_id"):
+        create_tool_request(
+            conn,
+            config,
+            ToolRequestCreate(
+                "tester",
+                "write_file",
+                {"path": "src/example.txt", "content": "hello"},
+                ".",
+                project_id="wrong-project",
+                task_id=task_id,
+            ),
+        )
 
 
 def test_test_command_nonzero_result_uses_command_failed_error_class(conn, config):
@@ -577,6 +1007,26 @@ def _write_task(conn, config):
     )
 
 
+def _ready_task_for_project(conn, config, project_id, title):
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title=title,
+            goal="Run a repo-scoped command",
+            owner_role="engineer",
+            owned_paths=["src"],
+            acceptance_criteria=["command policy is enforced"],
+        ),
+    )
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    return task_id
+
+
 def _ready_write_task(conn, config):
     task_id = _write_task(conn, config)
     task = conn.execute("SELECT project_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -602,6 +1052,51 @@ def test_task_scoped_write_requires_ready_or_running_task(conn, config):
     assert not (config.root / "src/example.txt").exists()
 
 
+def test_target_repo_write_marks_code_map_stale_without_artifact_path_leak(conn, config):
+    target_repo = config.root / "target_repo"
+    (target_repo / "src").mkdir(parents=True)
+    (target_repo / "src" / "example.py").write_text("VALUE = 1\n", encoding="utf-8")
+    project_id = create_project(conn, config, ProjectCreate("External Project", "Desc", str(target_repo)))
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Write external repo file",
+            goal="Update target repo file",
+            owner_role="engineer",
+            owned_paths=["src"],
+            acceptance_criteria=["file is updated"],
+        ),
+    )
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    workspace_config = config.with_root(target_repo)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "write_file",
+            {"path": "src/example.py", "content": "VALUE = 2\n"},
+            ".",
+            project_id=project_id,
+            task_id=task_id,
+        ),
+        workspace_config=workspace_config,
+    )
+
+    result = run_tool_request(conn, config, request_id, workspace_config=workspace_config)
+
+    assert result.exit_code == 0
+    assert (target_repo / "src" / "example.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    assert get_codebase_map(conn, map_id)["status"] == "stale"
+    events = list_events(conn, limit=20)
+    assert any(event["event_type"] == "codebase_map.stale" for event in events)
+
+
 def test_task_scoped_write_requires_current_capability_readiness(conn, config):
     task_id = _ready_write_task(conn, config)
     conn.execute("UPDATE tasks SET required_capabilities = ? WHERE id = ?", (json.dumps(["pytest"]), task_id))
@@ -616,6 +1111,22 @@ def test_task_scoped_write_requires_current_capability_readiness(conn, config):
 
     assert conn.execute("SELECT * FROM tool_results WHERE tool_request_id = ?", (request_id,)).fetchone() is None
     assert not (config.root / "src/example.txt").exists()
+
+
+def test_task_scoped_write_allows_needs_review_when_active_subloop_exists(conn, config):
+    task_id = _ready_write_task(conn, config)
+    create_worker_subloop(conn, config, task_id=task_id)
+    conn.execute("UPDATE tasks SET status = 'needs_review' WHERE id = ?", (task_id,))
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "write_file", {"path": "src/example.txt", "content": "hello"}, ".", task_id=task_id),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.exit_code == 0
+    assert (config.root / "src/example.txt").read_text(encoding="utf-8") == "hello"
 
 
 def test_write_file_inside_owned_path_succeeds(conn, config):

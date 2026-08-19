@@ -7,7 +7,12 @@ The planning domain owns the traceable path from project intent to executable wo
 - `pm.py`: project-manager intake and requirements questioning.
 - `requirements.py`: requirement lifecycle, approval, rejection, and invalidation.
 - `architecture.py`: architecture package lifecycle.
+- `architecture_approval_flow.py`: human architecture approval handoff into sprint-planning-ready revisions.
+- `architecture_generation.py`: model-backed architecture proposal and engineering-lead review persistence.
+- `architecture_reentry.py`: architecture-council re-entry gate for repeated planning ticks.
 - `sprint_planning.py`: readiness checks for sprint planning.
+- `sprint_approval_flow.py`: human sprint approval handoff into executable queued tasks.
+- `sprint_generation.py`: model-backed draft sprint plan, task candidate, and capability-report persistence.
 - `sprint_plans.py` and `sprint_tasks.py`: sprint plan and candidate task lifecycle.
 - `task_packaging.py`, `team_boundaries.py`, and `team_plans.py`: convert related work into team-sized packages.
 - `team_plan_modeling.py`, `team_plan_specs.py`, `team_plan_ledger.py`, and `team_plan_views.py`: engineering-team planning prompt, parser, sizing contract, package spec, coordination ledger, and public row views.
@@ -24,6 +29,7 @@ The planning domain owns the traceable path from project intent to executable wo
 - Creates and answers PM interview turns.
 - Derives deterministic missing-field questions.
 - Applies known answers to requirements.
+- Unanswered PM turns do not block later planning once requirements have already been approved.
 
 `requirements.py`
 
@@ -37,7 +43,33 @@ The planning domain owns the traceable path from project intent to executable wo
 `architecture.py`
 
 - Creates architecture packages and decisions.
+- Exposes an explicit latest-package lookup for code paths that must distinguish newest draft state from historical packages.
 - Handles architecture approval and invalidation.
+
+`architecture_approval_flow.py`
+
+- Approves a generated architecture package for sprint planning after human/operator decision.
+- Creates or reuses the architecture package revision required by sprint planning.
+- Keeps the action idempotent so repeated operator approvals do not create duplicate revisions.
+
+`architecture_generation.py`
+
+- Builds model requests from approved requirements.
+- Parses software-architect and engineering-lead JSON responses.
+- Persists draft architecture packages, ADRs, team boundaries, model invocation records, and engineering-lead architecture reviews.
+- Does not approve architecture; human approval remains a separate gate.
+
+`architecture_reentry.py`
+
+- Decides whether the architecture council should run again after a package already exists.
+- Allows first-run architecture generation.
+- Evaluates the latest architecture package while treating any approved package as complete for architecture-council purposes.
+- Blocks re-entry while architecture PM clarification turns are unanswered.
+- Requires answered architecture PM clarifications before model-backed re-entry review.
+- Calls the architecture re-entry gate prompt to decide whether answered PM clarifications require another architecture-council run.
+- Supports three gate outcomes: rerun architecture, send the existing draft package to operator decision, or keep the current path without a rerun.
+- Sends draft packages to operator decision when the model gate says PM answers clarify approval tradeoffs but do not require architecture edits.
+- Treats approved packages as complete for architecture-council purposes.
 
 `architecture_reviews.py`
 
@@ -46,14 +78,30 @@ The planning domain owns the traceable path from project intent to executable wo
 `architecture_versions.py`
 
 - Creates architecture package revisions.
+- A project with an approved architecture revision proceeds to sprint planning before architecture re-entry is considered.
 
 `sprint_planning.py`
 
 - Validates whether sprint planning can start.
 
+`sprint_generation.py`
+
+- Builds model requests from approved architecture packages, architecture revisions, and team boundaries.
+- Parses sprint-planner JSON output.
+- Persists draft sprint plans and draft sprint task candidates.
+- Creates capability check reports from the persisted candidates instead of trusting model-provided capability status.
+- Does not approve sprint plans or promote task candidates.
+
 `sprint_plans.py`
 
 - Creates, approves, lists, and validates sprint plans.
+
+`sprint_approval_flow.py`
+
+- Approves a generated sprint plan for execution after human/operator decision.
+- Promotes draft sprint task candidates into executable queued tasks.
+- Keeps the handoff idempotent by reusing already promoted task IDs on repeated calls.
+- Does not dispatch workers; dispatch remains controlled by the main graph/server options.
 
 `sprint_tasks.py`
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 
 from .architecture import register_architecture_commands
+from .artifacts import register_artifact_commands
 from .code_audit import register_code_audit_commands
 from .code_map import register_code_map_commands
 from .core import register_core_commands, register_database_commands
@@ -42,6 +43,7 @@ def register_debug_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     register_runtime_log_inspection_commands(sub)
     register_review_commands(sub)
     register_code_audit_commands(sub)
+    register_artifact_commands(sub)
 
 
 def register_debug_namespace_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

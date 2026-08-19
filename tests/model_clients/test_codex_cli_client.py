@@ -1,7 +1,8 @@
+import asyncio
 import os
 import subprocess
 
-from asec.model_clients.base import ModelRequest
+from asec.model_clients.base import ModelRequest, ModelResponse, complete_model_async
 from asec.model_clients.codex_cli import CodexCliClient, _run_codex_command, _sanitized_path
 from asec.model_clients.dry_run import DryRunModelClient
 
@@ -66,6 +67,38 @@ def test_dry_run_model_client_is_explicit_prompt_echo():
     assert response.model == "dry-run"
 
 
+def test_complete_model_async_uses_client_async_method():
+    class AsyncClient:
+        async def complete_async(self, request: ModelRequest) -> ModelResponse:
+            return ModelResponse(content=f"async:{request.prompt}", exit_code=0, model="async-fixture")
+
+    response = asyncio.run(complete_model_async(AsyncClient(), ModelRequest(prompt="FIXTURE")))
+
+    assert response.content == "async:FIXTURE"
+    assert response.model == "async-fixture"
+
+
+def test_complete_model_async_falls_back_to_sync_client():
+    class SyncClient:
+        def complete(self, request: ModelRequest) -> ModelResponse:
+            return ModelResponse(content=f"sync:{request.prompt}", exit_code=0, model="sync-fixture")
+
+    response = asyncio.run(complete_model_async(SyncClient(), ModelRequest(prompt="FIXTURE")))
+
+    assert response.content == "sync:FIXTURE"
+    assert response.model == "sync-fixture"
+
+
+def test_dry_run_model_client_supports_async_completion():
+    client = DryRunModelClient()
+
+    response = asyncio.run(client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE")))
+
+    assert response.content == "[dry-run model request]\nFIXTURE"
+    assert response.exit_code == 0
+    assert response.model == "dry-run"
+
+
 def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_disabled(monkeypatch, tmp_path):
     calls = []
 
@@ -96,6 +129,60 @@ def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_d
         ],
         12,
     )
+
+
+def test_codex_cli_client_async_completion_uses_async_subprocess_runner(monkeypatch, tmp_path):
+    calls = []
+
+    async def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append(
+            {
+                "command": command,
+                "prompt": prompt,
+                "cwd": cwd,
+                "env": env,
+                "timeout": timeout,
+            }
+        )
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
+    client = CodexCliClient(executable="codex", timeout_seconds=9)
+
+    response = asyncio.run(
+        client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    )
+
+    assert response.content == '{"ok": true}'
+    assert response.exit_code == 0
+    assert calls[0]["command"] == [
+        "codex",
+        "exec",
+        "--ephemeral",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--add-dir",
+        str(tmp_path / ".asec" / "codex-cli"),
+        "-",
+    ]
+    assert calls[0]["cwd"] == tmp_path
+    assert calls[0]["timeout"] == 9
+
+
+def test_codex_cli_client_async_completion_classifies_timeout(monkeypatch, tmp_path):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
+        raise subprocess.TimeoutExpired(command, timeout, output=b"partial", stderr=b"still running")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
+    client = CodexCliClient(executable="codex", timeout_seconds=7)
+
+    response = asyncio.run(
+        client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    )
+
+    assert response.content == "partial"
+    assert response.exit_code == 124
+    assert "timed out after 7 seconds" in response.stderr
+    assert "still running" in response.stderr
 
 
 def test_codex_cli_client_classifies_subprocess_timeout(monkeypatch, tmp_path):

@@ -15,3 +15,6 @@ class DryRunModelClient:
             exit_code=0,
             model=self.model_name,
         )
+
+    async def complete_async(self, request: ModelRequest) -> ModelResponse:
+        return self.complete(request)

@@ -14,7 +14,7 @@ from asec.worker.models import WorkerDecisionCreate, WorkerResultCreate, WorkerR
 from asec.control.projects import create_project
 from asec.planning.architecture_versions import create_architecture_package_revision
 from asec.planning.sprint_plans import create_sprint_plan
-from asec.planning.sprint_tasks import list_sprint_task_candidates
+from asec.planning.sprint_tasks import get_sprint_task_candidate, list_sprint_task_candidates
 from asec.control.states import transition_task
 from asec.control.tasks import create_task, get_task
 from asec.tools.executor import create_tool_request
@@ -598,6 +598,24 @@ def test_worker_blocker_report_creates_draft_sprint_task_candidate(conn, config)
     assert json.loads(event["metadata"])["candidate_id"] == candidate_id
 
 
+def test_worker_blocker_follow_up_normalizes_target_repo_owned_paths(conn, config):
+    _, _, run_id, plan_id = blocker_worker_run_with_sprint_plan(
+        conn,
+        config,
+        suggested_owned_paths=["/target_repo/excel_parcer/excel_parcer/migrations/0001_initial.py"],
+    )
+
+    candidate_id = create_follow_up_task_candidate_from_worker_blocker(
+        conn,
+        config,
+        worker_run_id=run_id,
+        sprint_plan_id=plan_id,
+    )
+
+    candidate = get_sprint_task_candidate(conn, candidate_id)
+    assert json.loads(candidate["owned_paths"]) == ["excel_parcer/excel_parcer/migrations/0001_initial.py"]
+
+
 def test_worker_blocker_follow_up_requires_blocker_report(conn, config):
     _, _, run_id, plan_id = reviewed_worker_run_with_sprint_plan(conn, config, required_changes=[])
 
@@ -771,7 +789,7 @@ def reviewed_worker_run_with_sprint_plan(conn, config, *, required_changes: list
     return project_id, task_id, run_id, plan_id
 
 
-def blocker_worker_run_with_sprint_plan(conn, config):
+def blocker_worker_run_with_sprint_plan(conn, config, suggested_owned_paths=None):
     (config.root / "pkg").mkdir()
     (config.root / "pkg" / "module.py").write_text("def run():\n    return None\n", encoding="utf-8")
     project_id, package_id = make_approved_package(conn, config)
@@ -815,7 +833,7 @@ def blocker_worker_run_with_sprint_plan(conn, config):
                     "title": "Add missing owned path for worker repair",
                     "goal": "Allow the repair module to be created safely.",
                     "owner_role": "platform",
-                    "owned_paths": ["asec/new_module.py"],
+                    "owned_paths": suggested_owned_paths or ["asec/new_module.py"],
                     "acceptance_criteria": ["repair module path is represented in task scope"],
                     "test_expectations": ["pytest tests/test_workers.py"],
                     "dependencies": [f"source_task:{task_id}"],

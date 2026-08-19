@@ -16,6 +16,11 @@ def test_docker_compose_declares_dev_runtime_services() -> None:
     assert "postgresql://asec:asec@postgres:5432/asec" in compose
     assert "ASEC_LOG_FILE" in compose
     assert ".:/workspace" in compose
+    assert (
+        "${ASEC_TARGET_REPO:?ASEC_TARGET_REPO must be set to an absolute target repository path}:/target_repo"
+        in compose
+    )
+    assert "ASEC_TARGET_REPO:-" not in compose
 
 
 def test_dev_container_installs_project_with_dev_dependencies() -> None:

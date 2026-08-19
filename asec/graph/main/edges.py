@@ -8,6 +8,8 @@ def _dispatch_enabled(_result: NodeResult, state: GraphState) -> bool:
 
 
 MAIN_TICK_EDGES: tuple[GraphEdge, ...] = (
+    GraphEdge("pm_interview_to_planning_subgraphs", "pm_interview", "planning_subgraphs"),
+    GraphEdge("planning_subgraphs_to_scan", "planning_subgraphs", "scan_code_maps"),
     GraphEdge("scan_to_context", "scan_code_maps", "assemble_task_contexts"),
     GraphEdge("context_to_ready", "assemble_task_contexts", "promote_ready_tasks"),
     GraphEdge("ready_to_review", "promote_ready_tasks", "review_worker_results"),

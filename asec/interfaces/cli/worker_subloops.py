@@ -16,6 +16,7 @@ from ...worker.worker_subloops import (
     create_worker_subloop,
     escalate_worker_subloop_terminal,
     execute_worker_subloop_attempt,
+    extend_worker_subloop_attempt_limit,
     review_worker_subloop_attempt,
     retry_worker_subloop_attempt,
     run_worker_subloop_until_terminal,
@@ -82,6 +83,11 @@ def register_worker_subloop_commands(worker_sub: argparse._SubParsersAction[argp
     worker_subloop_complete.add_argument("--status", required=True)
     worker_subloop_complete.add_argument("--actor", default="orchestrator")
     worker_subloop_complete.set_defaults(func=cmd_worker_subloop_complete)
+    worker_subloop_extend = worker_subloop_sub.add_parser("extend-attempts")
+    worker_subloop_extend.add_argument("worker_subloop_id")
+    worker_subloop_extend.add_argument("--max-attempts", type=int, required=True)
+    worker_subloop_extend.add_argument("--actor", default="operator")
+    worker_subloop_extend.set_defaults(func=cmd_worker_subloop_extend_attempts)
     worker_subloop_escalate = worker_subloop_sub.add_parser("escalate")
     worker_subloop_escalate.add_argument("worker_subloop_id")
     worker_subloop_escalate.add_argument("--actor", default="orchestrator")
@@ -226,6 +232,19 @@ def cmd_worker_subloop_complete(args: argparse.Namespace) -> None:
             actor=args.actor,
         )
     print(f"{args.worker_subloop_id} -> {args.status}")
+
+
+def cmd_worker_subloop_extend_attempts(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn, transaction(conn):
+        result = extend_worker_subloop_attempt_limit(
+            conn,
+            config,
+            worker_subloop_id=args.worker_subloop_id,
+            max_attempts=args.max_attempts,
+            actor=args.actor,
+        )
+    print(json.dumps(result, indent=2, sort_keys=True))
 
 
 def cmd_worker_subloop_escalate(args: argparse.Namespace) -> None:

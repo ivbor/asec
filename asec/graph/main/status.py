@@ -6,6 +6,7 @@ from asec.code_intelligence.storage.repositories.code_intelligence import count_
 from asec.control.storage.repositories.tasks import count_tasks_for_main_tick
 from asec.graph.main.results import MainTickStatus
 from asec.review.storage.repositories.code_audits import count_code_audit_triggers
+from asec.worker.async_dispatch_jobs import count_async_dispatch_jobs
 from asec.worker.storage.repositories.workers import count_worker_runs_by_status
 
 
@@ -32,4 +33,7 @@ def get_main_tick_status(
         ),
         accepted_worker_runs=count_worker_runs_by_status(conn, project_id=project_id, status="accepted"),
         pending_code_audit_triggers=count_code_audit_triggers(conn, project_id=project_id, status="pending"),
+        queued_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="queued"),
+        running_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="running"),
+        failed_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="failed"),
     )

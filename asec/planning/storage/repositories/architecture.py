@@ -19,6 +19,7 @@ from ..sql.architecture import (
     SELECT_ARCHITECTURE_PACKAGE_REVISIONS_BASE,
     SELECT_ARCHITECTURE_PACKAGES,
     SELECT_ARCHITECTURE_PACKAGES_BY_PROJECT,
+    SELECT_LATEST_ARCHITECTURE_PACKAGE_BY_PROJECT,
     SELECT_ARCHITECTURE_REVIEWS_BY_PACKAGE,
     SELECT_ENGINEERING_LEAD_ARCHITECTURE_REVIEW,
     SELECT_LATEST_ARCHITECTURE_PACKAGE_APPROVAL,
@@ -86,6 +87,10 @@ def list_architecture_packages(conn: sqlite3.Connection, project_id: str | None 
     if project_id is None:
         return list(conn.execute(SELECT_ARCHITECTURE_PACKAGES).fetchall())
     return list(conn.execute(SELECT_ARCHITECTURE_PACKAGES_BY_PROJECT, (project_id,)).fetchall())
+
+
+def get_latest_architecture_package_for_project(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+    return conn.execute(SELECT_LATEST_ARCHITECTURE_PACKAGE_BY_PROJECT, (project_id,)).fetchone()
 
 
 def update_architecture_package_values(

@@ -9,6 +9,7 @@ from ..sql.worker_teams import (
     SELECT_WORKER_SUBLOOP_METADATA_BY_ID,
     SELECT_WORKER_TEAM_BY_ID,
     SELECT_WORKER_TEAM_METADATA_BY_ID,
+    SELECT_WORKER_TEAM_MAX_SEQUENCE,
     SELECT_WORKER_TEAM_TASK_BY_ID,
     SELECT_WORKER_TEAM_TASK_COUNT,
     SELECT_WORKER_TEAM_TASK_OWNER_BY_ID,
@@ -18,8 +19,11 @@ from ..sql.worker_teams import (
     UPDATE_WORKER_SUBLOOP_METADATA,
     UPDATE_WORKER_TEAM_COMPLETION,
     UPDATE_WORKER_TEAM_METADATA,
+    UPDATE_WORKER_TEAM_REOPEN,
     UPDATE_WORKER_TEAM_STATUS,
     UPDATE_WORKER_TEAM_TASK_COMPLETION,
+    UPDATE_WORKER_TEAM_TASK_RETRY_PENDING,
+    UPDATE_WORKER_TEAM_TASK_SKIPPED_FOR_REPLAN,
     UPDATE_WORKER_TEAM_TASK_STATUS_STARTED,
 )
 
@@ -118,6 +122,10 @@ def set_worker_team_status(conn: Any, *, worker_team_id: str, status: str) -> No
     conn.execute(UPDATE_WORKER_TEAM_STATUS, (status, worker_team_id))
 
 
+def reopen_worker_team(conn: Any, *, worker_team_id: str, status: str) -> None:
+    conn.execute(UPDATE_WORKER_TEAM_REOPEN, (status, worker_team_id))
+
+
 def get_worker_team_metadata(conn: Any, worker_team_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_METADATA_BY_ID, (worker_team_id,)).fetchone()
 
@@ -138,6 +146,11 @@ def list_all_worker_team_tasks(conn: Any, worker_team_id: str) -> list[Any]:
     return list(conn.execute(SELECT_WORKER_TEAM_TASKS_FOR_TEAM, (worker_team_id,)).fetchall())
 
 
+def max_worker_team_task_sequence(conn: Any, worker_team_id: str) -> int:
+    row = conn.execute(SELECT_WORKER_TEAM_MAX_SEQUENCE, (worker_team_id,)).fetchone()
+    return int(row["max_sequence"])
+
+
 def get_worker_team_task_owner(conn: Any, worker_team_task_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_TASK_OWNER_BY_ID, (worker_team_task_id,)).fetchone()
 
@@ -156,6 +169,14 @@ def complete_worker_team_task(
         UPDATE_WORKER_TEAM_TASK_COMPLETION,
         (status, worker_subloop_id, result_ref, blocker, completed_at, worker_team_task_id),
     )
+
+
+def reset_worker_team_task_for_retry(conn: Any, *, worker_team_task_id: str) -> None:
+    conn.execute(UPDATE_WORKER_TEAM_TASK_RETRY_PENDING, (worker_team_task_id,))
+
+
+def skip_worker_team_task_for_replan(conn: Any, *, worker_team_task_id: str, blocker: str, completed_at: str) -> None:
+    conn.execute(UPDATE_WORKER_TEAM_TASK_SKIPPED_FOR_REPLAN, (blocker, completed_at, worker_team_task_id))
 
 
 def complete_worker_team(conn: Any, *, worker_team_id: str, status: str, completed_at: str) -> None:

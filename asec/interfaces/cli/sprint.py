@@ -15,6 +15,7 @@ from ...planning.sprint_plans import (
     list_sprint_plans,
     validate_sprint_approval_readiness,
 )
+from ...planning.sprint_approval_flow import approve_sprint_for_execution
 from ...planning.sprint_tasks import (
     create_sprint_task_candidate,
     list_sprint_task_candidates,
@@ -43,6 +44,11 @@ def register_sprint_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     sprint_plan_approve.add_argument("--actor", default="operator")
     sprint_plan_approve.add_argument("--reason")
     sprint_plan_approve.set_defaults(func=cmd_sprint_plan_approve)
+    sprint_plan_approve_for_execution = sprint_plan_sub.add_parser("approve-for-execution")
+    sprint_plan_approve_for_execution.add_argument("plan_id")
+    sprint_plan_approve_for_execution.add_argument("--actor", default="operator")
+    sprint_plan_approve_for_execution.add_argument("--reason")
+    sprint_plan_approve_for_execution.set_defaults(func=cmd_sprint_plan_approve_for_execution)
 
     sprint_task = sprint_sub.add_parser("task")
     sprint_task_sub = sprint_task.add_subparsers()
@@ -139,6 +145,19 @@ def cmd_sprint_plan_approve(args: argparse.Namespace) -> None:
         changed = approve_sprint_plan(conn, config, args.plan_id, actor=args.actor, reason=args.reason)
     status = "approved" if changed else "already approved"
     print(f"{args.plan_id} {status}")
+
+
+def cmd_sprint_plan_approve_for_execution(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn, transaction(conn):
+        result = approve_sprint_for_execution(
+            conn,
+            config,
+            args.plan_id,
+            actor=args.actor,
+            reason=args.reason,
+        )
+    print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
 
 
 def cmd_sprint_task_add(args: argparse.Namespace) -> None:

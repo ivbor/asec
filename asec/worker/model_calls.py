@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
+from asec.model_clients.base import AsyncModelClient, ModelClient, ModelRequest, ModelResponse, complete_model_async
 from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
@@ -86,9 +86,71 @@ def complete_worker_model_with_trace(
     return complete_worker_model(client, request), invocation_id, context
 
 
+async def complete_worker_model_with_trace_async(
+    conn: sqlite3.Connection,
+    client: ModelClient | AsyncModelClient,
+    request: ModelRequest,
+    *,
+    project_id: str,
+    task_id: str,
+    worker_run_id: str,
+    worker_team_id: str | None,
+    worker_team_task_id: str | None,
+    actor: str,
+    trace_context: TraceContext | None = None,
+) -> tuple[ModelResponse, str, TraceContext]:
+    invocation_id = str(uuid.uuid4())
+    context = (
+        (trace_context or TraceContext())
+        .with_task(task_id, project_id=project_id)
+        .with_worker_run(worker_run_id)
+        .with_worker_team(worker_team_id=worker_team_id, worker_team_task_id=worker_team_task_id)
+        .with_model_invocation(invocation_id)
+    )
+    metadata = {
+        "role": request.metadata.get("role"),
+        "worker_run_id": worker_run_id,
+        "worker_team_id": worker_team_id,
+        "worker_team_task_id": worker_team_task_id,
+        "tool_round": request.metadata.get("tool_round"),
+        "execution_mode": "async",
+    }
+    _record_model_trace_event(
+        conn,
+        "model.invocation.requested",
+        context=context,
+        actor=actor,
+        summary="Worker model invocation requested",
+        status="requested",
+        metadata=metadata,
+    )
+    _record_model_trace_event(
+        conn,
+        "model.invocation.started",
+        context=context,
+        actor=actor,
+        summary="Worker model invocation started",
+        status="started",
+        metadata=metadata,
+    )
+    return await complete_worker_model_async(client, request), invocation_id, context
+
+
 def complete_worker_model(client: ModelClient, request: ModelRequest) -> ModelResponse:
     try:
         return client.complete(request)
+    except Exception as exc:
+        return ModelResponse(
+            content="",
+            exit_code=1,
+            stderr=f"{type(exc).__name__}: {exc}",
+            model="worker-client",
+        )
+
+
+async def complete_worker_model_async(client: ModelClient | AsyncModelClient, request: ModelRequest) -> ModelResponse:
+    try:
+        return await complete_model_async(client, request)
     except Exception as exc:
         return ModelResponse(
             content="",

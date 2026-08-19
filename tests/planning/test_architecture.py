@@ -8,6 +8,7 @@ from asec.planning.architecture import (
     create_architecture_decision,
     create_architecture_package,
     get_architecture_decision,
+    get_latest_architecture_package,
     get_architecture_package,
     list_architecture_decisions,
     list_architecture_packages,
@@ -85,6 +86,20 @@ def test_architecture_package_can_be_created_listed_and_shown(conn, config):
 
     events = list_events(conn, limit=5)
     assert "architecture_package.created" in [event["event_type"] for event in events]
+
+
+def test_latest_architecture_package_returns_newest_package(conn, config):
+    project_id = make_project(conn, config)
+    approve_project_requirements(conn, config, project_id)
+
+    first_package_id = create_architecture_package(conn, config, package_create(project_id))
+    second_package_id = create_architecture_package(conn, config, package_create(project_id))
+
+    assert get_latest_architecture_package(conn, project_id)["id"] == second_package_id
+    assert [row["id"] for row in list_architecture_packages(conn, project_id)][:2] == [
+        second_package_id,
+        first_package_id,
+    ]
 
 
 def test_missing_architecture_package_raises(conn):

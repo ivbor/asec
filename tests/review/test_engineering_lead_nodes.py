@@ -1,11 +1,18 @@
 import json
 
 from asec.review.engineering_lead import build_related_work_packet, triage_worker_result
+from asec.review.related_work import build_worker_run_summary
 from asec.planning.models import SprintTaskCandidateCreate
+from asec.control.models import TaskCreate
 from asec.worker.models import WorkerResultCreate, WorkerRunCreate
 from asec.planning.sprint_tasks import create_sprint_task_candidate
+from asec.control.states import transition_task
+from asec.control.tasks import create_task
+from asec.code_intelligence import assemble_task_context
+from asec.tools.allowlist import ensure_test_command_allowlist_request, reject_test_command_allowlist_request
 from asec.worker.workers import create_follow_up_task_candidate_from_worker_blocker
 from asec.worker.workers import create_worker_run, submit_worker_result
+from asec.monitoring.artifacts import read_artifact
 from tests.review.test_reconciliation import sprint_plan_for_project
 from tests.worker.test_workers import create_ready_task_with_context
 
@@ -94,6 +101,65 @@ def test_related_work_packet_keeps_related_items_and_summarizes_unrelated(conn, 
     ]
 
 
+def test_related_work_packet_tolerates_missing_historical_result_artifact(conn, config):
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    historical_run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    result_ref = submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=historical_run_id,
+            test_status="passed",
+            acceptance_criteria_coverage=["historical result exists"],
+        ),
+    )
+    artifact = conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (result_ref,)).fetchone()
+    artifact_path = config.root / artifact["content_ref"]
+    assert read_artifact(config, artifact["content_ref"])
+    artifact_path.unlink()
+    current_task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Update worker module follow-up",
+            goal="Continue related worker module changes",
+            owner_role="platform",
+            owned_paths=["pkg"],
+            acceptance_criteria=["worker module follow-up is updated"],
+        ),
+    )
+    assemble_task_context(conn, config, current_task_id)
+    transition_task(conn, config, task_id=current_task_id, new_status="ready")
+    current_run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=current_task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=current_run_id,
+            test_status="blocked",
+            blocker_report=blocker_report(current_task_id),
+        ),
+    )
+
+    packet = build_related_work_packet(conn, config, worker_run_id=current_run_id)
+
+    historical = [item for item in packet["related_items"] if item["id"] == historical_run_id][0]
+    summary = build_worker_run_summary(conn, config, historical_run_id)
+    assert summary["result"]["artifact_availability"] == {
+        "available": False,
+        "result_ref": result_ref,
+        "reason": "missing_file",
+        "content_ref": artifact["content_ref"],
+    }
+    assert "historical worker result unavailable" in summary["result"]["failures"][0]
+    assert historical["relationship"] == "related"
+    triage = triage_worker_result(conn, config, worker_run_id=historical_run_id)
+    assert triage["recommended_action"] == "reject_attempt"
+    assert triage["recommended_operator_decision"] == "reject"
+    assert triage["reason"] == "historical worker result artifact is missing and cannot be reviewed"
+
+
 def test_blocker_triage_recommends_follow_up_and_recognizes_existing_candidate(conn, config):
     project_id, task_id, _ = create_ready_task_with_context(conn, config)
     sprint_plan_id = sprint_plan_for_project(conn, config, project_id)
@@ -121,6 +187,31 @@ def test_blocker_triage_recommends_follow_up_and_recognizes_existing_candidate(c
     repeated = triage_worker_result(conn, config, worker_run_id=run_id, sprint_plan_id=sprint_plan_id)
     assert repeated["recommended_action"] == "blocked_by_existing_follow_up"
     assert repeated["related_work_packet"]["related_items"][0]["id"] == candidate_id
+
+
+def test_blocker_triage_routes_unclear_requirements_to_pm_clarification(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            blocker_report={
+                "blocker_type": "unclear_requirements",
+                "blocked_on": "Whether CSV import should preserve formulas or only values.",
+                "evidence": ["acceptance criteria says parse spreadsheets but not formula behavior"],
+                "why_worker_cannot_continue": "Both choices change implementation and tests.",
+                "recommended_repair": "Ask PM/client to clarify formula handling.",
+            },
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id, sprint_plan_id="plan-id")
+
+    assert triage["recommended_action"] == "request_pm_clarification"
+    assert triage["recommended_operator_decision"] == "request_changes"
 
 
 def test_blocker_triage_blocks_retry_when_relevancy_finds_manually_promoted_follow_up(conn, config):
@@ -323,6 +414,99 @@ def test_worker_triage_requests_changes_for_tool_contract_errors(conn, config):
     assert triage["recommended_action"] == "request_tool_contract_correction"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker used invalid supervised tool request schemas"
+
+
+def test_worker_triage_requests_changes_for_result_contract_errors(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            failures=[
+                "result_contract_error: deliverable D1 claimed satisfied tooling_change "
+                "without recorded changed files"
+            ],
+            deliverables=[
+                {
+                    "id": "D1",
+                    "type": "tooling_change",
+                    "description": "Add coverage command wiring.",
+                    "required": True,
+                    "status": "unsatisfied",
+                    "evidence": [],
+                }
+            ],
+            notes="The worker result claim was contradicted by deterministic execution evidence.",
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id)
+
+    assert triage["recommended_action"] == "request_result_contract_correction"
+    assert triage["recommended_operator_decision"] == "request_changes"
+    assert triage["reason"] == "worker result package made a claim contradicted by deterministic execution evidence"
+
+
+def test_worker_triage_requests_changes_for_permanently_denied_tool_command(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            failures=[
+                "tool_policy_blocker: tool request tool-1 denied by tool policy: "
+                "permission denied: arbitrary interpreter evaluation commands are forbidden and cannot be allowlisted"
+            ],
+            notes="The worker must use a safer validation method.",
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id)
+
+    assert triage["recommended_action"] == "request_denied_tool_command_correction"
+    assert triage["recommended_operator_decision"] == "request_changes"
+    assert triage["reason"] == "worker requested a denied supervised tool command that must be replaced"
+
+
+def test_worker_triage_requests_changes_for_rejected_allowlist_request(conn, config):
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=["npm", "test"],
+        project_id=project_id,
+        task_id=task_id,
+        tool_request_id=None,
+        requested_by="worker",
+        reason="worker requested a test_command that is not in the configured allowlist",
+    )
+    reject_test_command_allowlist_request(conn, config, request_id)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            failures=[
+                "tool_policy_blocker: tool request tool-1 denied by tool policy: "
+                f"test_command is not in the configured allowlist; allowlist_request_id={request_id}"
+            ],
+            notes="The worker must use a different validation command.",
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id)
+
+    assert triage["recommended_action"] == "request_denied_tool_command_correction"
+    assert triage["recommended_operator_decision"] == "request_changes"
+    assert triage["reason"] == "worker requested a denied supervised tool command that must be replaced"
 
 
 def test_worker_triage_ignores_empty_placeholder_blocker_report(conn, config):

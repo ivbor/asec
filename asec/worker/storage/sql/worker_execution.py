@@ -1,6 +1,11 @@
 SELECT_TOOL_REQUEST_STATUS_BY_ID = "SELECT status, approval_status, tool_name FROM tool_requests WHERE id = ?"
 
-SELECT_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?"
+SELECT_TASK_BY_ID = """
+SELECT tasks.*, projects.repo_path AS repo_path
+FROM tasks
+JOIN projects ON projects.id = tasks.project_id
+WHERE tasks.id = ?
+"""
 
 SELECT_ARTIFACT_BY_ID = "SELECT * FROM artifacts WHERE id = ?"
 
