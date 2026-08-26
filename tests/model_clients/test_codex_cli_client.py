@@ -114,7 +114,7 @@ def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_d
         bypass_approvals_and_sandbox=False,
     )
 
-    client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert calls[0] == (
         [
@@ -129,6 +129,8 @@ def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_d
         ],
         12,
     )
+    assert response.duration_ms is not None
+    assert response.duration_ms >= 0
 
 
 def test_codex_cli_client_async_completion_uses_async_subprocess_runner(monkeypatch, tmp_path):
@@ -208,9 +210,17 @@ def test_run_codex_command_kills_process_group_on_timeout(monkeypatch, tmp_path)
         pid = 12345
         returncode = None
 
+        def kill(self):
+            calls.append({"kill": True})
+            self.returncode = -9
+
+        def wait(self, timeout=None):
+            calls.append({"wait": timeout})
+            return self.returncode
+
         def communicate(self, prompt=None, timeout=None):
             calls.append({"prompt": prompt, "timeout": timeout})
-            if timeout is not None:
+            if timeout == 1:
                 raise subprocess.TimeoutExpired(["codex"], timeout, output="partial", stderr="still running")
             self.returncode = -9
             return "partial", "killed"
@@ -234,6 +244,19 @@ def test_run_codex_command_kills_process_group_on_timeout(monkeypatch, tmp_path)
     assert calls[0]["start_new_session"] is True
     assert {"prompt": "PROMPT", "timeout": 1} in calls
     assert any(call.get("killpg") == 12345 for call in calls)
+
+
+def test_codex_cli_client_converts_nested_interrupt_to_model_failure(monkeypatch, tmp_path):
+    def interrupted_run(command, *, prompt, cwd, env, timeout):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", interrupted_run)
+    response = CodexCliClient(executable="codex").complete(
+        ModelRequest(system_prompt="SYSTEM", prompt="PROMPT", working_directory=str(tmp_path))
+    )
+
+    assert response.exit_code == 130
+    assert "interrupted" in response.stderr.lower()
 
 
 def test_codex_cli_client_adds_outer_sandbox_hint_for_read_only_init_failure(monkeypatch, tmp_path):

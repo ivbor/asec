@@ -12,11 +12,14 @@ class ProjectCreate:
     description: str
     repo_path: str
     owner: str = "operator"
+    project_kind: str = "implementation"
 
     def validate(self) -> "ProjectCreate":
         require_text(self.name, "name")
         require_text(self.description, "description")
         require_text(self.repo_path, "repo_path")
+        if self.project_kind not in {"implementation", "product_validation"}:
+            raise ValueError("project_kind must be implementation or product_validation")
         return self
 
 

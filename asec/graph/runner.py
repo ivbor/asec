@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -8,7 +10,7 @@ from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 GraphState = dict[str, Any]
-NodeCallable = Callable[[sqlite3.Connection, TraceContext, GraphState], "NodeResult"]
+NodeCallable = Callable[[DatabaseConnection, TraceContext, GraphState], "NodeResult"]
 EdgeCondition = Callable[["NodeResult", GraphState], bool]
 
 
@@ -76,7 +78,7 @@ class GraphRunResult:
 
 
 def run_graph(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     graph: GraphDefinition,
     *,
     state: GraphState | None = None,
@@ -215,7 +217,7 @@ def run_graph(
 
 
 def _select_edge(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     graph: GraphDefinition,
     source_node: str,
     result: NodeResult,
@@ -257,7 +259,7 @@ def _select_edge(
 
 
 def _record(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     actor: str,

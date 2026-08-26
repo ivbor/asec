@@ -10,12 +10,12 @@ from .worker_handlers import (
 )
 from ...storage.db import transaction
 from ...model_clients.codex_cli import CodexCliClient
-from ...worker.models import WorkerDecisionCreate, WorkerResultCreate, WorkerRunCreate
+from ...control_plane.reviews import apply_worker_run_decision
+from ...worker.models import WorkerResultCreate, WorkerRunCreate
 from ...worker.worker_execution import execute_worker_task
 from ...worker.workers import (
     create_follow_up_task_candidate_from_worker_blocker,
     create_worker_run,
-    decide_worker_run,
     submit_worker_result,
 )
 from .arguments import add_metadata_argument, parse_optional_json
@@ -135,17 +135,15 @@ def cmd_worker_run_list(args: argparse.Namespace) -> None:
 def cmd_worker_run_decide(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
-        approval_id = decide_worker_run(
+        result = apply_worker_run_decision(
             conn,
             config,
-            WorkerDecisionCreate(
-                worker_run_id=args.worker_run_id,
-                decision=args.decision,
-                actor=args.actor,
-                reason=args.reason,
-            ),
+            worker_run_id=args.worker_run_id,
+            decision=args.decision,
+            actor=args.actor,
+            reason=args.reason,
         )
-    print(approval_id)
+    print(result["approval_id"])
 
 
 def cmd_worker_result_submit(args: argparse.Namespace) -> None:

@@ -5,6 +5,8 @@ import json
 from typing import Any
 
 from ...control.approvals import list_approvals
+from ...monitoring.change_costs import list_accepted_change_costs
+from ...model_clients.invocations import backfill_model_invocation_token_usage
 from ...monitoring.audit import list_events
 from ...monitoring.runtime_logs import get_runtime_log, list_runtime_logs
 from ...storage.db import transaction
@@ -14,6 +16,22 @@ from .context import conn_from_args
 
 
 def register_inspection_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    cost = sub.add_parser("cost")
+    cost_sub = cost.add_subparsers()
+    accepted_changes = cost_sub.add_parser("accepted-changes")
+    accepted_changes.add_argument("--project-id")
+    accepted_changes.add_argument(
+        "--include-no-change",
+        action="store_true",
+        help="Include accepted runs that recorded no changed files",
+    )
+    accepted_changes.set_defaults(func=cmd_cost_accepted_changes)
+
+    model_invocation = sub.add_parser("model-invocation")
+    model_invocation_sub = model_invocation.add_subparsers()
+    backfill_usage = model_invocation_sub.add_parser("backfill-token-usage")
+    backfill_usage.set_defaults(func=cmd_model_invocation_backfill_token_usage)
+
     audit = sub.add_parser("audit")
     audit_sub = audit.add_subparsers()
     audit_show = audit_sub.add_parser("show")
@@ -52,6 +70,24 @@ def register_inspection_commands(sub: argparse._SubParsersAction[argparse.Argume
     trace_show = trace_sub.add_parser("show")
     trace_show.add_argument("event_id")
     trace_show.set_defaults(func=cmd_trace_show)
+
+
+def cmd_model_invocation_backfill_token_usage(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn:
+        print(json.dumps(backfill_model_invocation_token_usage(conn, config), sort_keys=True))
+
+
+def cmd_cost_accepted_changes(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn:
+        report = list_accepted_change_costs(
+            conn,
+            config,
+            project_id=args.project_id,
+            include_no_change=args.include_no_change,
+        )
+    print(json.dumps(report, indent=2, sort_keys=True))
 
 
 def register_runtime_log_inspection_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

@@ -34,6 +34,12 @@ WHERE worker_subloop_id = ?
 
 UPDATE_WORKER_SUBLOOP_STATUS = "UPDATE worker_subloops SET status = ? WHERE id = ?"
 
+UPDATE_WORKER_SUBLOOP_REOPEN_FOR_RETRY = """
+UPDATE worker_subloops
+SET status = 'running', completed_at = NULL
+WHERE id = ?
+"""
+
 UPDATE_WORKER_SUBLOOP_COMPLETION = "UPDATE worker_subloops SET status = ?, completed_at = ? WHERE id = ?"
 
 UPDATE_WORKER_SUBLOOP_METADATA = "UPDATE worker_subloops SET metadata = ? WHERE id = ?"

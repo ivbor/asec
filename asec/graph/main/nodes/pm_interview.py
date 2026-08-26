@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -13,7 +15,7 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def pm_interview_node(conn: sqlite3.Connection, context: TraceContext, state: GraphState) -> NodeResult:
+def pm_interview_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     actions: list[MainTickActionResult] = []
     for project_id in _target_project_ids(conn, state_project_id(state)):
         if _has_existing_task_work(conn, project_id):
@@ -30,13 +32,13 @@ def pm_interview_node(conn: sqlite3.Connection, context: TraceContext, state: Gr
     return node_result("pm_interview", actions)
 
 
-def _target_project_ids(conn: sqlite3.Connection, project_id: str | None) -> list[str]:
+def _target_project_ids(conn: DatabaseConnection, project_id: str | None) -> list[str]:
     if project_id is not None:
         return [project_id]
     return [row["id"] for row in list_projects(conn)]
 
 
-def _has_existing_task_work(conn: sqlite3.Connection, project_id: str) -> bool:
+def _has_existing_task_work(conn: DatabaseConnection, project_id: str) -> bool:
     return any(
         count_tasks_for_main_tick(conn, project_id=project_id, status=status) > 0
         for status in ["planned", "ready"]

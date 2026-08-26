@@ -19,6 +19,7 @@ class ModelResponse:
     stderr: str = ""
     model: str | None = None
     token_usage: dict[str, int] | None = None
+    duration_ms: int | None = None
 
 
 class ModelClient(Protocol):

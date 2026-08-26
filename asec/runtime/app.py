@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from contextlib import AbstractContextManager
 from typing import Any
 
 from .config import Config
-from ..storage.db import connect, init_db
+from ..storage.db import connection_scope, init_db
+from ..storage.types import DatabaseConnection
 from ..graph.main import (
     MainTickStatus,
     MainTickResult,
@@ -24,8 +25,8 @@ class AppContext:
     def from_root(cls, root: str | None = None) -> "AppContext":
         return cls(config=Config.from_root(root))
 
-    def connect(self) -> AbstractContextManager[Any]:
-        return connect(self.config)
+    def connect(self) -> AbstractContextManager[DatabaseConnection]:
+        return connection_scope(self.config)
 
     def init_storage(self) -> None:
         init_db(self.config)
@@ -37,7 +38,7 @@ def create_app(root: str | None = None) -> AppContext:
 
 def get_status(app: AppContext, *, project_id: str | None = None) -> MainTickStatus:
     with app.connect() as conn:
-        return get_main_tick_status(conn, project_id=project_id)
+        return get_main_tick_status(conn, app.config, project_id=project_id)
 
 
 def tick(
@@ -57,6 +58,7 @@ def tick(
     isolate_worktrees: bool = True,
     async_worker_dispatch: bool = False,
     background_async_worker_dispatch: bool = False,
+    execute_metadata: dict[str, object] | None = None,
 ) -> MainTickResult:
     with app.connect() as conn:
         result = run_main_tick(
@@ -76,6 +78,7 @@ def tick(
             isolate_worktrees=isolate_worktrees,
             async_worker_dispatch=async_worker_dispatch,
             background_async_worker_dispatch=background_async_worker_dispatch,
+            execute_metadata=execute_metadata,
         )
         conn.commit()
         return result

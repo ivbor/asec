@@ -37,6 +37,7 @@ def build_worker_execution_prompt(
     edit_attempts_used: int = 0,
     read_file_requests_used: int = 0,
     max_read_file_requests: int = MAX_WORKER_READ_FILE_REQUESTS,
+    model_timeout_seconds: float | None = None,
 ) -> str:
     instruction = (
         "Plan the task and return supervised tool requests only. Do not edit files directly. "
@@ -53,6 +54,7 @@ def build_worker_execution_prompt(
         )
     prompt_task, parent_task = team_task_prompt_scope(task, plan)
     read_budget_remaining = max(max_read_file_requests - read_file_requests_used, 0)
+    timeout = model_timeout_seconds if model_timeout_seconds is not None else 300.0
     return json.dumps(
         {
             "instruction": instruction,
@@ -78,10 +80,10 @@ def build_worker_execution_prompt(
                     "remaining": read_budget_remaining,
                     "status": _read_file_budget_status(read_budget_remaining),
                     "rules": [
-                        "Use code_intelligence_query before raw read_file when navigating.",
+                        "A raw read_file is policy-blocked until a successful code_intelligence_query has been used in this worker run.",
                         "Use read_file only for files you truly need to inspect or edit.",
                         "Prefer start_line/end_line for focused reads.",
-                        "For narrow tasks that say only, do not inspect, or class declaration, use the smallest line range needed.",
+                        "When task metadata read_policy.mode is focused, use the smallest start_line/end_line range needed.",
                         "Read-only analysis slices may use the larger focused-read budget, but must still keep each read focused.",
                         "code_intelligence_query calls are unlimited because they return structured context, not file contents.",
                     ],
@@ -95,6 +97,16 @@ def build_worker_execution_prompt(
                 "tool_traces": [trace.to_prompt_payload() for trace in tool_traces or []],
                 "completion_signal": (
                     "Return an empty tool_execution_requests list when implementation and validation are complete."
+                ),
+            },
+            "execution_budget": {
+                "model_timeout_seconds": timeout,
+                "model_elapsed_seconds": 0,
+                "model_remaining_seconds": timeout,
+                "instruction": (
+                    "Complete only work that can be properly verified within this model-call budget. "
+                    "Do not begin broad exploration or changes that cannot be finished and tested. "
+                    "If the budget is insufficient, return a precise blocker and evidence."
                 ),
             },
             "test_command_policy": {
@@ -316,7 +328,7 @@ def team_task_prompt_scope(
     if not isinstance(team_task, dict):
         return task, None
     scoped_task = dict(task)
-    for key in ["title", "goal", "owned_paths", "acceptance_criteria", "test_expectations"]:
+    for key in ["title", "goal", "owned_paths", "acceptance_criteria", "test_expectations", "metadata"]:
         if key in team_task:
             scoped_task[key] = team_task[key]
     scoped_task["parent_task_id"] = task.get("id")

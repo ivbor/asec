@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -13,7 +15,7 @@ from asec.worker.path_expansions import effective_owned_paths
 
 
 def execute(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     args: dict[str, Any],

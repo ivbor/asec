@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from .helpers import add_missing_columns, execute_schema_tables
@@ -24,7 +26,12 @@ REQUIREMENT_COLUMN_ADDITIONS = {
     "rejected_at": "TEXT",
 }
 
+PROJECT_COLUMN_ADDITIONS = {
+    "project_kind": "TEXT NOT NULL DEFAULT 'implementation'",
+}
 
-def apply(conn: sqlite3.Connection) -> None:
+
+def apply(conn: DatabaseConnection) -> None:
     execute_schema_tables(conn, TABLES)
+    add_missing_columns(conn, "projects", PROJECT_COLUMN_ADDITIONS)
     add_missing_columns(conn, "requirements", REQUIREMENT_COLUMN_ADDITIONS)

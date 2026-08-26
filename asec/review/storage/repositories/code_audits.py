@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.code_audits import (
@@ -22,12 +24,12 @@ from ..sql.code_audits import (
 )
 
 
-def get_pending_trigger_for_project(conn: Any, project_id: str) -> Any | None:
+def get_pending_trigger_for_project(conn: DatabaseConnection, project_id: str) -> Any | None:
     return conn.execute(SELECT_PENDING_CODE_AUDIT_TRIGGER_BY_PROJECT, (project_id,)).fetchone()
 
 
 def insert_code_audit_trigger(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     trigger_id: str,
     project_id: str,
@@ -57,16 +59,16 @@ def insert_code_audit_trigger(
     )
 
 
-def get_code_audit_trigger(conn: Any, trigger_id: str) -> Any | None:
+def get_code_audit_trigger(conn: DatabaseConnection, trigger_id: str) -> Any | None:
     return conn.execute(SELECT_CODE_AUDIT_TRIGGER_BY_ID, (trigger_id,)).fetchone()
 
 
-def list_code_audit_triggers(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_code_audit_triggers(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_CODE_AUDIT_TRIGGERS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
-def count_code_audit_triggers(conn: Any, *, project_id: str | None, status: str) -> int:
+def count_code_audit_triggers(conn: DatabaseConnection, *, project_id: str | None, status: str) -> int:
     clauses = ["status = ?"]
     params: list[Any] = [status]
     if project_id is not None:
@@ -77,7 +79,7 @@ def count_code_audit_triggers(conn: Any, *, project_id: str | None, status: str)
 
 
 def insert_code_audit(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     audit_id: str,
     project_id: str,
@@ -111,29 +113,29 @@ def insert_code_audit(
     )
 
 
-def get_code_audit(conn: Any, audit_id: str) -> Any | None:
+def get_code_audit(conn: DatabaseConnection, audit_id: str) -> Any | None:
     return conn.execute(SELECT_CODE_AUDIT_BY_ID, (audit_id,)).fetchone()
 
 
-def list_code_audits(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_code_audits(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_CODE_AUDITS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
-def get_code_audit_by_trigger_id(conn: Any, trigger_id: str) -> Any | None:
+def get_code_audit_by_trigger_id(conn: DatabaseConnection, trigger_id: str) -> Any | None:
     return conn.execute(SELECT_CODE_AUDIT_BY_TRIGGER_ID, (trigger_id,)).fetchone()
 
 
-def update_code_audit_trigger_status(conn: Any, *, trigger_id: str, status: str, updated_at: str) -> None:
+def update_code_audit_trigger_status(conn: DatabaseConnection, *, trigger_id: str, status: str, updated_at: str) -> None:
     conn.execute(UPDATE_CODE_AUDIT_TRIGGER_STATUS, (status, updated_at, trigger_id))
 
 
-def get_follow_up_task_candidate(conn: Any, *, audit_id: str, proposal_index: int) -> Any | None:
+def get_follow_up_task_candidate(conn: DatabaseConnection, *, audit_id: str, proposal_index: int) -> Any | None:
     return conn.execute(SELECT_CODE_AUDIT_FOLLOW_UP_TASK_CANDIDATE, (audit_id, proposal_index)).fetchone()
 
 
 def insert_follow_up_task_candidate(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     link_id: str,
     audit_id: str,
@@ -147,7 +149,7 @@ def insert_follow_up_task_candidate(
     )
 
 
-def list_accepted_worker_runs_since_last_trigger(conn: Any, project_id: str) -> list[Any]:
+def list_accepted_worker_runs_since_last_trigger(conn: DatabaseConnection, project_id: str) -> list[Any]:
     last_trigger = conn.execute(SELECT_LAST_CODE_AUDIT_TRIGGER_BY_PROJECT, (project_id,)).fetchone()
     if last_trigger is None:
         return list(conn.execute(SELECT_ACCEPTED_WORKER_RUNS_BY_PROJECT, (project_id,)).fetchall())
@@ -156,5 +158,5 @@ def list_accepted_worker_runs_since_last_trigger(conn: Any, project_id: str) -> 
     )
 
 
-def get_sprint_plan(conn: Any, sprint_plan_id: str) -> Any | None:
+def get_sprint_plan(conn: DatabaseConnection, sprint_plan_id: str) -> Any | None:
     return conn.execute(SELECT_SPRINT_PLAN_BY_ID, (sprint_plan_id,)).fetchone()

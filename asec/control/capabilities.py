@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 
@@ -10,7 +12,7 @@ from .storage.repositories import capabilities as capability_repo
 
 
 def upsert_capability(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     name: str,
     kind: str,
@@ -65,5 +67,5 @@ def upsert_capability(
     return cap_id
 
 
-def list_capabilities(conn: sqlite3.Connection, project_id: str | None = None) -> list[sqlite3.Row]:
+def list_capabilities(conn: DatabaseConnection, project_id: str | None = None) -> list[sqlite3.Row]:
     return capability_repo.list_capabilities(conn, project_id)

@@ -11,17 +11,21 @@ existing worker-domain API.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
 from typing import Any
 
-from ..monitoring.artifacts import now
+from ..monitoring.artifacts import now, read_artifact
 from ..monitoring.audit import record_event
 from ..runtime.config import Config
 from ..runtime.constants import WORKER_TEAM_STATUSES, WORKER_TEAM_TASK_STATUSES
 from .storage.repositories import worker_teams as team_repo
 from .storage.repositories import worker_dispatcher as dispatcher_repo
+from .storage.repositories import worker_execution as execution_repo
+from .subloop_attempts import list_worker_attempts
 from .team_decomposition import replan_worker_team_with_model
 from .team_results import aggregate_worker_team_result, consolidate_worker_team_blockers, create_worker_team_parent_review
 from .team_specs import (
@@ -29,13 +33,14 @@ from .team_specs import (
     WorkerTeamTaskSpec,
 )
 from .team_task_plans import worker_team_task_plan
+from .task_intent import task_intent_metadata
 from .team_validation import validate_task_spec, validate_task_specs_dependencies
 from .team_views import team_dict, team_task_dict
 from .tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS, MAX_WORKER_READ_FILE_REQUESTS
 
 
 def create_worker_team(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -81,7 +86,7 @@ def create_worker_team(
 
 
 def create_worker_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -134,7 +139,7 @@ def create_worker_team_tasks(
 
 
 def append_worker_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -187,7 +192,7 @@ def append_worker_team_tasks(
 
 
 def attach_worker_team_decomposition_metadata(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_team_id: str,
     decomposition_source: str,
@@ -207,7 +212,7 @@ def attach_worker_team_decomposition_metadata(
     )
 
 
-def get_worker_team(conn: sqlite3.Connection, worker_team_id: str) -> dict[str, Any]:
+def get_worker_team(conn: DatabaseConnection, worker_team_id: str) -> dict[str, Any]:
     row = team_repo.get_worker_team(conn, worker_team_id)
     if row is None:
         raise ValueError(f"worker team not found: {worker_team_id}")
@@ -215,7 +220,7 @@ def get_worker_team(conn: sqlite3.Connection, worker_team_id: str) -> dict[str, 
 
 
 def list_worker_teams(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -258,12 +263,12 @@ def worker_team_parent_review_summary(team: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def get_worker_team_parent_review_summary(conn: sqlite3.Connection, worker_team_id: str) -> dict[str, Any]:
+def get_worker_team_parent_review_summary(conn: DatabaseConnection, worker_team_id: str) -> dict[str, Any]:
     return worker_team_parent_review_summary(get_worker_team(conn, worker_team_id))
 
 
 def list_worker_team_parent_review_summaries(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -291,7 +296,7 @@ def list_worker_team_parent_review_summaries(
 
 
 def list_worker_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_team_id: str,
     *,
     status: str | None = None,
@@ -307,33 +312,43 @@ def list_worker_team_tasks(
     return [team_task_dict(row) for row in rows]
 
 
-def get_worker_team_task(conn: sqlite3.Connection, worker_team_task_id: str) -> dict[str, Any]:
+def get_worker_team_task(conn: DatabaseConnection, worker_team_task_id: str) -> dict[str, Any]:
     row = team_repo.get_worker_team_task(conn, worker_team_task_id)
     if row is None:
         raise ValueError(f"worker team task not found: {worker_team_task_id}")
     return team_task_dict(row)
 
 
-def next_pending_worker_team_task(conn: sqlite3.Connection, worker_team_id: str) -> dict[str, Any] | None:
+def next_pending_worker_team_task(conn: DatabaseConnection, worker_team_id: str) -> dict[str, Any] | None:
     ready_tasks = list_ready_worker_team_tasks(conn, worker_team_id, limit=1)
     return ready_tasks[0] if ready_tasks else None
 
 
 def list_ready_worker_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_team_id: str,
     *,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     rows = team_repo.list_all_worker_team_tasks(conn, worker_team_id)
-    succeeded_titles = {row["title"] for row in rows if row["status"] == "succeeded"}
-    succeeded_ids = {row["id"] for row in rows if row["status"] == "succeeded"}
+    completed_titles = {
+        row["title"]
+        for row in rows
+        if row["status"] == "succeeded"
+        or (row["status"] == "skipped" and str(row["blocker"] or "").startswith("superseded by team-lead replan"))
+    }
+    completed_ids = {
+        row["id"]
+        for row in rows
+        if row["status"] == "succeeded"
+        or (row["status"] == "skipped" and str(row["blocker"] or "").startswith("superseded by team-lead replan"))
+    }
     ready: list[dict[str, Any]] = []
     for row in rows:
         if row["status"] != "pending":
             continue
         dependencies = json.loads(row["dependencies"])
-        if all(dependency in succeeded_titles or dependency in succeeded_ids for dependency in dependencies):
+        if all(dependency in completed_titles or dependency in completed_ids for dependency in dependencies):
             ready.append(team_task_dict(row))
             if limit is not None and len(ready) >= limit:
                 break
@@ -341,7 +356,7 @@ def list_ready_worker_team_tasks(
 
 
 def start_worker_team_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_task_id: str,
@@ -354,7 +369,7 @@ def start_worker_team_task(
 
 
 def complete_worker_team_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_task_id: str,
@@ -393,7 +408,7 @@ def complete_worker_team_task(
 
 
 def complete_worker_team(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -416,7 +431,7 @@ def complete_worker_team(
 
 
 def apply_worker_team_parent_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -516,7 +531,7 @@ def apply_worker_team_parent_review(
 
 
 def replan_worker_team_if_requested(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -533,6 +548,34 @@ def replan_worker_team_if_requested(
         return []
     team_tasks = list_worker_team_tasks(conn, worker_team_id)
     review = pending_replan.get("review") if isinstance(pending_replan.get("review"), dict) else {}
+    # A second model decomposition after a failed replan only multiplied
+    # internal tasks in practice. Reuse the failed slices after the first
+    # model replan and keep the retry inside the worker-team subloop.
+    if team["metadata"].get("replan_history"):
+        new_task_ids = _continue_worker_team_tasks(
+            conn,
+            config,
+            worker_team_id=worker_team_id,
+            retry_internal_task_ids=retry_ids,
+            review=review,
+            actor=actor,
+        )
+        _clear_pending_replan(
+            conn,
+            worker_team_id=worker_team_id,
+            replan_status="continued_same_slice",
+            replacement_task_ids=new_task_ids,
+        )
+        record_event(
+            conn,
+            config,
+            actor=actor,
+            event_type="worker_team.replan_reused_slice",
+            target_type="worker_team",
+            target_id=worker_team_id,
+            metadata={"retry_internal_task_ids": retry_ids, "replacement_task_ids": new_task_ids},
+        )
+        return new_task_ids
     specs, invocation_id = replan_worker_team_with_model(
         conn,
         config,
@@ -577,7 +620,7 @@ def replan_worker_team_if_requested(
 
 
 def _set_worker_team_task_status(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_task_id: str,
@@ -605,16 +648,18 @@ def _set_worker_team_task_status(
 
 
 def _review_retry_task_ids(review: dict[str, Any], decision: str) -> list[str]:
+    # The review payload already contains the current retryable slices. The
+    # full internal task list includes historical, skipped, and pending
+    # slices, so using it for retry_all would recreate work that was never
+    # stalled and grow the team on every parent tick.
     retry_ids = [str(task_id) for task_id in review.get("retry_internal_task_ids", [])]
-    if decision in {"continue_some", "retry_some"}:
+    if decision in {"continue_some", "retry_some", "retry_all"}:
         return retry_ids
-    if decision == "retry_all":
-        return [str(task["id"]) for task in review.get("internal_tasks", [])]
     return []
 
 
 def _continue_worker_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -626,33 +671,129 @@ def _continue_worker_team_tasks(
     tasks_by_id = {str(task["id"]): task for task in team_tasks}
     timestamp = now()
     specs: list[WorkerTeamTaskSpec] = []
+    reused_task_ids: list[str] = []
     used_titles = {str(task["title"]) for task in team_tasks}
     for task_id in retry_internal_task_ids:
         original = tasks_by_id[task_id]
         metadata = dict(original["metadata"]) if isinstance(original.get("metadata"), dict) else {}
+        prior_changed_files = _prior_changed_files(conn, config, original, tasks_by_id)
+        prior_attempts = _task_attempts(conn, original, tasks_by_id)
+        verification_only = _needs_verification_continuation(original, prior_changed_files, prior_attempts)
+        retry_policy = (review.get("retry_policies") or {}).get(str(task_id), {})
+        retry_mode = retry_policy.get("mode")
+        if retry_mode == "implementation_repair":
+            # A classifier-selected implementation repair is an explicit
+            # override of the generic "changed files need verification"
+            # heuristic. The worker must get another opportunity to edit the
+            # broken implementation before a validation-only continuation.
+            verification_only = False
+            metadata["verification_only"] = False
+            metadata["implementation_pressure"] = True
+            estimated_writes = metadata.get("estimated_writes", 1)
+            if not isinstance(estimated_writes, int) or isinstance(estimated_writes, bool) or estimated_writes <= 0:
+                estimated_writes = 1
+            metadata["estimated_writes"] = estimated_writes
+            metadata["task_intent"] = task_intent_metadata(
+                task_kind="implementation",
+                deliverable_types=["code_change"],
+                estimated_writes=estimated_writes,
+                requires_code_change=True,
+                allows_no_change=False,
+                requires_discovery=False,
+                scope_kind="implementation_slice",
+            )
+            if metadata.get("repair_task_for_worker_team_task_id"):
+                # Keep one stable repair task per failing slice. Resetting it
+                # preserves the audit lineage without appending descendants.
+                team_repo.reset_worker_team_task_for_retry(conn, worker_team_task_id=task_id)
+                reused_task_ids.append(task_id)
+                record_event(
+                    conn,
+                    config,
+                    actor=actor,
+                    event_type="worker_team.repair_task.reused",
+                    target_type="worker_team_task",
+                    target_id=task_id,
+                    metadata={"retry_mode": retry_mode, "repair_failure": metadata.get("repair_failure")},
+                )
+                continue
+        elif retry_mode == "validation_only":
+            verification_only = True
         prior_max_read_file_requests = metadata.get("max_read_file_requests")
         if not isinstance(prior_max_read_file_requests, int) or isinstance(prior_max_read_file_requests, bool):
             prior_max_read_file_requests = MAX_WORKER_READ_FILE_REQUESTS
-        metadata.update(
-            {
-                "continued_from_worker_team_task_id": task_id,
-                "continuation_reason": review.get("reason"),
-                "estimated_writes": metadata.get("estimated_writes", 0),
-                "max_read_file_requests": max(
-                    prior_max_read_file_requests,
-                    MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS,
+        metadata.update({
+            "continued_from_worker_team_task_id": task_id,
+            "continuation_reason": review.get("reason"),
+            "retry_policy": retry_policy,
+            "retry_mode": retry_mode,
+            "estimated_writes": 0 if verification_only else metadata.get("estimated_writes", 0),
+            "max_read_file_requests": max(
+                prior_max_read_file_requests,
+                MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS,
+            ),
+        })
+        if prior_changed_files:
+            metadata["prior_changed_files"] = prior_changed_files
+        if verification_only:
+            metadata.update({
+                "verification_only": True,
+                "implementation_pressure": False,
+                "prior_changed_files": prior_changed_files,
+                "task_intent": task_intent_metadata(
+                    task_kind="verification",
+                    deliverable_types=["analysis_report"],
+                    estimated_writes=0,
+                    requires_code_change=False,
+                    allows_no_change=True,
+                    requires_discovery=False,
+                    scope_kind="verification_slice",
                 ),
-            }
-        )
+            })
         title = _continuation_title(str(original["title"]), used_titles)
         used_titles.add(title)
+        goal = str(original["goal"])
+        acceptance_criteria = list(original["acceptance_criteria"])
+        test_expectations = list(original["test_expectations"])
+        if retry_mode == "implementation_repair":
+            failure_summary = str(original.get("blocker") or retry_policy.get("reason") or "implementation failure")
+            failure_summary = " ".join(failure_summary.split())[:1000]
+            goal = (
+                "Repair the implementation failure in this slice. Apply the smallest code change that fixes the "
+                "recorded failure; do not only rerun validation. Failure evidence: "
+                f"{failure_summary}"
+            )
+            acceptance_criteria = [
+                "Implement the smallest code change that fixes the recorded failure.",
+                "Run focused validation for the repaired code path.",
+                "Report the changed files and the validation result.",
+            ]
+            test_expectations = test_expectations or [
+                "Run the narrowest relevant test command after implementing the repair."
+            ]
+            metadata["repair_failure"] = failure_summary
+            metadata["repair_task_for_worker_team_task_id"] = task_id
+        elif verification_only:
+            goal = (
+                "Verify the existing changes from the previous attempt without editing files again. "
+                f"Previously changed files: {', '.join(prior_changed_files)}. "
+                "Run the narrowest relevant checks and report concrete evidence."
+            )
+            acceptance_criteria = [
+                "Do not modify files unless a verification failure proves the prior change is incomplete.",
+                f"Verify the recorded changes in: {', '.join(prior_changed_files)}.",
+                "Submit an analysis_report with the commands run, results, and any remaining blocker.",
+            ]
+            test_expectations = test_expectations or [
+                "Run the focused test or validation command for the previously changed files."
+            ]
         specs.append(
             WorkerTeamTaskSpec(
                 title=title,
-                goal=str(original["goal"]),
+                goal=goal,
                 owned_paths=list(original["owned_paths"]),
-                acceptance_criteria=list(original["acceptance_criteria"]),
-                test_expectations=list(original["test_expectations"]),
+                acceptance_criteria=acceptance_criteria,
+                test_expectations=test_expectations,
                 dependencies=list(original["dependencies"]),
                 assigned_role=str(original["assigned_role"]),
                 metadata=metadata,
@@ -664,7 +805,114 @@ def _continue_worker_team_tasks(
             blocker="continued by same-slice worker-team parent review",
             completed_at=timestamp,
         )
-    return append_worker_team_tasks(conn, config, worker_team_id=worker_team_id, specs=specs, actor=actor)
+    appended_task_ids = append_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=worker_team_id,
+        specs=specs,
+        actor=actor,
+    ) if specs else []
+    return reused_task_ids + appended_task_ids
+
+
+def _prior_changed_files(
+    conn: DatabaseConnection,
+    config: Config,
+    task: dict[str, Any],
+    tasks_by_id: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Collect changed-file evidence across the complete continuation lineage."""
+    changed_files: set[str] = set()
+    for lineage_task in _task_lineage(task, tasks_by_id):
+        metadata = lineage_task.get("metadata") if isinstance(lineage_task.get("metadata"), dict) else {}
+        values = metadata.get("prior_changed_files") if isinstance(metadata, dict) else []
+        if isinstance(values, list):
+            changed_files.update(str(path) for path in values if str(path).strip())
+        subloop_id = lineage_task.get("worker_subloop_id")
+        if subloop_id:
+            for attempt in list_worker_attempts(conn, str(subloop_id)):
+                attempt_metadata = attempt.get("metadata") if isinstance(attempt.get("metadata"), dict) else {}
+                attempt_files = attempt_metadata.get("changed_files") if isinstance(attempt_metadata, dict) else []
+                if isinstance(attempt_files, list):
+                    changed_files.update(str(path) for path in attempt_files if str(path).strip())
+        result_ref = lineage_task.get("result_ref")
+        if result_ref:
+            artifact = execution_repo.get_artifact(conn, str(result_ref))
+            if artifact is not None:
+                try:
+                    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+                except (OSError, json.JSONDecodeError):
+                    payload = {}
+                result_files = payload.get("changed_files") if isinstance(payload, dict) else []
+                if isinstance(result_files, list):
+                    changed_files.update(str(path) for path in result_files if str(path).strip())
+    return sorted(changed_files)
+
+
+def _task_attempts(
+    conn: DatabaseConnection,
+    task: dict[str, Any],
+    tasks_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    attempts: list[dict[str, Any]] = []
+    for lineage_task in _task_lineage(task, tasks_by_id):
+        subloop_id = lineage_task.get("worker_subloop_id")
+        if subloop_id:
+            attempts.extend(list_worker_attempts(conn, str(subloop_id)))
+    return attempts
+
+
+def _task_lineage(task: dict[str, Any], tasks_by_id: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    lineage: list[dict[str, Any]] = []
+    current = task
+    seen: set[str] = set()
+    while current:
+        current_id = str(current.get("id"))
+        if current_id in seen:
+            break
+        seen.add(current_id)
+        lineage.append(current)
+        metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+        parent_id = metadata.get("continued_from_worker_team_task_id")
+        current = tasks_by_id.get(str(parent_id)) if parent_id else None
+    return lineage
+
+
+def _needs_verification_continuation(
+    task: dict[str, Any],
+    prior_changed_files: list[str],
+    attempts: list[dict[str, Any]],
+) -> bool:
+    """Retry verification when implementation evidence exists but acceptance did not."""
+    if not prior_changed_files:
+        return False
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    intent = metadata.get("task_intent") if isinstance(metadata.get("task_intent"), dict) else {}
+    deliverables = intent.get("deliverable_types", []) if isinstance(intent, dict) else []
+    implementation_intent = bool(metadata.get("verification_only")) or bool(intent.get("requires_code_change")) or str(intent.get("task_kind") or "").lower() in {
+        "implementation",
+        "refactor",
+        "bugfix",
+        "docs_change",
+        "test_change",
+        "tooling_change",
+    }
+    if not implementation_intent and not {"code_change", "test_change", "docs_change", "tooling_change"}.intersection(
+        str(item).lower() for item in deliverables
+    ):
+        return False
+    latest_critique = str(task.get("blocker") or "")
+    for attempt in attempts:
+        latest_critique = str(attempt.get("critique") or latest_critique)
+    text = latest_critique.lower()
+    return any(marker in text for marker in (
+        "test",
+        "verification",
+        "evidence",
+        "validation",
+        "result_contract",
+        "changed_files",
+    ))
 
 
 def _continuation_title(base_title: str, used_titles: set[str]) -> str:
@@ -677,7 +925,7 @@ def _continuation_title(base_title: str, used_titles: set[str]) -> str:
 
 
 def _record_parent_review_decision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -694,6 +942,7 @@ def _record_parent_review_decision(
     applied = {
         "decision": decision,
         "review": review,
+        "policy_outcome": review.get("policy_outcome"),
         "retry_internal_task_ids": retry_internal_task_ids or [],
         "applied_at": now(),
         "actor": actor,
@@ -717,13 +966,14 @@ def _record_parent_review_decision(
         metadata={
             "decision": decision,
             "recommended_action": review.get("recommended_action"),
+            "policy_outcome": review.get("policy_outcome"),
             "retry_internal_task_ids": retry_internal_task_ids or [],
         },
     )
 
 
 def ensure_parent_task_needs_review_after_team_acceptance(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -747,7 +997,7 @@ def ensure_parent_task_needs_review_after_team_acceptance(
 
 
 def _record_pending_replan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_team_id: str,
     retry_internal_task_ids: list[str],
@@ -772,7 +1022,7 @@ def _record_pending_replan(
 
 
 def _clear_pending_replan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_team_id: str,
     replan_status: str,

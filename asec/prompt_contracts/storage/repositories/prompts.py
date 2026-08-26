@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.prompts import INSERT_PROMPT_DEFINITION, LIST_PROMPT_DEFINITIONS, SELECT_PROMPT_DEFINITION_BY_SOURCE_VERSION
 
 
-def get_prompt_definition(conn: Any, *, source_path: str, version: str) -> Any | None:
+def get_prompt_definition(conn: DatabaseConnection, *, source_path: str, version: str) -> Any | None:
     return conn.execute(SELECT_PROMPT_DEFINITION_BY_SOURCE_VERSION, (source_path, version)).fetchone()
 
 
 def insert_prompt_definition(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     prompt_id: str,
     role: str,
@@ -26,5 +28,5 @@ def insert_prompt_definition(
     )
 
 
-def list_prompt_definitions(conn: Any) -> list[Any]:
+def list_prompt_definitions(conn: DatabaseConnection) -> list[Any]:
     return list(conn.execute(LIST_PROMPT_DEFINITIONS).fetchall())

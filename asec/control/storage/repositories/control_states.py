@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -19,12 +21,12 @@ from ..sql.control_states import (
 )
 
 
-def get_task_capability_context(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def get_task_capability_context(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TASK_CAPABILITY_CONTEXT, (task_id,)).fetchone()
 
 
 def list_capability_statuses(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str,
     required_capabilities: list[str],
@@ -36,31 +38,31 @@ def list_capability_statuses(
     return list(conn.execute(query, (project_id, *required_capabilities)).fetchall())
 
 
-def list_capability_waivers(conn: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
+def list_capability_waivers(conn: DatabaseConnection, task_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_CAPABILITY_WAIVERS_FOR_TASK, (task_id,)).fetchall())
 
 
-def has_approved_review(conn: sqlite3.Connection, task_id: str) -> bool:
+def has_approved_review(conn: DatabaseConnection, task_id: str) -> bool:
     return conn.execute(SELECT_APPROVED_REVIEW_FOR_TASK, (task_id,)).fetchone() is not None
 
 
-def get_task_test_expectations(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def get_task_test_expectations(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TASK_TEST_EXPECTATIONS, (task_id,)).fetchone()
 
 
-def list_passed_test_command_arguments(conn: sqlite3.Connection, task_id: str) -> list[sqlite3.Row]:
+def list_passed_test_command_arguments(conn: DatabaseConnection, task_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_PASSED_TEST_COMMAND_ARGUMENTS, (task_id,)).fetchall())
 
 
-def get_task_execution_context(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def get_task_execution_context(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TASK_EXECUTION_CONTEXT, (task_id,)).fetchone()
 
 
-def get_sprint_plan_for_dispatch(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlite3.Row | None:
+def get_sprint_plan_for_dispatch(conn: DatabaseConnection, sprint_plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_SPRINT_PLAN_FOR_DISPATCH, (sprint_plan_id,)).fetchone()
 
 
-def get_latest_sprint_approval_id(conn: sqlite3.Connection, sprint_plan_id: str) -> str | None:
+def get_latest_sprint_approval_id(conn: DatabaseConnection, sprint_plan_id: str) -> str | None:
     row = conn.execute(SELECT_LATEST_SPRINT_APPROVAL, (sprint_plan_id,)).fetchone()
     if row is None:
         return None
@@ -68,7 +70,7 @@ def get_latest_sprint_approval_id(conn: sqlite3.Connection, sprint_plan_id: str)
 
 
 def get_promoted_sprint_task_candidate_id(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     sprint_plan_id: str,
     task_id: str,
@@ -79,7 +81,7 @@ def get_promoted_sprint_task_candidate_id(
     return row["id"]
 
 
-def get_task_status(conn: sqlite3.Connection, task_id: str) -> str | None:
+def get_task_status(conn: DatabaseConnection, task_id: str) -> str | None:
     row = conn.execute(SELECT_TASK_STATUS, (task_id,)).fetchone()
     if row is None:
         return None
@@ -87,7 +89,7 @@ def get_task_status(conn: sqlite3.Connection, task_id: str) -> str | None:
 
 
 def update_task_status(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     task_id: str,
     status: str,

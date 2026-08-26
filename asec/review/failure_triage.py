@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -7,6 +9,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now, write_artifact
 from ..monitoring.audit import record_event
+from ..policies import failure_report_policy_outcome
 from ..runtime.config import Config
 from ..runtime.constants import PHASE7_FAILURE_CLASSES, PHASE7_FAILURE_SEVERITIES
 from ..runtime.constants import PHASE7_FAILURE_SOURCE_TYPES, PHASE7_RECOMMENDED_ACTIONS
@@ -18,7 +21,7 @@ from ..worker.storage.repositories.workers import get_worker_run
 
 
 def create_failure_reports_for_merge_readiness(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     merge_readiness_check_id: str,
@@ -41,7 +44,7 @@ def create_failure_reports_for_merge_readiness(
 
 
 def create_failure_report(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     report: FailureReportCreate,
     *,
@@ -68,6 +71,12 @@ def create_failure_report(
         "operator_attention_required": report.operator_attention_required,
         "metadata": report.metadata,
         "status": report.status,
+        "policy_outcome": failure_report_policy_outcome(
+            recommended_action=report.recommended_action,
+            severity=report.severity,
+            status=report.status,
+            reason=report.summary,
+        ).to_dict(),
         "created_at": timestamp,
     }
     report_ref = write_artifact(
@@ -116,12 +125,18 @@ def create_failure_report(
             "severity": report.severity,
             "recommended_action": report.recommended_action,
             "report_ref": report_ref,
+            "policy_outcome": failure_report_policy_outcome(
+                recommended_action=report.recommended_action,
+                severity=report.severity,
+                status=report.status,
+                reason=report.summary,
+            ).to_dict(),
         },
     )
     return report_id
 
 
-def get_failure_report(conn: sqlite3.Connection, report_id: str) -> dict[str, Any]:
+def get_failure_report(conn: DatabaseConnection, report_id: str) -> dict[str, Any]:
     row = failure_report_repo.get_failure_report(conn, report_id)
     if row is None:
         raise ValueError(f"failure report not found: {report_id}")
@@ -129,7 +144,7 @@ def get_failure_report(conn: sqlite3.Connection, report_id: str) -> dict[str, An
 
 
 def list_failure_reports(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -277,7 +292,7 @@ def _reports_for_merge_readiness_check(check: sqlite3.Row) -> list[FailureReport
 
 
 def _existing_report_for_check(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     merge_readiness_check_id: str,
     failure_class: str,
     source_type: str,
@@ -301,7 +316,7 @@ def _validate_report_values(report: FailureReportCreate) -> None:
         raise ValueError(f"invalid recommended action: {report.recommended_action}")
 
 
-def _validate_report_links(conn: sqlite3.Connection, report: FailureReportCreate) -> None:
+def _validate_report_links(conn: DatabaseConnection, report: FailureReportCreate) -> None:
     task = get_task(conn, report.task_id)
     if task is None:
         raise ValueError(f"task not found: {report.task_id}")
@@ -326,6 +341,10 @@ def _validate_report_links(conn: sqlite3.Connection, report: FailureReportCreate
 
 
 def _failure_report_dict(row: sqlite3.Row) -> dict[str, Any]:
+    recommended_action = row["recommended_action"]
+    severity = row["severity"]
+    status = row["status"]
+    summary = row["summary"]
     return {
         "id": row["id"],
         "project_id": row["project_id"],
@@ -334,14 +353,20 @@ def _failure_report_dict(row: sqlite3.Row) -> dict[str, Any]:
         "merge_readiness_check_id": row["merge_readiness_check_id"],
         "source_type": row["source_type"],
         "failure_class": row["failure_class"],
-        "severity": row["severity"],
-        "summary": row["summary"],
+        "severity": severity,
+        "summary": summary,
         "root_cause": row["root_cause"],
         "evidence_refs": json.loads(row["evidence_refs"]),
-        "recommended_action": row["recommended_action"],
+        "recommended_action": recommended_action,
         "operator_attention_required": json.loads(row["operator_attention_required"]),
         "metadata": json.loads(row["metadata"]),
-        "status": row["status"],
+        "status": status,
         "report_ref": row["report_ref"],
         "created_at": row["created_at"],
+        "policy_outcome": failure_report_policy_outcome(
+            recommended_action=recommended_action,
+            severity=severity,
+            status=status,
+            reason=summary,
+        ).to_dict(),
     }

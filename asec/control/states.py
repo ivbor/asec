@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -24,11 +26,11 @@ TASK_TRANSITIONS = {
 }
 
 
-def task_has_missing_capabilities(conn: sqlite3.Connection, task_id: str) -> bool:
+def task_has_missing_capabilities(conn: DatabaseConnection, task_id: str) -> bool:
     return bool(task_missing_capabilities(conn, task_id))
 
 
-def task_missing_capabilities(conn: sqlite3.Connection, task_id: str) -> list[str]:
+def task_missing_capabilities(conn: DatabaseConnection, task_id: str) -> list[str]:
     task = state_repo.get_task_capability_context(conn, task_id)
     if task is None:
         raise ValueError(f"task not found: {task_id}")
@@ -40,7 +42,7 @@ def task_missing_capabilities(conn: sqlite3.Connection, task_id: str) -> list[st
     return sorted(name for name in required if name not in available)
 
 
-def task_missing_capabilities_without_waiver(conn: sqlite3.Connection, task_id: str) -> list[str]:
+def task_missing_capabilities_without_waiver(conn: DatabaseConnection, task_id: str) -> list[str]:
     return [
         capability
         for capability in task_missing_capabilities(conn, task_id)
@@ -48,7 +50,7 @@ def task_missing_capabilities_without_waiver(conn: sqlite3.Connection, task_id: 
     ]
 
 
-def _has_execution_capability_waiver(conn: sqlite3.Connection, task_id: str, capability: str) -> bool:
+def _has_execution_capability_waiver(conn: DatabaseConnection, task_id: str, capability: str) -> bool:
     rows = state_repo.list_capability_waivers(conn, task_id)
     for row in rows:
         if not row["reason"] or not row["reason"].strip():
@@ -61,11 +63,11 @@ def _has_execution_capability_waiver(conn: sqlite3.Connection, task_id: str, cap
     return False
 
 
-def task_has_approval(conn: sqlite3.Connection, task_id: str) -> bool:
+def task_has_approval(conn: DatabaseConnection, task_id: str) -> bool:
     return state_repo.has_approved_review(conn, task_id)
 
 
-def task_has_required_test_evidence(conn: sqlite3.Connection, task_id: str) -> bool:
+def task_has_required_test_evidence(conn: DatabaseConnection, task_id: str) -> bool:
     task = state_repo.get_task_test_expectations(conn, task_id)
     if task is None:
         raise ValueError(f"task not found: {task_id}")
@@ -82,7 +84,7 @@ def task_has_required_test_evidence(conn: sqlite3.Connection, task_id: str) -> b
     return all(any(expectation in command for command in passed_commands) for expectation in expectations)
 
 
-def validate_worker_dispatch_readiness(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
+def validate_worker_dispatch_readiness(conn: DatabaseConnection, task_id: str) -> dict[str, Any]:
     return _validate_task_execution_context(
         conn,
         task_id,
@@ -92,7 +94,7 @@ def validate_worker_dispatch_readiness(conn: sqlite3.Connection, task_id: str) -
 
 
 def validate_task_tool_execution_readiness(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     task_id: str,
     *,
     allowed_statuses: set[str] | None = None,
@@ -107,7 +109,7 @@ def validate_task_tool_execution_readiness(
 
 
 def _validate_task_execution_context(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     task_id: str,
     *,
     allowed_statuses: set[str],
@@ -161,7 +163,7 @@ def _validate_task_execution_context(
 
 
 def transition_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,

@@ -5,6 +5,7 @@ import sqlite3
 from typing import Any
 
 from asec.planning.team_plan_specs import EngineeringTeamPackageSpec
+from asec.worker.task_intent import task_intent_metadata
 from asec.worker.team_specs import (
     DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
     DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
@@ -178,6 +179,16 @@ def parse_team_plan(
                     "estimated_worker_slices": estimated_worker_slices,
                     "max_estimated_reads_per_worker": max_reads,
                     "max_estimated_writes_per_worker": max_writes,
+                    "implementation_pressure": max_writes > 0,
+                    "task_intent": task_intent_metadata(
+                        task_kind="implementation" if max_writes > 0 else "analysis",
+                        deliverable_types=[],
+                        estimated_writes=max_writes,
+                        requires_code_change=max_writes > 0,
+                        allows_no_change=False,
+                        requires_discovery=True,
+                        scope_kind="implementation_slice" if max_writes > 0 else "analysis_slice",
+                    ),
                     "split_reason": split_reason,
                     "integration_notes": integration_notes,
                     "coordination_risks": coordination_risks,

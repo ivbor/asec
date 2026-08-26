@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import asyncio
 import sqlite3
 
@@ -15,7 +17,7 @@ from asec.worker.worker_dispatcher import (
 from .common import append_actions, state_actor, state_config, state_project_id
 
 
-def dispatch_workers_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def dispatch_workers_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     config = state_config(state)
     client_factory = state.get("client_factory")
     team_lead_client_factory = state.get("team_lead_client_factory")

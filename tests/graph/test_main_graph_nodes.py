@@ -6,6 +6,7 @@ from pathlib import Path
 from asec.graph import run_graph
 from asec.graph.main.edges import MAIN_TICK_EDGES
 from asec.graph.main import build_main_tick_graph, run_main_tick
+from asec.graph.main.review_actions import _deterministic_triage_review, _deterministic_worker_review
 from asec.control.tasks import get_task
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.control.capability_reports import list_capability_check_reports
@@ -23,6 +24,7 @@ from asec.planning.team_boundaries import list_team_boundaries
 from asec.planning.team_boundaries import create_team_boundary
 from asec.tracing import list_trace_events
 from asec.worker.team_specs import WorkerTeamTaskSpec
+from asec.worker.task_intent import task_intent_metadata
 from asec.worker.worker_teams import (
     complete_worker_team,
     complete_worker_team_task,
@@ -35,6 +37,65 @@ from asec.worker.worker_teams import (
 from tests.planning.test_architecture import approve_project_requirements, make_project, package_create
 from tests.planning.test_architecture_versions import make_approved_package_for_project
 from tests.integration.test_main_tick import _planned_task
+
+
+def test_deterministic_triage_review_requests_retry_for_model_timeout():
+    review = _deterministic_triage_review(
+        "worker-run-timeout",
+        {
+            "recommended_action": "retry_model_invocation",
+            "reason": "model invocation timed out before producing a worker result",
+            "policy_outcome": {
+                "kind": "retryable_block",
+                "owner": "worker_team",
+                "retryable": True,
+            },
+        },
+    )
+
+    assert review.verdict == "request_changes"
+    assert review.required_changes == [
+        "Retry the worker-team subloop with the bounded model timeout; preserve the task scope and submit evidence"
+    ]
+    assert review.policy_outcome["kind"] == "retryable_block"
+
+
+def test_deterministic_worker_review_rejects_false_success_for_implementation_task():
+    review = _deterministic_worker_review(
+        "worker-run-1",
+        {
+            "recommended_action": "implementation_review",
+            "reason": "worker completed a no-change task with acceptance evidence",
+            "policy_outcome": {"kind": "request_changes", "owner": "team_lead", "retryable": True},
+            "repo_regression_benchmarks": {},
+            "related_work_packet": {
+                "subject": {
+                    "metadata": {
+                        "task_intent": task_intent_metadata(
+                            task_kind="implementation",
+                            deliverable_types=["code_change"],
+                            estimated_writes=1,
+                            requires_code_change=True,
+                            allows_no_change=False,
+                            requires_discovery=True,
+                            scope_kind="implementation_slice",
+                        )
+                    },
+                    "result": {
+                        "changed_files": [],
+                        "failures": [],
+                        "test_status": "passed",
+                        "tests_run": ["pytest tests/example.py"],
+                        "acceptance_criteria_coverage": ["claimed done"],
+                    },
+                }
+            },
+        },
+    )
+
+    assert review.verdict == "request_changes"
+    assert any("without recorded code changes" in change for change in review.required_changes)
+    assert any("Product acceptance: false_success" in finding for finding in review.findings)
 
 
 class ArchitectureRuntimeClient:
@@ -180,9 +241,12 @@ def test_main_tick_creates_parent_review_for_completed_worker_team(conn, config)
 
     action = next(action for action in result.actions if action.action_type == "worker_team_review.create")
     assert action.metadata["review"]["recommended_action"] == "retry_some"
+    assert action.metadata["policy_outcome"]["kind"] == "retryable_block"
+    assert action.metadata["policy_outcome"]["owner"] == "worker_team"
     assert action.metadata["review"]["retry_internal_task_ids"] == [team_task_ids[1]]
     apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
     assert apply_action.metadata["decision"] == "retry_some"
+    assert apply_action.metadata["policy_outcome"]["kind"] == "retryable_block"
     team = list_worker_teams(conn, task_id=task_id)[0]
     assert team["status"] == "planning"
     assert "parent_review" not in team["metadata"]
@@ -213,6 +277,7 @@ def test_main_tick_applies_existing_parent_review_for_stale_team_state(conn, con
 
     resume_action = next(action for action in result.actions if action.action_type == "worker_team_review.resume")
     assert resume_action.metadata["review"]["recommended_action"] == "retry_some"
+    assert resume_action.metadata["policy_outcome"]["kind"] == "retryable_block"
     apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
     assert apply_action.metadata["decision"] == "retry_some"
     team = list_worker_teams(conn, task_id=task_id)[0]
@@ -281,6 +346,7 @@ def test_main_tick_applies_parent_review_retry_when_pm_clarification_is_unrelate
 
     create_action = next(action for action in result.actions if action.action_type == "worker_team_review.create")
     assert create_action.metadata["review"]["recommended_action"] == "retry_all"
+    assert create_action.metadata["policy_outcome"]["kind"] == "retryable_block"
     apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
     assert apply_action.status == "done"
     team = list_worker_teams(conn, task_id=task_id)[0]
@@ -346,6 +412,9 @@ def test_main_tick_architecture_council_persists_model_backed_architecture(conn,
         ("engineering_lead", "request_changes")
     ]
     assert [request.metadata["role"] for request in client.requests] == ["software_architect", "engineering_lead"]
+    assert '"project_kind": "implementation"' in client.requests[0].prompt
+    project_repo_path = conn.execute("SELECT repo_path FROM projects WHERE id = ?", (project_id,)).fetchone()["repo_path"]
+    assert client.requests[0].working_directory == project_repo_path
 
     second = run_main_tick(
         conn,
@@ -387,14 +456,21 @@ def test_main_tick_gates_architecture_reentry_after_review_changes(conn, config)
 
     result = run_main_tick(conn, config, project_id=project_id)
 
-    action = next(action for action in result.actions if action.action_type == "architecture_council.skipped")
-    assert action.status == "skipped"
+    action = next(action for action in result.actions if action.action_type == "architecture_council.review_required")
+    assert action.status == "blocked"
     assert action.metadata == {
         "package_id": package_id,
         "reason": "model_review_required",
         "model_invocation_id": None,
-        "required_changes": [],
+        "required_changes": ["Operator must decide whether the package is acceptable."],
         "should_run": False,
+        "available_actions": ["approve_package", "request_architecture_revision"],
+        "review_verdict": "request_changes",
+        "review_findings": ["Clarify retention policy."],
+        "review_required_changes": ["Operator must decide whether the package is acceptable."],
+        "review_risks": [],
+        "recommended_action": "request_architecture_revision",
+        "recommended_reason": "Engineering-lead review requested changes: Operator must decide whether the package is acceptable.",
     }
 
 

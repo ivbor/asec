@@ -38,6 +38,7 @@ UPDATE_WORKER_TEAM_TASK_SUBLOOP = "UPDATE worker_team_tasks SET worker_subloop_i
 SELECT_TASK_PROJECT_BY_ID = "SELECT project_id FROM tasks WHERE id = ?"
 
 SELECT_TASK_STATUS_BY_ID = "SELECT status FROM tasks WHERE id = ?"
+SELECT_TASK_OWNED_PATHS_BY_ID = "SELECT owned_paths FROM tasks WHERE id = ?"
 
 SELECT_RUNNING_TASK_IDS = "SELECT id FROM tasks WHERE {where} ORDER BY updated_at"
 

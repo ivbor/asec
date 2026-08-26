@@ -8,6 +8,8 @@ assignments, and records branch/group trace events around those graph runs.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -793,7 +795,7 @@ def _engineering_team_package_id(team_task: object) -> str | None:
     return str(package_id) if package_id else None
 
 
-def task_project_id(conn: sqlite3.Connection, task_id: str) -> str:
+def task_project_id(conn: DatabaseConnection, task_id: str) -> str:
     row = dispatcher_repo.get_task_project(conn, task_id)
     if row is None:
         raise ValueError(f"task not found: {task_id}")

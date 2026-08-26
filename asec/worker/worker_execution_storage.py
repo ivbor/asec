@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -14,7 +16,7 @@ from .workers import submit_worker_result
 
 
 def attach_model_invocation_ids(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_run_id: str,
     invocation_ids: list[str],
 ) -> None:
@@ -30,7 +32,7 @@ def attach_model_invocation_ids(
 
 
 def record_path_expansion_requests(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -60,15 +62,17 @@ def record_path_expansion_requests(
 
 
 def submit_execution_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
     changed_files: list[str],
+    diff: str | None,
     tool_request_ids: list[str],
     tests_run: list[str],
     test_status: str,
     failures: list[str],
+    failure_records: list[dict[str, Any]],
     acceptance_criteria_coverage: list[str],
     deliverables: list[dict[str, Any]],
     path_expansion_requests: list[dict[str, Any]],
@@ -83,10 +87,12 @@ def submit_execution_result(
         WorkerResultCreate(
             worker_run_id=worker_run_id,
             changed_files=changed_files,
+            diff=diff,
             tool_request_ids=tool_request_ids,
             tests_run=tests_run,
             test_status=test_status,
             failures=failures,
+            failure_records=failure_records,
             acceptance_criteria_coverage=acceptance_criteria_coverage,
             deliverables=deliverables,
             path_expansion_requests=path_expansion_requests,

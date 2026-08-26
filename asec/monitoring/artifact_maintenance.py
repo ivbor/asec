@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -19,7 +21,7 @@ def _missing_artifact_suggested_action(artifact_type: str) -> str:
 
 
 def check_artifacts(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None = None,
@@ -61,7 +63,7 @@ def check_artifacts(
 
 
 def repair_missing_context_bundles(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None = None,

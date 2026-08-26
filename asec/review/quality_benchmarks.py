@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -67,7 +69,7 @@ def external_repo_regression_benchmarks() -> dict[str, Any]:
 
 
 def define_initial_project_quality_benchmarks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -126,7 +128,7 @@ def define_initial_project_quality_benchmarks(
 
 
 def get_project_regression_benchmarks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     project_id: str,
     *,
     config: Config | None = None,

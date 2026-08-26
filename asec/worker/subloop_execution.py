@@ -7,6 +7,8 @@ with critique when requested, and return only when the subloop is terminal.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -29,7 +31,7 @@ from .subloop_reviews import attempt_status_from_execution
 from .worker_execution import execute_worker_task, execute_worker_task_async
 
 def execute_worker_subloop_attempt(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -107,7 +109,7 @@ def execute_worker_subloop_attempt(
 
 
 async def execute_worker_subloop_attempt_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -237,7 +239,7 @@ async def execute_worker_subloop_attempt_async(
 
 
 def run_worker_subloop_until_terminal(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     client: ModelClient,
@@ -357,7 +359,7 @@ def run_worker_subloop_until_terminal(
 
 
 async def run_worker_subloop_until_terminal_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     client: ModelClient | AsyncModelClient,
@@ -477,7 +479,7 @@ async def run_worker_subloop_until_terminal_async(
 
 
 def retry_worker_subloop_attempt(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,
@@ -531,7 +533,7 @@ def retry_worker_subloop_attempt(
 
 
 async def retry_worker_subloop_attempt_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,
@@ -584,7 +586,7 @@ async def retry_worker_subloop_attempt_async(
     )
 
 
-def _resolved_policy_blocker_attempt(conn: sqlite3.Connection, attempt: dict[str, Any]) -> bool:
+def _resolved_policy_blocker_attempt(conn: DatabaseConnection, attempt: dict[str, Any]) -> bool:
     if attempt["status"] != "blocked" or not is_policy_only_attempt(attempt):
         return False
     metadata = attempt.get("metadata") if isinstance(attempt.get("metadata"), dict) else {}
@@ -603,6 +605,6 @@ def _allowlist_request_id(failure: str) -> str | None:
     return failure.split(marker, 1)[1].strip().split()[0].strip(".,;")
 
 
-def _allowlist_request_is_resolved(conn: sqlite3.Connection, request_id: str) -> bool:
+def _allowlist_request_is_resolved(conn: DatabaseConnection, request_id: str) -> bool:
     row = allowlist_repo.get_test_command_allowlist_request(conn, request_id)
     return row is not None and row["status"] in {"approved", "rejected"}

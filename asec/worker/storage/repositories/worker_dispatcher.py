@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.worker_dispatcher import (
@@ -16,6 +18,7 @@ from ..sql.worker_dispatcher import (
     SELECT_SPRINT_WORKER_RUN_BY_ID,
     SELECT_SPRINT_WORKER_RUNS_FILTERED,
     SELECT_TASKS_BY_IDS,
+    SELECT_TASK_OWNED_PATHS_BY_ID,
     SELECT_TASK_PROJECT_BY_ID,
     SELECT_TASK_STATUS_BY_ID,
     SELECT_TERMINAL_WORKER_SUBLOOPS,
@@ -30,32 +33,32 @@ from ..sql.worker_dispatcher import (
 )
 
 
-def get_sprint_worker_run(conn: Any, sprint_worker_run_id: str) -> Any | None:
+def get_sprint_worker_run(conn: DatabaseConnection, sprint_worker_run_id: str) -> Any | None:
     return conn.execute(SELECT_SPRINT_WORKER_RUN_BY_ID, (sprint_worker_run_id,)).fetchone()
 
 
-def list_sprint_worker_runs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_sprint_worker_runs(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_SPRINT_WORKER_RUNS_FILTERED.format(where=where), params).fetchall())
 
 
-def get_async_dispatch_job(conn: Any, job_id: str) -> Any | None:
+def get_async_dispatch_job(conn: DatabaseConnection, job_id: str) -> Any | None:
     return conn.execute(SELECT_ASYNC_DISPATCH_JOB_BY_ID, (job_id,)).fetchone()
 
 
-def list_async_dispatch_jobs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_async_dispatch_jobs(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_ASYNC_DISPATCH_JOBS_FILTERED.format(where=where), params).fetchall())
 
 
-def count_async_dispatch_jobs(conn: Any, *, clauses: list[str], params: list[str]) -> int:
+def count_async_dispatch_jobs(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> int:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     row = conn.execute(COUNT_ASYNC_DISPATCH_JOBS_FILTERED.format(where=where), params).fetchone()
     return int(row["count"] if row is not None else 0)
 
 
 def insert_async_dispatch_job(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     job_id: str,
     project_id: str | None,
@@ -84,12 +87,12 @@ def insert_async_dispatch_job(
     )
 
 
-def mark_async_dispatch_job_started(conn: Any, *, job_id: str, started_at: str, metadata_json: str) -> None:
+def mark_async_dispatch_job_started(conn: DatabaseConnection, *, job_id: str, started_at: str, metadata_json: str) -> None:
     conn.execute(UPDATE_ASYNC_DISPATCH_JOB_STARTED, (started_at, metadata_json, job_id))
 
 
 def mark_async_dispatch_job_completed(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     job_id: str,
     sprint_worker_run_id: str,
@@ -99,12 +102,12 @@ def mark_async_dispatch_job_completed(
     conn.execute(UPDATE_ASYNC_DISPATCH_JOB_COMPLETED, (sprint_worker_run_id, completed_at, metadata_json, job_id))
 
 
-def mark_async_dispatch_job_failed(conn: Any, *, job_id: str, error: str, completed_at: str, metadata_json: str) -> None:
+def mark_async_dispatch_job_failed(conn: DatabaseConnection, *, job_id: str, error: str, completed_at: str, metadata_json: str) -> None:
     conn.execute(UPDATE_ASYNC_DISPATCH_JOB_FAILED, (error, completed_at, metadata_json, job_id))
 
 
 def mark_async_dispatch_job_abandoned(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     job_id: str,
     error: str,
@@ -114,7 +117,7 @@ def mark_async_dispatch_job_abandoned(
     conn.execute(UPDATE_ASYNC_DISPATCH_JOB_ABANDONED, (error, completed_at, metadata_json, job_id))
 
 
-def list_running_task_ids(conn: Any, *, project_id: str | None) -> list[Any]:
+def list_running_task_ids(conn: DatabaseConnection, *, project_id: str | None) -> list[Any]:
     clauses = ["status = 'running'"]
     params: list[str] = []
     if project_id is not None:
@@ -124,7 +127,7 @@ def list_running_task_ids(conn: Any, *, project_id: str | None) -> list[Any]:
 
 
 def list_candidate_tasks(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     task_ids: list[str] | None,
     project_id: str | None,
@@ -133,7 +136,9 @@ def list_candidate_tasks(
     if task_ids:
         placeholders = ",".join("?" for _ in task_ids)
         return list(conn.execute(SELECT_TASKS_BY_IDS.format(placeholders=placeholders), task_ids).fetchall())
-    clauses = ["status = 'ready'"]
+    # Running tasks are candidates only when dispatch_selection confirms that
+    # they have a resumable worker team; ready tasks remain the normal path.
+    clauses = ["status IN ('ready', 'running')"]
     params: list[str] = []
     if project_id is not None:
         clauses.append("project_id = ?")
@@ -144,12 +149,12 @@ def list_candidate_tasks(
     return list(conn.execute(SELECT_CANDIDATE_TASKS.format(where=" AND ".join(clauses)), params).fetchall())
 
 
-def get_sprint_plan_project(conn: Any, sprint_plan_id: str) -> Any | None:
+def get_sprint_plan_project(conn: DatabaseConnection, sprint_plan_id: str) -> Any | None:
     return conn.execute(SELECT_SPRINT_PLAN_PROJECT_BY_ID, (sprint_plan_id,)).fetchone()
 
 
 def insert_sprint_worker_run(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     sprint_worker_run_id: str,
     project_id: str | None,
@@ -179,7 +184,7 @@ def insert_sprint_worker_run(
 
 
 def complete_sprint_worker_run(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     sprint_worker_run_id: str,
     status: str,
@@ -194,41 +199,45 @@ def complete_sprint_worker_run(
     )
 
 
-def get_worker_run_result_ref(conn: Any, worker_run_id: str) -> Any | None:
+def get_worker_run_result_ref(conn: DatabaseConnection, worker_run_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_RUN_RESULT_REF_BY_ID, (worker_run_id,)).fetchone()
 
 
-def list_terminal_worker_subloops(conn: Any) -> list[Any]:
+def list_terminal_worker_subloops(conn: DatabaseConnection) -> list[Any]:
     return list(conn.execute(SELECT_TERMINAL_WORKER_SUBLOOPS).fetchall())
 
 
-def list_running_worker_subloops(conn: Any) -> list[Any]:
+def list_running_worker_subloops(conn: DatabaseConnection) -> list[Any]:
     return list(conn.execute(SELECT_RUNNING_WORKER_SUBLOOPS).fetchall())
 
 
-def attach_worker_subloop_to_team_task(conn: Any, *, worker_team_task_id: str, worker_subloop_id: str) -> None:
+def attach_worker_subloop_to_team_task(conn: DatabaseConnection, *, worker_team_task_id: str, worker_subloop_id: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_TASK_SUBLOOP, (worker_subloop_id, worker_team_task_id))
 
 
-def get_task_project(conn: Any, task_id: str) -> Any | None:
+def get_task_project(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_PROJECT_BY_ID, (task_id,)).fetchone()
 
 
-def get_task_status(conn: Any, task_id: str) -> Any | None:
+def get_task_status(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_STATUS_BY_ID, (task_id,)).fetchone()
 
 
-def set_task_ready(conn: Any, *, task_id: str, updated_at: str) -> None:
+def get_task_owned_paths(conn: DatabaseConnection, task_id: str) -> Any | None:
+    return conn.execute(SELECT_TASK_OWNED_PATHS_BY_ID, (task_id,)).fetchone()
+
+
+def set_task_ready(conn: DatabaseConnection, *, task_id: str, updated_at: str) -> None:
     set_task_status(conn, task_id=task_id, status="ready", updated_at=updated_at)
 
 
-def set_task_status(conn: Any, *, task_id: str, status: str, updated_at: str) -> None:
+def set_task_status(conn: DatabaseConnection, *, task_id: str, status: str, updated_at: str) -> None:
     conn.execute(UPDATE_TASK_STATUS, (status, updated_at, task_id))
 
 
-def get_dependency_task_status(conn: Any, dependency_id: str) -> Any | None:
+def get_dependency_task_status(conn: DatabaseConnection, dependency_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_STATUS_BY_ID, (dependency_id,)).fetchone()
 
 
-def list_worker_path_lock_keys(conn: Any) -> list[Any]:
+def list_worker_path_lock_keys(conn: DatabaseConnection) -> list[Any]:
     return list(conn.execute(SELECT_LOCK_WORKER_PATH_KEYS).fetchall())

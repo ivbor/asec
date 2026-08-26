@@ -122,6 +122,7 @@ def test_worker_result_submission_stores_reviewable_result_package(conn, config)
         WorkerResultCreate(
             worker_run_id=run_id,
             changed_files=["pkg/module.py"],
+            diff="--- pkg/module.py\n+++ pkg/module.py\n@@\n-old\n+new\n",
             tool_request_ids=[tool_request_id],
             tests_run=["pytest tests/test_workers.py"],
             test_status="passed",
@@ -145,6 +146,10 @@ def test_worker_result_submission_stores_reviewable_result_package(conn, config)
     assert payload["task_id"] == task_id
     assert payload["project_id"] == project_id
     assert payload["changed_files"] == ["pkg/module.py"]
+    assert payload["diff_ref"]
+    diff_artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (payload["diff_ref"],)).fetchone()
+    assert diff_artifact["artifact_type"] == "diff"
+    assert read_artifact(config, diff_artifact["content_ref"]).startswith("--- pkg/module.py")
     assert payload["tool_request_ids"] == [tool_request_id]
     assert payload["test_status"] == "passed"
     event = next(event for event in list_events(conn) if event["event_type"] == "worker_result.submitted")
@@ -278,6 +283,12 @@ def test_worker_review_links_engineering_lead_review_to_submitted_worker_run(con
             "task_id": task_id,
             "reviewer_role": "engineering_lead",
             "verdict": "approve",
+            "policy_outcome": {
+                "kind": "accept",
+                "owner": "worker_team",
+                "retryable": False,
+                "reason": "worker review verdict",
+            },
             "findings": ["Implementation evidence is complete"],
             "required_changes": [],
             "tests_reviewed": ["pytest tests/test_workers.py"],
@@ -288,7 +299,9 @@ def test_worker_review_links_engineering_lead_review_to_submitted_worker_run(con
     assert list_worker_reviews(conn, task_id=task_id)[0]["review_id"] == review_id
     event = next(event for event in list_events(conn) if event["event_type"] == "worker_review.created")
     assert event["target_id"] == run_id
-    assert json.loads(event["metadata"])["review_id"] == review_id
+    metadata = json.loads(event["metadata"])
+    assert metadata["review_id"] == review_id
+    assert metadata["policy_outcome"]["kind"] == "accept"
 
 
 def test_worker_review_requires_submitted_result(conn, config):
@@ -365,6 +378,7 @@ def test_operator_can_accept_reviewed_worker_run_with_approve_review(conn, confi
     assert metadata["worker_decision"] == "accept"
     assert metadata["review_id"] == review_id
     assert metadata["review_verdict"] == "approve"
+    assert metadata["review_policy_outcome"]["kind"] == "accept"
     event = next(event for event in list_events(conn) if event["event_type"] == "worker_run.decided")
     assert event["target_id"] == run_id
     assert json.loads(event["metadata"])["approval_id"] == approval_id
@@ -447,12 +461,13 @@ def test_operator_can_request_changes_after_worker_review(conn, config):
     metadata = json.loads(approval["metadata"])
     assert metadata["worker_decision"] == "request_changes"
     assert metadata["review_id"] == review_id
+    assert metadata["review_policy_outcome"]["kind"] == "request_changes"
 
 
 def test_operator_acceptance_requires_approve_review(conn, config):
     _, run_id, _ = reviewed_worker_run(conn, config, verdict="request_changes")
 
-    with pytest.raises(ValueError, match="approve engineering-lead review"):
+    with pytest.raises(ValueError, match="accept worker review policy outcome"):
         decide_worker_run(
             conn,
             config,

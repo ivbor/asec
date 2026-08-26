@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -10,7 +12,7 @@ from asec.control.models import ApprovalCreate
 from .storage.repositories.controls import insert_approval, list_approvals as list_approval_rows
 
 
-def create_approval(conn: sqlite3.Connection, config: Config, approval: ApprovalCreate) -> str:
+def create_approval(conn: DatabaseConnection, config: Config, approval: ApprovalCreate) -> str:
     approval.validate()
     approval_id = str(uuid.uuid4())
     created_at = now()
@@ -53,7 +55,7 @@ def create_approval(conn: sqlite3.Connection, config: Config, approval: Approval
 
 
 def list_approvals(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     target_type: str | None = None,
     target_id: str | None = None,

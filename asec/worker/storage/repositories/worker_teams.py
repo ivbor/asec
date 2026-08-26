@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.worker_teams import (
@@ -28,12 +30,12 @@ from ..sql.worker_teams import (
 )
 
 
-def get_task(conn: Any, task_id: str) -> Any | None:
+def get_task(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_BY_ID, (task_id,)).fetchone()
 
 
 def insert_worker_team(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     team_id: str,
     task_id: str,
@@ -61,22 +63,22 @@ def insert_worker_team(
     )
 
 
-def get_worker_team(conn: Any, worker_team_id: str) -> Any | None:
+def get_worker_team(conn: DatabaseConnection, worker_team_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_BY_ID, (worker_team_id,)).fetchone()
 
 
-def list_worker_teams(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_worker_teams(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_WORKER_TEAMS_FILTERED.format(where=where), params).fetchall())
 
 
-def count_worker_team_tasks(conn: Any, worker_team_id: str) -> int:
+def count_worker_team_tasks(conn: DatabaseConnection, worker_team_id: str) -> int:
     row = conn.execute(SELECT_WORKER_TEAM_TASK_COUNT, (worker_team_id,)).fetchone()
     return int(row["count"])
 
 
 def insert_worker_team_task(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     team_task_id: str,
     worker_team_id: str,
@@ -118,45 +120,45 @@ def insert_worker_team_task(
     )
 
 
-def set_worker_team_status(conn: Any, *, worker_team_id: str, status: str) -> None:
+def set_worker_team_status(conn: DatabaseConnection, *, worker_team_id: str, status: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_STATUS, (status, worker_team_id))
 
 
-def reopen_worker_team(conn: Any, *, worker_team_id: str, status: str) -> None:
+def reopen_worker_team(conn: DatabaseConnection, *, worker_team_id: str, status: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_REOPEN, (status, worker_team_id))
 
 
-def get_worker_team_metadata(conn: Any, worker_team_id: str) -> Any | None:
+def get_worker_team_metadata(conn: DatabaseConnection, worker_team_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_METADATA_BY_ID, (worker_team_id,)).fetchone()
 
 
-def update_worker_team_metadata(conn: Any, *, worker_team_id: str, metadata_json: str) -> None:
+def update_worker_team_metadata(conn: DatabaseConnection, *, worker_team_id: str, metadata_json: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_METADATA, (metadata_json, worker_team_id))
 
 
-def list_worker_team_tasks(conn: Any, *, worker_team_id: str, clauses: list[str], params: list[str]) -> list[Any]:
+def list_worker_team_tasks(conn: DatabaseConnection, *, worker_team_id: str, clauses: list[str], params: list[str]) -> list[Any]:
     return list(conn.execute(SELECT_WORKER_TEAM_TASKS_FILTERED.format(where=" AND ".join(clauses)), params).fetchall())
 
 
-def get_worker_team_task(conn: Any, worker_team_task_id: str) -> Any | None:
+def get_worker_team_task(conn: DatabaseConnection, worker_team_task_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_TASK_BY_ID, (worker_team_task_id,)).fetchone()
 
 
-def list_all_worker_team_tasks(conn: Any, worker_team_id: str) -> list[Any]:
+def list_all_worker_team_tasks(conn: DatabaseConnection, worker_team_id: str) -> list[Any]:
     return list(conn.execute(SELECT_WORKER_TEAM_TASKS_FOR_TEAM, (worker_team_id,)).fetchall())
 
 
-def max_worker_team_task_sequence(conn: Any, worker_team_id: str) -> int:
+def max_worker_team_task_sequence(conn: DatabaseConnection, worker_team_id: str) -> int:
     row = conn.execute(SELECT_WORKER_TEAM_MAX_SEQUENCE, (worker_team_id,)).fetchone()
     return int(row["max_sequence"])
 
 
-def get_worker_team_task_owner(conn: Any, worker_team_task_id: str) -> Any | None:
+def get_worker_team_task_owner(conn: DatabaseConnection, worker_team_task_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_TEAM_TASK_OWNER_BY_ID, (worker_team_task_id,)).fetchone()
 
 
 def complete_worker_team_task(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     worker_team_task_id: str,
     status: str,
@@ -171,28 +173,28 @@ def complete_worker_team_task(
     )
 
 
-def reset_worker_team_task_for_retry(conn: Any, *, worker_team_task_id: str) -> None:
+def reset_worker_team_task_for_retry(conn: DatabaseConnection, *, worker_team_task_id: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_TASK_RETRY_PENDING, (worker_team_task_id,))
 
 
-def skip_worker_team_task_for_replan(conn: Any, *, worker_team_task_id: str, blocker: str, completed_at: str) -> None:
+def skip_worker_team_task_for_replan(conn: DatabaseConnection, *, worker_team_task_id: str, blocker: str, completed_at: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_TASK_SKIPPED_FOR_REPLAN, (blocker, completed_at, worker_team_task_id))
 
 
-def complete_worker_team(conn: Any, *, worker_team_id: str, status: str, completed_at: str) -> None:
+def complete_worker_team(conn: DatabaseConnection, *, worker_team_id: str, status: str, completed_at: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_COMPLETION, (status, completed_at, worker_team_id))
 
 
-def get_worker_subloop_metadata(conn: Any, worker_subloop_id: str) -> Any | None:
+def get_worker_subloop_metadata(conn: DatabaseConnection, worker_subloop_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_SUBLOOP_METADATA_BY_ID, (worker_subloop_id,)).fetchone()
 
 
-def update_worker_subloop_metadata(conn: Any, *, worker_subloop_id: str, metadata_json: str) -> None:
+def update_worker_subloop_metadata(conn: DatabaseConnection, *, worker_subloop_id: str, metadata_json: str) -> None:
     conn.execute(UPDATE_WORKER_SUBLOOP_METADATA, (metadata_json, worker_subloop_id))
 
 
 def set_worker_team_task_started_status(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     worker_team_task_id: str,
     status: str,

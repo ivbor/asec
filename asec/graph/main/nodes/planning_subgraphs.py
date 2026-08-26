@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
+import json
 from typing import Any
 
 from asec.control.projects import list_projects
@@ -9,6 +12,7 @@ from asec.graph.main.results import MainTickActionResult
 from asec.graph.subgraphs.architecture_council import build_architecture_council_graph
 from asec.graph.subgraphs.sprint_planning import build_sprint_planning_graph
 from asec.planning.architecture import list_architecture_packages
+from asec.planning.architecture_reviews import list_architecture_reviews
 from asec.planning.architecture_reentry import decide_architecture_reentry
 from asec.planning.architecture_versions import list_architecture_package_revisions
 from asec.planning.requirements import check_completeness
@@ -18,7 +22,7 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def planning_subgraphs_node(conn: sqlite3.Connection, context: TraceContext, state: GraphState) -> NodeResult:
+def planning_subgraphs_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     actions: list[MainTickActionResult] = []
     for project_id in _target_project_ids(conn, state_project_id(state)):
         if _requirements_approved(conn, project_id):
@@ -27,18 +31,18 @@ def planning_subgraphs_node(conn: sqlite3.Connection, context: TraceContext, sta
     return node_result("planning_subgraphs", actions)
 
 
-def _target_project_ids(conn: sqlite3.Connection, project_id: str | None) -> list[str]:
+def _target_project_ids(conn: DatabaseConnection, project_id: str | None) -> list[str]:
     if project_id is not None:
         return [project_id]
     return [row["id"] for row in list_projects(conn)]
 
 
-def _requirements_approved(conn: sqlite3.Connection, project_id: str) -> bool:
+def _requirements_approved(conn: DatabaseConnection, project_id: str) -> bool:
     return check_completeness(conn, project_id)["approval_status"] == "approved"
 
 
 def _run_ready_project_subgraphs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     context: TraceContext,
     state: GraphState,
     project_id: str,
@@ -75,35 +79,93 @@ def _run_ready_project_subgraphs(
                 summary="Architecture council subgraph reached the approved-requirements handoff.",
                 extra_state={
                     "architecture_reentry_decision": architecture_decision.to_metadata(),
-                    "allow_architecture_reentry_revision": architecture_decision.reason == "model_requested_revision",
+                    "allow_architecture_reentry_revision": architecture_decision.reason
+                    in {"model_requested_revision", "operator_requested_revision"},
                 },
             )
         ]
     if not approved_packages and not _has_architecture_revision(conn, project_id):
+        review_metadata = _latest_architecture_review_metadata(conn, architecture_decision.package_id)
+        recommendation = _architecture_review_recommendation(review_metadata)
         return [
             MainTickActionResult(
-                action_type="architecture_council.skipped",
+                action_type="architecture_council.review_required",
                 target_type="project",
                 target_id=project_id,
-                status="skipped",
-                summary="Architecture council re-entry gate did not require another architecture run.",
-                metadata=architecture_decision.to_metadata(),
+                status="blocked",
+                summary="Architecture package requires operator review before sprint planning can proceed.",
+                metadata={
+                    **architecture_decision.to_metadata(),
+                    "available_actions": ["approve_package", "request_architecture_revision"],
+                    **review_metadata,
+                    **recommendation,
+                },
             )
         ]
 
     return []
 
 
-def _has_architecture_revision(conn: sqlite3.Connection, project_id: str) -> bool:
+def _has_architecture_revision(conn: DatabaseConnection, project_id: str) -> bool:
     return bool(list_architecture_package_revisions(conn, project_id=project_id))
 
 
-def _has_sprint_plan(conn: sqlite3.Connection, project_id: str) -> bool:
+def _has_sprint_plan(conn: DatabaseConnection, project_id: str) -> bool:
     return bool(list_sprint_plans(conn, project_id=project_id))
 
 
+def _latest_architecture_review_metadata(conn: DatabaseConnection, package_id: str | None) -> dict[str, Any]:
+    if package_id is None:
+        return {"review_verdict": None, "review_findings": [], "review_required_changes": [], "review_risks": []}
+    reviews = list_architecture_reviews(conn, package_id)
+    if not reviews:
+        return {"review_verdict": None, "review_findings": [], "review_required_changes": [], "review_risks": []}
+    review = reviews[-1]
+    return {
+        "review_verdict": review["verdict"],
+        "review_findings": _json_list(review["findings"]),
+        "review_required_changes": _json_list(review["required_changes"]),
+        "review_risks": _json_list(review["risks"]),
+    }
+
+
+def _json_list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return []
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _architecture_review_recommendation(metadata: dict[str, Any]) -> dict[str, Any]:
+    verdict = metadata.get("review_verdict")
+    required_changes = [str(change) for change in metadata.get("review_required_changes", []) if str(change).strip()]
+    if verdict == "approve":
+        return {
+            "recommended_action": "approve_package",
+            "recommended_reason": "The latest engineering-lead architecture review approved the package.",
+        }
+    if verdict == "request_changes":
+        reason = "Engineering-lead review requested changes."
+        if required_changes:
+            reason = f"Engineering-lead review requested changes: {' '.join(required_changes)}"
+        return {
+            "recommended_action": "request_architecture_revision",
+            "recommended_reason": reason,
+            "required_changes": required_changes,
+        }
+    return {
+        "recommended_action": "request_architecture_revision",
+        "recommended_reason": "No approving architecture review is recorded; request a revision before sprint planning.",
+    }
+
+
 def _run_subgraph_action(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     context: TraceContext,
     state: GraphState,
     project_id: str,

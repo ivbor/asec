@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -12,7 +14,7 @@ from ..common import planning_node_result
 
 
 def engineering_lead_generates_candidate_tasks_node(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     _context: TraceContext,
     state: GraphState,
 ) -> NodeResult:

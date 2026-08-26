@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -40,7 +42,7 @@ from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def create_empty_codebase_map(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -85,20 +87,20 @@ def create_empty_codebase_map(
     return map_id
 
 
-def get_codebase_map(conn: sqlite3.Connection, map_id: str) -> dict[str, Any]:
+def get_codebase_map(conn: DatabaseConnection, map_id: str) -> dict[str, Any]:
     row = code_intelligence_repo.get_codebase_map(conn, map_id)
     if row is None:
         raise ValueError(f"codebase map not found: {map_id}")
     return codebase_map_dict(row)
 
 
-def list_codebase_maps(conn: sqlite3.Connection, *, project_id: str | None = None) -> list[dict[str, Any]]:
+def list_codebase_maps(conn: DatabaseConnection, *, project_id: str | None = None) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_codebase_maps(conn, project_id=project_id)
     return [codebase_map_dict(row) for row in rows]
 
 
 def scan_codebase_map(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     map_id: str,
     *,
@@ -245,28 +247,28 @@ def scan_codebase_map(
     }
 
 
-def list_code_files(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_code_files(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_code_files(conn, codebase_map_id=codebase_map_id)
     return [code_file_dict(row) for row in rows]
 
 
-def list_code_symbols(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_code_symbols(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_code_symbols(conn, codebase_map_id=codebase_map_id)
     return [code_symbol_dict(row) for row in rows]
 
 
-def list_symbol_descriptions(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_symbol_descriptions(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_symbol_descriptions_with_symbols(conn, codebase_map_id=codebase_map_id)
     return [symbol_description_dict(row) for row in rows]
 
 
-def list_code_dependency_edges(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_code_dependency_edges(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_code_dependency_edges(conn, codebase_map_id=codebase_map_id)
     return [code_dependency_edge_dict(row) for row in rows]
 
 
 def add_code_mapping_rule(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     codebase_map_id: str,
@@ -313,13 +315,13 @@ def add_code_mapping_rule(
     return row["id"]
 
 
-def list_code_mapping_rules(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_code_mapping_rules(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     rows = code_intelligence_repo.list_code_mapping_rules(conn, codebase_map_id=codebase_map_id)
     return [code_mapping_rule_dict(row) for row in rows]
 
 
 def mark_codebase_path_stale(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -374,13 +376,13 @@ def mark_codebase_path_stale(
     return stale_map_ids
 
 
-def _require_codebase_map(conn: sqlite3.Connection, codebase_map_id: str) -> sqlite3.Row:
+def _require_codebase_map(conn: DatabaseConnection, codebase_map_id: str) -> sqlite3.Row:
     row = code_intelligence_repo.get_codebase_map(conn, codebase_map_id)
     if row is None:
         raise ValueError(f"codebase map not found: {codebase_map_id}")
     return row
 
 
-def _require_project(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row:
+def _require_project(conn: DatabaseConnection, project_id: str) -> sqlite3.Row:
     if not project_exists(conn, project_id):
         raise ValueError(f"project not found: {project_id}")

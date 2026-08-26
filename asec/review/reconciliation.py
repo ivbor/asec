@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -7,6 +9,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
+from ..policies import reconciliation_policy_outcome
 from ..runtime.config import Config
 from .failure_triage import get_failure_report
 from asec.planning.models import SprintTaskCandidateCreate
@@ -17,7 +20,7 @@ from ..worker.storage.repositories.workers import get_sprint_plan
 
 
 def create_reconciliation_proposal_from_failure_report(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     failure_report_id: str,
@@ -34,6 +37,27 @@ def create_reconciliation_proposal_from_failure_report(
         raise ValueError("reconciliation sprint plan project must match failure report project")
     existing = reconciliation_repo.get_reconciliation_proposal_by_failure_report(conn, failure_report_id)
     if existing is not None:
+        record_event(
+            conn,
+            config,
+            actor=actor,
+            event_type="reconciliation.proposal_reused",
+            target_type="failure_report",
+            target_id=failure_report_id,
+            metadata={
+                "project_id": report["project_id"],
+                "task_id": report["task_id"],
+                "worker_run_id": report["worker_run_id"],
+                "merge_readiness_check_id": report["merge_readiness_check_id"],
+                "sprint_plan_id": sprint_plan_id,
+                "sprint_task_candidate_id": existing["sprint_task_candidate_id"],
+                "failure_class": report["failure_class"],
+                "policy_outcome": reconciliation_policy_outcome(
+                    action="existing_proposal",
+                    reason="reconciliation proposal already exists; retry after proposal promotion or rejection",
+                ).to_dict(),
+            },
+        )
         return existing["sprint_task_candidate_id"]
     task = get_task(conn, report["task_id"])
     if task is None:
@@ -66,13 +90,17 @@ def create_reconciliation_proposal_from_failure_report(
             "sprint_plan_id": sprint_plan_id,
             "sprint_task_candidate_id": candidate_id,
             "failure_class": report["failure_class"],
+            "policy_outcome": reconciliation_policy_outcome(
+                action="proposal_created",
+                reason="reconciliation proposal created and awaits promotion",
+            ).to_dict(),
         },
     )
     return candidate_id
 
 
 def list_reconciliation_proposals(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     failure_report_id: str | None = None,
     sprint_task_candidate_id: str | None = None,
@@ -93,6 +121,10 @@ def list_reconciliation_proposals(
             "failure_report_id": row["failure_report_id"],
             "sprint_task_candidate_id": row["sprint_task_candidate_id"],
             "created_at": row["created_at"],
+            "policy_outcome": reconciliation_policy_outcome(
+                action="proposal_created",
+                reason="reconciliation proposal exists and awaits promotion",
+            ).to_dict(),
         }
         for row in rows
     ]

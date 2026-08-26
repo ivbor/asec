@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.allowlist import (
@@ -13,7 +15,7 @@ from ..sql.allowlist import (
 
 
 def insert_test_command_allowlist_request(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     request_id: str,
     project_id: str | None,
@@ -49,7 +51,7 @@ def insert_test_command_allowlist_request(
 
 
 def get_approved_test_command_allowlist_entry(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     command_key: str,
     project_id: str | None,
@@ -61,7 +63,7 @@ def get_approved_test_command_allowlist_entry(
 
 
 def get_open_test_command_allowlist_request(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     command_key: str,
     project_id: str | None,
@@ -74,12 +76,12 @@ def get_open_test_command_allowlist_request(
     return conn.execute(query, (command_key, *project_params)).fetchone()
 
 
-def get_test_command_allowlist_request(conn: Any, request_id: str) -> Any | None:
+def get_test_command_allowlist_request(conn: DatabaseConnection, request_id: str) -> Any | None:
     return conn.execute(SELECT_TEST_COMMAND_ALLOWLIST_REQUEST_BY_ID, (request_id,)).fetchone()
 
 
 def list_test_command_allowlist_requests(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     clauses: list[str],
     params: list[str],
@@ -89,7 +91,7 @@ def list_test_command_allowlist_requests(
 
 
 def review_test_command_allowlist_request(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     request_id: str,
     status: str,

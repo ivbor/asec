@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.code_intelligence.storage.repositories.code_intelligence import count_codebase_maps_needing_scan
 from asec.control.storage.repositories.tasks import count_tasks_for_main_tick
 from asec.graph.main.results import MainTickStatus
+from asec.review.product_validation import collect_product_scenario_run
 from asec.review.storage.repositories.code_audits import count_code_audit_triggers
+from asec.runtime.config import Config
 from asec.worker.async_dispatch_jobs import count_async_dispatch_jobs
 from asec.worker.storage.repositories.workers import count_worker_runs_by_status
 
 
 def get_main_tick_status(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
+    config: Config | None = None,
     *,
     project_id: str | None = None,
 ) -> MainTickStatus:
@@ -36,4 +41,7 @@ def get_main_tick_status(
         queued_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="queued"),
         running_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="running"),
         failed_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="failed"),
+        product_validation=(
+            collect_product_scenario_run(conn, config, project_id=project_id).to_dict() if config is not None else None
+        ),
     )

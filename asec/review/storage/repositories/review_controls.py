@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from ..sql.review_controls import (
@@ -15,7 +17,7 @@ from ..sql.review_controls import (
 
 
 def insert_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     review_id: str,
     task_id: str,
@@ -43,12 +45,12 @@ def insert_review(
     )
 
 
-def get_merge_readiness_check(conn: sqlite3.Connection, check_id: str) -> sqlite3.Row | None:
+def get_merge_readiness_check(conn: DatabaseConnection, check_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_MERGE_READINESS_CHECK_BY_ID, (check_id,)).fetchone()
 
 
 def insert_post_merge_validation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     validation_id: str,
     project_id: str,
@@ -86,12 +88,12 @@ def insert_post_merge_validation(
     )
 
 
-def get_post_merge_validation(conn: sqlite3.Connection, validation_id: str) -> sqlite3.Row | None:
+def get_post_merge_validation(conn: DatabaseConnection, validation_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_POST_MERGE_VALIDATION_BY_ID, (validation_id,)).fetchone()
 
 
 def list_post_merge_validations(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     clauses: list[str],
     params: list[str],
@@ -101,7 +103,7 @@ def list_post_merge_validations(
 
 
 def get_project_quality_benchmark_id(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str,
     name: str,
@@ -111,7 +113,7 @@ def get_project_quality_benchmark_id(
 
 
 def insert_project_quality_benchmark(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     benchmark_id: str,
     project_id: str,
@@ -146,7 +148,7 @@ def insert_project_quality_benchmark(
 
 
 def get_project_quality_benchmark(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str,
     name: str,

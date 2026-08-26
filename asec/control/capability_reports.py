@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -13,7 +15,7 @@ from ..worker.storage.repositories.workers import get_sprint_plan
 
 
 def create_capability_check_report(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     report: CapabilityCheckReportCreate,
     *,
@@ -57,7 +59,7 @@ def create_capability_check_report(
     return report_id
 
 
-def get_capability_check_report(conn: sqlite3.Connection, report_id: str) -> sqlite3.Row:
+def get_capability_check_report(conn: DatabaseConnection, report_id: str) -> sqlite3.Row:
     row = capability_report_repo.get_capability_check_report(conn, report_id)
     if row is None:
         raise ValueError(f"capability check report not found: {report_id}")
@@ -65,7 +67,7 @@ def get_capability_check_report(conn: sqlite3.Connection, report_id: str) -> sql
 
 
 def list_capability_check_reports(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     sprint_plan_id: str | None = None,
     project_id: str | None = None,
@@ -81,14 +83,14 @@ def list_capability_check_reports(
     return capability_report_repo.list_capability_check_reports(conn, clauses=clauses, params=params)
 
 
-def _require_sprint_plan(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlite3.Row:
+def _require_sprint_plan(conn: DatabaseConnection, sprint_plan_id: str) -> sqlite3.Row:
     row = get_sprint_plan(conn, sprint_plan_id)
     if row is None:
         raise ValueError(f"sprint plan not found: {sprint_plan_id}")
     return row
 
 
-def _required_capabilities_for_plan(conn: sqlite3.Connection, sprint_plan_id: str) -> set[str]:
+def _required_capabilities_for_plan(conn: DatabaseConnection, sprint_plan_id: str) -> set[str]:
     rows = capability_report_repo.list_required_capabilities_for_plan(conn, sprint_plan_id)
     required: set[str] = set()
     for row in rows:
@@ -96,6 +98,6 @@ def _required_capabilities_for_plan(conn: sqlite3.Connection, sprint_plan_id: st
     return required
 
 
-def _available_capabilities(conn: sqlite3.Connection, project_id: str, required: set[str]) -> set[str]:
+def _available_capabilities(conn: DatabaseConnection, project_id: str, required: set[str]) -> set[str]:
     rows = capability_report_repo.list_available_capabilities(conn, project_id=project_id, required=required)
     return {row["name"] for row in rows}

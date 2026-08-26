@@ -8,6 +8,8 @@ policy used by request creation and result classification.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -31,11 +33,13 @@ from asec.tools.storage.repositories import tools as tool_repo
 
 
 def execute_tool(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     args: dict[str, Any],
     timeout: int,
+    *,
+    target_runtime_required: bool = False,
 ) -> ToolExecutionResult:
     tool_name = request["tool_name"]
     workdir = _resolve_workdir(config, request["working_directory"])
@@ -54,16 +58,25 @@ def execute_tool(
     if tool_name == "git_status":
         return git_status.execute(config, timeout)
     if tool_name == "test_command":
-        return test_command.execute(conn, request, args, workdir, timeout)
+        return test_command.execute(
+            conn,
+            request,
+            args,
+            workdir,
+            timeout,
+            target_runtime_required=target_runtime_required,
+        )
     raise ValueError(f"unsupported tool: {tool_name}")
 
 
 async def execute_tool_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     args: dict[str, Any],
     timeout: int,
+    *,
+    target_runtime_required: bool = False,
 ) -> ToolExecutionResult:
     """Async adapter for tool execution.
 
@@ -79,8 +92,22 @@ async def execute_tool_async(
     if tool_name == "git_status":
         return await git_status.execute_async(config, timeout)
     if tool_name == "test_command":
-        return await test_command.execute_async(conn, request, args, workdir, timeout)
-    return execute_tool(conn, config, request, args, timeout)
+        return await test_command.execute_async(
+            conn,
+            request,
+            args,
+            workdir,
+            timeout,
+            target_runtime_required=target_runtime_required,
+        )
+    return execute_tool(
+        conn,
+        config,
+        request,
+        args,
+        timeout,
+        target_runtime_required=target_runtime_required,
+    )
 
 
 def lock_keys(config: Config, tool_name: str, args: dict[str, Any], working_directory: str) -> list[str]:
@@ -102,6 +129,8 @@ def tool_error_class(exc: Exception) -> str:
     message = str(exc).lower()
     if "owned_paths" in message or "outside project root" in message:
         return "ownership_violation"
+    if "target runtime unavailable" in message:
+        return "dependency_blocked"
     if "not in the configured allowlist" in message:
         return "permission_denied"
     if "not in the phase 0 allowlist" in message or "permission" in message:
@@ -112,7 +141,7 @@ def tool_error_class(exc: Exception) -> str:
 
 
 def mark_written_path_stale(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     path_config: Config,
     request: sqlite3.Row,
@@ -144,7 +173,7 @@ def _resolve_workdir(config: Config, working_directory: str) -> Path:
     return workdir
 
 
-def _task_project_id(conn: sqlite3.Connection, task_id: str | None) -> str | None:
+def _task_project_id(conn: DatabaseConnection, task_id: str | None) -> str | None:
     if task_id is None:
         return None
     row = tool_repo.get_task_project(conn, task_id)

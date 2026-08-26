@@ -15,9 +15,10 @@
 
 ## Drift Control
 
-1. Should the first drift trigger be manual only, or threshold-based from the start?
-2. What counts as a substantial change: accepted worker count, changed files, dependency/schema changes, or all of them?
-3. Should drift review block new work or only create remediation proposals by default?
+1. Is architecture drift a distinct problem for this product, or is it adequately covered by code audits, requirements review, engineering-lead review, and benchmarks?
+2. If it is needed, should the first drift trigger be manual only, or threshold-based from the start?
+3. If it is needed, what counts as a substantial change: accepted worker count, changed files, dependency/schema changes, or all of them?
+4. If it is needed, should drift review block new work or only create remediation proposals by default?
 
 ## Benchmarking
 

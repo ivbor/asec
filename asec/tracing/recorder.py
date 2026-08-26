@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -11,7 +13,7 @@ from asec.monitoring.storage.repositories import monitoring as monitoring_repo
 from .events import TraceEventCreate
 
 
-def record_trace_event(conn: sqlite3.Connection, event: TraceEventCreate) -> str:
+def record_trace_event(conn: DatabaseConnection, event: TraceEventCreate) -> str:
     event.validate()
     event_id = str(uuid.uuid4())
     context = event.context
@@ -44,7 +46,7 @@ def record_trace_event(conn: sqlite3.Connection, event: TraceEventCreate) -> str
     return event_id
 
 
-def get_trace_event(conn: sqlite3.Connection, event_id: str) -> dict[str, Any]:
+def get_trace_event(conn: DatabaseConnection, event_id: str) -> dict[str, Any]:
     row = monitoring_repo.get_trace_event(conn, event_id)
     if row is None:
         raise ValueError(f"trace event not found: {event_id}")
@@ -52,7 +54,7 @@ def get_trace_event(conn: sqlite3.Connection, event_id: str) -> dict[str, Any]:
 
 
 def list_trace_events(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     graph_run_id: str | None = None,
     subgraph_run_id: str | None = None,

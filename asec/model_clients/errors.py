@@ -7,6 +7,7 @@ from typing import Any
 MODEL_ERROR_CLASSES = {
     "none",
     "transport_error",
+    "interrupted",
     "auth_error",
     "rate_limited",
     "timeout",
@@ -23,6 +24,7 @@ MODEL_ERROR_CLASSES = {
 _DEFAULTS = {
     "none": (False, "continue"),
     "transport_error": (True, "retry_same_task"),
+    "interrupted": (True, "retry_same_task"),
     "auth_error": (False, "ask_human"),
     "rate_limited": (True, "retry_same_task"),
     "timeout": (True, "retry_same_task"),
@@ -105,6 +107,8 @@ def classify_model_response(
     text = f"{stderr}\n{content}".lower()
 
     if exit_code != 0:
+        if exit_code == 130:
+            return _classification("interrupted", "model invocation process was interrupted before completion")
         if _contains_any(text, _AUTH_MARKERS):
             return _classification("auth_error", "model invocation failed authentication or authorization")
         if _contains_any(text, _INPUT_TOO_LARGE_MARKERS):

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -13,7 +15,7 @@ from .storage.repositories import review_controls as review_repo
 
 
 def create_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     review: ReviewCreate,
     *,
     config: Config | None = None,

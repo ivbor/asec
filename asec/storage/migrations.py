@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from .migration_steps import async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
-from .migration_steps import quality_review
-from .migration_steps import tools_policy
+from .migration_steps import model_observability, project_context, quality_review
+from .migration_steps import allowlist_paths, tools_policy
 from .migration_steps import worker_runtime
+from .migration_steps import worker_review_policy
 
 
 MigrationHandler = Callable[[Any], None]
@@ -19,7 +22,7 @@ class MigrationStep:
     apply: MigrationHandler
 
 
-def apply_migrations(conn: Any) -> None:
+def apply_migrations(conn: DatabaseConnection) -> None:
     _ensure_schema_migrations_table(conn)
     applied = _applied_migration_ids(conn)
     for step in MIGRATION_STEPS:
@@ -29,7 +32,7 @@ def apply_migrations(conn: Any) -> None:
         _record_migration(conn, step)
 
 
-def _ensure_schema_migrations_table(conn: Any) -> None:
+def _ensure_schema_migrations_table(conn: DatabaseConnection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -41,11 +44,11 @@ def _ensure_schema_migrations_table(conn: Any) -> None:
     )
 
 
-def _applied_migration_ids(conn: Any) -> set[str]:
+def _applied_migration_ids(conn: DatabaseConnection) -> set[str]:
     return {row["id"] for row in conn.execute("SELECT id FROM schema_migrations").fetchall()}
 
 
-def _record_migration(conn: Any, step: MigrationStep) -> None:
+def _record_migration(conn: DatabaseConnection, step: MigrationStep) -> None:
     conn.execute(
         "INSERT INTO schema_migrations (id, description) VALUES (?, ?)",
         (step.id, step.description),
@@ -102,5 +105,35 @@ MIGRATION_STEPS = (
         id="0010_async_dispatch_jobs",
         description="Backfill async dispatch job table.",
         apply=async_dispatch_jobs.apply,
+    ),
+    MigrationStep(
+        id="0011_worker_review_policy_outcome",
+        description="Backfill worker review policy outcome for existing installations.",
+        apply=worker_review_policy.apply,
+    ),
+    MigrationStep(
+        id="0012_project_context_kind",
+        description="Separate implementation projects from product-validation projects.",
+        apply=project_context.apply,
+    ),
+    MigrationStep(
+        id="0013_target_repository_pm_context",
+        description="Scope product-validation PM interview questions to the target repository.",
+        apply=project_context.normalize_product_validation_questions,
+    ),
+    MigrationStep(
+        id="0014_invalidate_stale_validation_questions",
+        description="Invalidate stale repository-directed product-validation PM questions.",
+        apply=project_context.invalidate_stale_validation_questions,
+    ),
+    MigrationStep(
+        id="0015_normalize_allowlist_paths",
+        description="Normalize repository-owned paths in existing test-command allowlist entries.",
+        apply=allowlist_paths.apply,
+    ),
+    MigrationStep(
+        id="0016_model_observability",
+        description="Add durable model invocation duration for execution-cost reporting.",
+        apply=model_observability.apply,
     ),
 )

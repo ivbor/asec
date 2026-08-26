@@ -17,8 +17,8 @@ from ...planning.requirements import (
     update_requirements,
 )
 from ...planning.requirements_history import list_requirements_history
-from ...control.states import transition_task
-from ...control.tasks import create_task, get_task
+from ...control_plane.tasks import transition_task_status
+from ...control.tasks import create_task, get_task, replace_task_owned_paths
 from .context import conn_from_args
 
 
@@ -30,6 +30,11 @@ def register_workflow_commands(sub: argparse._SubParsersAction[argparse.Argument
     project_create.add_argument("--description", required=True)
     project_create.add_argument("--repo-path", default=".")
     project_create.add_argument("--owner", default="operator")
+    project_create.add_argument(
+        "--project-kind",
+        choices=["implementation", "product_validation"],
+        default="implementation",
+    )
     project_create.set_defaults(func=cmd_project_create)
     project_list = project_sub.add_parser("list")
     project_list.set_defaults(func=cmd_project_list)
@@ -53,6 +58,11 @@ def register_workflow_commands(sub: argparse._SubParsersAction[argparse.Argument
     task_transition.add_argument("task_id")
     task_transition.add_argument("status")
     task_transition.set_defaults(func=cmd_task_transition)
+    task_scope = task_sub.add_parser("replace-scope")
+    task_scope.add_argument("task_id")
+    task_scope.add_argument("--owned-path", action="append", required=True)
+    task_scope.add_argument("--actor", default="operator")
+    task_scope.set_defaults(func=cmd_task_replace_scope)
 
     requirements = sub.add_parser("requirements")
     requirements_sub = requirements.add_subparsers()
@@ -95,7 +105,7 @@ def cmd_project_create(args: argparse.Namespace) -> None:
         project_id = create_project(
             conn,
             config,
-            ProjectCreate(args.name, args.description, args.repo_path, args.owner),
+            ProjectCreate(args.name, args.description, args.repo_path, args.owner, args.project_kind),
         )
     print(project_id)
 
@@ -135,8 +145,21 @@ def cmd_task_show(args: argparse.Namespace) -> None:
 def cmd_task_transition(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
-        transition_task(conn, config, task_id=args.task_id, new_status=args.status)
-    print(f"{args.task_id} -> {args.status}")
+        result = transition_task_status(conn, config, task_id=args.task_id, status=args.status)
+    print(f"{result['task_id']} -> {result['to']}")
+
+
+def cmd_task_replace_scope(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn, transaction(conn):
+        replace_task_owned_paths(
+            conn,
+            config,
+            task_id=args.task_id,
+            owned_paths=args.owned_path,
+            actor=args.actor,
+        )
+    print(args.task_id)
 
 
 def cmd_requirements_show(args: argparse.Namespace) -> None:

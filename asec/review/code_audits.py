@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -20,7 +22,7 @@ from ..worker.storage.repositories.workers import get_worker_run
 
 
 def evaluate_code_audit_trigger(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -88,7 +90,7 @@ def evaluate_code_audit_trigger(
     return trigger_id
 
 
-def get_code_audit_trigger(conn: sqlite3.Connection, trigger_id: str) -> dict[str, Any]:
+def get_code_audit_trigger(conn: DatabaseConnection, trigger_id: str) -> dict[str, Any]:
     row = code_audit_repo.get_code_audit_trigger(conn, trigger_id)
     if row is None:
         raise ValueError(f"code audit trigger not found: {trigger_id}")
@@ -96,7 +98,7 @@ def get_code_audit_trigger(conn: sqlite3.Connection, trigger_id: str) -> dict[st
 
 
 def list_code_audit_triggers(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     status: str | None = None,
@@ -114,7 +116,7 @@ def list_code_audit_triggers(
 
 
 def create_code_audit(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     audit: CodeAuditCreate,
     *,
@@ -208,7 +210,7 @@ def create_code_audit(
     return audit_id
 
 
-def get_code_audit(conn: sqlite3.Connection, audit_id: str) -> dict[str, Any]:
+def get_code_audit(conn: DatabaseConnection, audit_id: str) -> dict[str, Any]:
     row = code_audit_repo.get_code_audit(conn, audit_id)
     if row is None:
         raise ValueError(f"code audit not found: {audit_id}")
@@ -216,7 +218,7 @@ def get_code_audit(conn: sqlite3.Connection, audit_id: str) -> dict[str, Any]:
 
 
 def list_code_audits(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     trigger_id: str | None = None,
@@ -234,7 +236,7 @@ def list_code_audits(
 
 
 def create_follow_up_task_candidates_from_code_audit(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     audit_id: str,
@@ -290,11 +292,11 @@ def create_follow_up_task_candidates_from_code_audit(
     return created_ids
 
 
-def _accepted_runs_since_last_trigger(conn: sqlite3.Connection, project_id: str) -> list[sqlite3.Row]:
+def _accepted_runs_since_last_trigger(conn: DatabaseConnection, project_id: str) -> list[sqlite3.Row]:
     return code_audit_repo.list_accepted_worker_runs_since_last_trigger(conn, project_id)
 
 
-def _changed_files_for_run(conn: sqlite3.Connection, config: Config, worker_run: sqlite3.Row) -> list[str]:
+def _changed_files_for_run(conn: DatabaseConnection, config: Config, worker_run: sqlite3.Row) -> list[str]:
     if worker_run["result_ref"] is None:
         return []
     artifact = get_artifact(conn, worker_run["result_ref"])

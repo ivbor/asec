@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 
@@ -13,7 +15,7 @@ from asec.worker.storage.repositories import worker_dispatcher as dispatcher_rep
 
 
 def candidate_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     task_ids: list[str] | None,
     project_id: str | None,
@@ -28,7 +30,7 @@ def candidate_tasks(
 
 
 def dispatch_grouping(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     rows: list[sqlite3.Row],
     *,
     project_id: str | None,
@@ -54,7 +56,7 @@ def dispatch_grouping(
 
 
 def select_dispatchable_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     rows: list[sqlite3.Row],
     *,
     limit: int,
@@ -91,7 +93,7 @@ def select_dispatchable_tasks(
     return selected, skipped
 
 
-def dependency_blocker_for_row(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+def dependency_blocker_for_row(conn: DatabaseConnection, row: sqlite3.Row) -> str | None:
     dependencies = json.loads(row["dependencies"])
     for dependency_id in dependencies:
         if is_lineage_dependency_ref(dependency_id):

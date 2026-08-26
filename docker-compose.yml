@@ -4,6 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile.dev
     working_dir: /workspace
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - .:/workspace
       - ${ASEC_TARGET_REPO:?ASEC_TARGET_REPO must be set to an absolute target repository path}:/target_repo
@@ -16,6 +18,8 @@ services:
       ASEC_LOG_CHANNEL: asec.runtime.logs
       ASEC_LOG_FILE: /workspace/.asec/runtime/server.log
       ASEC_DEV_CONTAINER: "1"
+      ASEC_TARGET_RUNTIME_NETWORK_HOST: host.docker.internal
+      ASEC_TARGET_RUNTIME_POSTGRES_PORT: "15432"
       PATH: /opt/node/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       PYTHONUNBUFFERED: "1"
     depends_on:
@@ -29,6 +33,56 @@ services:
       - sh
       - -lc
       - python -m pip install -e '.[dev,postgres]' && python -m asec server status || true && tail -f /dev/null
+
+  gui:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /workspace
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - .:/workspace
+      - /home/ivbor/.nvm/versions/node/v24.18.0:/opt/node:ro
+      - pip-cache:/root/.cache/pip
+    environment:
+      ASEC_BROKER_URL: redis://broker:6379/0
+      ASEC_DATABASE_URL: postgresql://asec:asec@postgres:5432/asec
+      CODEX_HOME: /workspace/.asec/container-codex-home
+      ASEC_LOG_CHANNEL: asec.runtime.logs
+      ASEC_LOG_FILE: /workspace/.asec/runtime/gui.log
+      ASEC_DEV_CONTAINER: "1"
+      PATH: /opt/node/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      broker:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    command:
+      - sh
+      - -lc
+      - python -m pip install -e '.[dev,postgres]' && python -m asec api serve --host 0.0.0.0 --port 8765
+    profiles:
+      - gui
+
+  target-runtime:
+    build:
+      context: .
+      dockerfile: Dockerfile.target-runtime
+    working_dir: /target_repo/excel_parcer
+    volumes:
+      - ${ASEC_TARGET_REPO:?ASEC_TARGET_REPO must be set to an absolute target repository path}:/target_repo
+      - pip-cache:/root/.cache/pip
+    environment:
+      ASEC_TARGET_RUNTIME: "1"
+      ASEC_TARGET_REPO: /target_repo
+    command:
+      - sh
+      - -lc
+      - python -m venv --clear --copies /target_repo/.asec/runtime/.venv && /target_repo/.asec/runtime/.venv/bin/python -m pip install --no-cache-dir -r /target_repo/excel_parcer/requirements.txt pytest && tail -f /dev/null
+    profiles:
+      - target
 
   broker:
     image: redis:7-alpine

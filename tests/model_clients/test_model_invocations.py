@@ -4,6 +4,7 @@ import pytest
 
 from asec.monitoring.artifacts import read_artifact
 from asec.model_clients.invocations import (
+    backfill_model_invocation_token_usage,
     create_model_invocation_result,
     get_model_invocation_result,
     list_model_invocation_results,
@@ -69,7 +70,12 @@ def test_create_model_invocation_result_writes_metadata_and_artifacts(conn, conf
     assert row["retryable"] == 0
     assert row["resolution_strategy"] == "reformulate_task"
     assert json.loads(row["token_usage"]) == {"completion_tokens": 20, "prompt_tokens": 10}
-    assert json.loads(row["metadata"]) == {"fixture_id": "approved_architecture_to_platform_sprint"}
+    assert json.loads(row["metadata"]) == {
+        "fixture_id": "approved_architecture_to_platform_sprint",
+        "token_usage_source": "provider",
+    }
+
+
     assert row["prompt_ref"]
     assert row["output_ref"]
     assert row["stderr_ref"]
@@ -149,6 +155,34 @@ def test_create_model_invocation_result_records_finished_trace_with_supplied_con
     assert trace_events[0]["project_id"] == "project-1"
     assert trace_events[0]["task_id"] == "task-1"
     assert trace_events[0]["metadata"]["model"] == "fake-model"
+
+
+def test_backfill_model_invocation_token_usage_reads_persisted_artifacts(conn, config):
+    invocation_id = create_model_invocation_result(
+        conn,
+        config,
+        ModelInvocationResultCreate(
+            role="project_manager",
+            exit_code=0,
+            error_class="none",
+            retryable=False,
+            resolution_strategy="continue",
+            prompt={"system": "system", "input": "request"},
+            output={"answer": "done"},
+            metadata={"fixture_id": "backfill"},
+        ),
+    )
+    conn.execute("UPDATE model_invocation_results SET token_usage = NULL WHERE id = ?", (invocation_id,))
+    conn.commit()
+
+    assert backfill_model_invocation_token_usage(conn, config) == {
+        "scanned": 1,
+        "backfilled": 1,
+        "skipped_missing_artifacts": 0,
+    }
+    row = get_model_invocation_result(conn, invocation_id)
+    assert json.loads(row["metadata"])["token_usage_source"] == "estimated_backfill"
+    assert json.loads(row["token_usage"])["total_tokens"] > 0
 
 
 def test_create_model_invocation_result_records_timeout_trace(conn, config):

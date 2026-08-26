@@ -3,6 +3,7 @@ from asec.cli import build_parser
 
 def test_architecture_package_cli_is_registered():
     parser = build_parser()
+    public_list_args = parser.parse_args(["architecture", "package", "list", "--project-id", "project-1"])
     create_args = parser.parse_args(
         [
             "debug",
@@ -36,6 +37,7 @@ def test_architecture_package_cli_is_registered():
     )
 
     assert create_args.func.__name__ == "cmd_architecture_package_create"
+    assert public_list_args.func.__name__ == "cmd_architecture_package_list"
     assert create_args.project_id == "project-1"
     assert create_args.api_boundary == ["CLI to domain modules"]
     assert create_args.security_assumption == ["local supervised execution"]

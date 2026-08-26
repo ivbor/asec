@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from .helpers import column_names, execute_schema_statement, execute_schema_tables, schema_table_statement
@@ -15,12 +17,12 @@ TABLES = [
 ]
 
 
-def apply(conn: sqlite3.Connection) -> None:
+def apply(conn: DatabaseConnection) -> None:
     execute_schema_tables(conn, TABLES)
     migrate_symbol_descriptions_source_quality(conn)
 
 
-def migrate_symbol_descriptions_source_quality(conn: sqlite3.Connection) -> None:
+def migrate_symbol_descriptions_source_quality(conn: DatabaseConnection) -> None:
     columns = column_names(conn, "symbol_descriptions")
     if "confidence" not in columns:
         return

@@ -23,10 +23,12 @@ class WorkerRunCreate:
 class WorkerResultCreate:
     worker_run_id: str
     changed_files: list[str] = field(default_factory=list)
+    diff: str | None = None
     tool_request_ids: list[str] = field(default_factory=list)
     tests_run: list[str] = field(default_factory=list)
     test_status: str = "not_run"
     failures: list[str] = field(default_factory=list)
+    failure_records: list[dict[str, Any]] = field(default_factory=list)
     acceptance_criteria_coverage: list[str] = field(default_factory=list)
     deliverables: list[dict[str, Any]] = field(default_factory=list)
     path_expansion_requests: list[dict[str, Any]] = field(default_factory=list)
@@ -38,6 +40,9 @@ class WorkerResultCreate:
         require_text(self.worker_run_id, "worker_run_id")
         if self.test_status not in {"not_run", "not_applicable", "passed", "failed", "blocked"}:
             raise ValueError("test_status must be not_run, not_applicable, passed, failed, or blocked")
+        for index, failure in enumerate(self.failure_records):
+            if not isinstance(failure, dict):
+                raise ValueError(f"failure_records[{index}] must be an object")
         for index, deliverable in enumerate(self.deliverables):
             if not isinstance(deliverable, dict):
                 raise ValueError(f"deliverables[{index}] must be an object")
@@ -60,11 +65,14 @@ class WorkerReviewCreate:
     tests_reviewed: list[str] = field(default_factory=list)
     architecture_alignment: str | None = None
     reviewer_role: str = "engineering_lead"
+    policy_outcome: dict[str, Any] | None = None
 
     def validate(self) -> "WorkerReviewCreate":
         require_text(self.worker_run_id, "worker_run_id")
         require_text(self.reviewer_role, "reviewer_role")
         require_text(self.verdict, "verdict")
+        if self.policy_outcome is not None and not isinstance(self.policy_outcome, dict):
+            raise ValueError("policy_outcome must be an object")
         return self
 
 

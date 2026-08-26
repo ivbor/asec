@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.tasks import (
@@ -7,17 +9,19 @@ from ..sql.tasks import (
     INSERT_TASK,
     SELECT_PROJECT_BY_ID,
     SELECT_TASK_BY_ID,
+    SELECT_TASK_BY_PROJECT_TITLE_GOAL,
     SELECT_TASK_SPRINT_ID_BY_ID,
     SELECT_TASKS_FOR_MAIN_TICK,
+    UPDATE_TASK_OWNED_PATHS,
 )
 
 
-def project_exists(conn: Any, project_id: str) -> bool:
+def project_exists(conn: DatabaseConnection, project_id: str) -> bool:
     return conn.execute(SELECT_PROJECT_BY_ID, (project_id,)).fetchone() is not None
 
 
 def insert_task(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     task_id: str,
     project_id: str,
@@ -59,11 +63,21 @@ def insert_task(
     )
 
 
-def get_task(conn: Any, task_id: str) -> Any | None:
+def get_task(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_BY_ID, (task_id,)).fetchone()
 
 
-def get_task_sprint_id(conn: Any, task_id: str) -> str | None:
+def update_task_owned_paths(conn: DatabaseConnection, *, task_id: str, owned_paths_json: str, updated_at: str) -> None:
+    cursor = conn.execute(UPDATE_TASK_OWNED_PATHS, (owned_paths_json, updated_at, task_id))
+    if cursor.rowcount != 1:
+        raise ValueError(f"task not found: {task_id}")
+
+
+def find_task_by_project_title_goal(conn: DatabaseConnection, *, project_id: str, title: str, goal: str) -> Any | None:
+    return conn.execute(SELECT_TASK_BY_PROJECT_TITLE_GOAL, (project_id, title, goal)).fetchone()
+
+
+def get_task_sprint_id(conn: DatabaseConnection, task_id: str) -> str | None:
     row = conn.execute(SELECT_TASK_SPRINT_ID_BY_ID, (task_id,)).fetchone()
     if row is None:
         raise ValueError(f"task not found: {task_id}")
@@ -71,7 +85,7 @@ def get_task_sprint_id(conn: Any, task_id: str) -> str | None:
 
 
 def list_tasks_for_main_tick(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     project_id: str | None,
     status: str,
@@ -90,7 +104,7 @@ def list_tasks_for_main_tick(
 
 
 def count_tasks_for_main_tick(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     project_id: str | None,
     status: str,

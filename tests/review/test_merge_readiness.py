@@ -135,6 +135,12 @@ def test_merge_readiness_check_records_worker_review_and_operator_decision(conn,
     assert check["engineering_review_id"] == review_id
     assert check["operator_decision_id"] == approval_id
     assert check["status"] == "pending"
+    assert check["policy_outcome"] == {
+        "kind": "retryable_block",
+        "owner": "engineering_lead",
+        "retryable": True,
+        "reason": "deterministic gate has not run yet",
+    }
     assert check["blocking_reasons"] == ["deterministic gate has not run yet"]
     assert check["checks"] == {"review": "present", "operator_decision": "present"}
     assert check["required_test_evidence"] == ["pytest tests/test_workers.py"]
@@ -147,7 +153,9 @@ def test_merge_readiness_check_records_worker_review_and_operator_decision(conn,
     assert list_merge_readiness_checks(conn, status="pending")[0]["id"] == check_id
     event = next(event for event in list_events(conn) if event["event_type"] == "merge_readiness.created")
     assert event["target_id"] == check_id
-    assert json.loads(event["metadata"])["worker_run_id"] == run_id
+    event_metadata = json.loads(event["metadata"])
+    assert event_metadata["worker_run_id"] == run_id
+    assert event_metadata["policy_outcome"]["kind"] == "retryable_block"
 
 
 def test_merge_readiness_check_rejects_invalid_status(conn, config):
@@ -231,6 +239,12 @@ def test_deterministic_merge_readiness_marks_clean_worker_run_ready(conn, config
 
     check = get_merge_readiness_check(conn, check_id)
     assert check["status"] == "ready"
+    assert check["policy_outcome"] == {
+        "kind": "accept",
+        "owner": "engineering_lead",
+        "retryable": False,
+        "reason": "merge readiness status is ready",
+    }
     assert check["blocking_reasons"] == []
     assert check["checks"] == {
         "conflicts": "passed",
@@ -290,6 +304,8 @@ def test_deterministic_merge_readiness_blocks_missing_required_tests(conn, confi
 
     check = get_merge_readiness_check(conn, check_id)
     assert check["status"] == "blocked"
+    assert check["policy_outcome"]["kind"] == "request_changes"
+    assert check["policy_outcome"]["owner"] == "worker_team"
     assert check["checks"]["test_expectations"] == "blocked"
     assert check["blocking_reasons"] == ["missing required test evidence: pytest --version"]
 
@@ -329,6 +345,8 @@ def test_deterministic_merge_readiness_marks_conflicts_for_reconciliation(conn, 
 
     check = get_merge_readiness_check(conn, check_id)
     assert check["status"] == "needs_reconciliation"
+    assert check["policy_outcome"]["kind"] == "hard_block"
+    assert check["policy_outcome"]["owner"] == "engineering_lead"
     assert check["checks"]["conflicts"] == "needs_reconciliation"
     assert check["conflict_review"] == {"status": "conflicts_detected", "conflict_paths": ["pkg/module.py"]}
 
@@ -386,5 +404,93 @@ def test_deterministic_merge_readiness_blocks_unresolved_tool_failures(conn, con
     assert check["status"] == "blocked"
     assert check["checks"]["tool_failures"] == "blocked"
     assert check["tool_failure_review"]["unresolved_failures"] == [
-        {"tool_request_id": tool_request_id, "reason": "request status validated"}
+        {
+            "tool_request_id": tool_request_id,
+            "reason": "request status validated",
+            "policy_outcome": {
+                "kind": "retryable_block",
+                "owner": "tool_executor",
+                "retryable": True,
+                "reason": "request status validated",
+            },
+        }
+    ]
+
+
+def test_deterministic_merge_readiness_includes_policy_for_failed_tool_result(conn, config):
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
+    tool_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            requesting_agent="worker",
+            tool_name="read_file",
+            arguments={"path": "pkg/missing.py"},
+            working_directory=".",
+            project_id=project_id,
+            task_id=task_id,
+        ),
+        actor="worker",
+    )
+    timestamp = now()
+    conn.execute(
+        "UPDATE tool_requests SET status = ?, started_at = ?, completed_at = ? WHERE id = ?",
+        ("succeeded", timestamp, timestamp, tool_request_id),
+    )
+    conn.execute(
+        """
+        INSERT INTO tool_results
+            (tool_request_id, exit_code, stdout_ref, stderr_ref, result_summary,
+             artifacts, error_class, duration_ms, token_usage)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (tool_request_id, 1, None, None, "file not found", "[]", "file_not_found", 0, None),
+    )
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            changed_files=["pkg/module.py"],
+            tool_request_ids=[tool_request_id],
+            tests_run=["pytest tests/test_workers.py"],
+            test_status="passed",
+            acceptance_criteria_coverage=["worker module is updated"],
+        ),
+        actor="worker",
+    )
+    review_id = create_worker_review(
+        conn,
+        config,
+        WorkerReviewCreate(worker_run_id=run_id, verdict="approve", tests_reviewed=["pytest tests/test_workers.py"]),
+        actor="engineering_lead",
+    )
+    approval_id = decide_worker_run(
+        conn,
+        config,
+        WorkerDecisionCreate(worker_run_id=run_id, decision="accept", actor="operator", reason="accepted"),
+    )
+
+    check_id = create_deterministic_merge_readiness_check(
+        conn,
+        config,
+        worker_run_id=run_id,
+        engineering_review_id=review_id,
+        operator_decision_id=approval_id,
+    )
+
+    check = get_merge_readiness_check(conn, check_id)
+    assert check["status"] == "blocked"
+    assert check["tool_failure_review"]["unresolved_failures"] == [
+        {
+            "tool_request_id": tool_request_id,
+            "reason": "tool result file_not_found exit 1",
+            "policy_outcome": {
+                "kind": "retryable_block",
+                "owner": "tool_executor",
+                "retryable": True,
+                "reason": "file not found",
+            },
+        }
     ]

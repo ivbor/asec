@@ -152,6 +152,7 @@ ARTIFACT_TYPES = {
     "worker_result",
     "code_audit_report",
     "post_merge_validation",
+    "product_validation_report",
 }
 
 PROMPT_STATUSES = {"seed", "draft", "validated", "deprecated"}

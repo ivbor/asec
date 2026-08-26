@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.model_clients.base import ModelClient
@@ -12,7 +14,7 @@ from asec.worker.storage.repositories.path_expansions import list_pending_path_e
 
 
 def review_pending_path_expansions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,

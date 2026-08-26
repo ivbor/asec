@@ -44,13 +44,20 @@ Deliverables:
 4. Consolidation checks for related candidate tasks. Implemented in sprint approval readiness.
 5. Tests that distinguish related tasks from unrelated parallelizable tasks. Implemented.
 
-## V2.3 Architecture Drift Control
+## V2.3 Architecture Drift Decision
 
-Goal: move the planned Phase 8 architecture drift work into V2.
+Status: undecided and not scheduled for implementation. The project should
+first establish whether drift review provides value beyond ordinary code
+review, code audits, requirements review, and benchmarks.
 
-Status: postponed until the system has completed at least 2-5 satisfactory dogfood iterations. A satisfactory iteration must show the current workflow can start from PM or approved task input, decompose work through team leads, execute worker changes, handle local review and retry, persist useful result evidence, and reach an operator-visible acceptance point without manual repair of the control flow.
+Decision input: collect at least 2-5 satisfactory dogfood iterations before
+deciding. A satisfactory iteration must show the current workflow can start
+from PM or approved task input, decompose work through team leads, execute
+worker changes, handle local review and retry, persist useful result evidence,
+and reach an operator-visible acceptance point without manual repair of the
+control flow.
 
-Deliverables:
+If the decision is to proceed, the candidate scope is:
 
 1. Drift review records.
 2. Deterministic evidence bundles from requirements, architecture, ADRs, sprint plans, worker results, code audits, merge readiness, and post-merge validation.
@@ -58,6 +65,9 @@ Deliverables:
 4. Discrete outcomes: `no_drift`, `minor_drift`, `needs_remediation`, `needs_adr_update`, `needs_requirements_review`, `blocked`.
 5. Remediation proposal generation that remains operator-gated.
 6. Replay and integration tests for lifecycle semantic drift.
+
+If the decision is not to proceed, remove this milestone from the active V2
+roadmap and retain only any useful evidence or audit capabilities.
 
 ## V2.4 Project Benchmarks
 
@@ -84,7 +94,7 @@ Deliverables:
 2. Parallel team worker subgraphs grouped under a sprint run.
 3. Collection of task results before sprint-level engineering-lead review.
 4. Failure triage that can retry, reformulate, split, substitute, remove, or ask for integration.
-5. Architecture drift gate after configured sprint intervals or substantial change thresholds.
+5. Architecture drift gate only if V2.3 is explicitly approved after its decision review.
 
 ## V2.6 Worker Team Maturity
 
@@ -98,6 +108,35 @@ Deliverables:
 4. CLI inspection and control for worker teams and internal team tasks.
 5. Blocker consolidation inside the team before escalation to engineering lead or operator.
 
+## V2.7 Local GUI Control Plane
+
+Goal: provide a usable local interface over the existing application services
+so an operator can understand and recover a run without direct database access
+or a large collection of debug commands.
+
+Deliverables:
+
+1. Stabilize local API response and error contracts for graph status, tasks,
+   teams, reviews, blockers, artifacts, traces, and cost statistics.
+2. Add idempotent local control actions for tick, pause, resume, retry, review,
+   safe acceptance, allowlist approval, and blocker recovery.
+3. Add project-scoped filtering, pagination, and stable identifiers for API
+   inspection views.
+4. Build a local GUI on top of the API, without direct SQL, prompt, policy, or
+   graph-transition logic in the interface layer.
+5. Provide views for the main graph, subgraphs, task and team attempts,
+   pending gates, reviews, blockers, execution traces, artifacts, diffs, and
+   cost statistics.
+6. Add browser-level tests for normal execution, blocked work, recovery,
+   review decisions, and restart/reload behavior. Deferred until the local
+   GUI/API surface stabilizes; API and render tests are the current gate.
+7. Package the local API and GUI as a development/demo Docker profile.
+
+Completion criteria: an operator can determine why work is waiting, inspect
+the relevant evidence, and perform an allowed recovery action from the local
+GUI; restart does not create false completion or lose durable work state; and
+the GUI remains an adapter over application services.
+
 ## Out of Scope for V2
 
 1. Fully unsupervised operation.
@@ -105,3 +144,5 @@ Deliverables:
 3. Automatic ADR or requirements rewriting.
 4. Distributed worker fleet management.
 5. Real broker adoption before logs or tasks have a live external consumer.
+6. Remote multi-user deployment, public exposure, production authentication,
+   organization isolation, and horizontally distributed execution.

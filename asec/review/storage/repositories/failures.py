@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.failures import INSERT_FAILURE, SELECT_FAILURE_BY_ID
 
 
 def insert_failure(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     failure_id: str,
     task_id: str,
@@ -36,5 +38,5 @@ def insert_failure(
     )
 
 
-def get_failure(conn: Any, failure_id: str) -> Any | None:
+def get_failure(conn: DatabaseConnection, failure_id: str) -> Any | None:
     return conn.execute(SELECT_FAILURE_BY_ID, (failure_id,)).fetchone()

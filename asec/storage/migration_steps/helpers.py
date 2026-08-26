@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import re
 import sqlite3
 from functools import lru_cache
@@ -7,12 +9,12 @@ from pathlib import Path
 from typing import Any
 
 
-def execute_schema_tables(conn: Any, table_names: list[str]) -> None:
+def execute_schema_tables(conn: DatabaseConnection, table_names: list[str]) -> None:
     for table_name in table_names:
         execute_schema_statement(conn, schema_table_statement(table_name))
 
 
-def execute_schema_statement(conn: Any, statement: str) -> None:
+def execute_schema_statement(conn: DatabaseConnection, statement: str) -> None:
     execute_schema = getattr(conn, "execute_schema", None)
     if execute_schema is not None:
         execute_schema(statement)
@@ -38,11 +40,11 @@ def schema_table_statement(table_name: str) -> str:
         raise ValueError(f"schema table not found: {table_name}") from exc
 
 
-def column_names(conn: sqlite3.Connection, table_name: str) -> set[str]:
+def column_names(conn: DatabaseConnection, table_name: str) -> set[str]:
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
 
 
-def add_missing_columns(conn: sqlite3.Connection, table_name: str, additions: dict[str, str]) -> None:
+def add_missing_columns(conn: DatabaseConnection, table_name: str, additions: dict[str, str]) -> None:
     existing = column_names(conn, table_name)
     for name, definition in additions.items():
         if name not in existing:

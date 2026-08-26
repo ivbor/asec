@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -27,7 +29,7 @@ from .team_decomposition_prompts import (
 
 
 def decompose_worker_team_task_with_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -66,7 +68,7 @@ def decompose_worker_team_task_with_model(
 
 
 def decompose_worker_team_package_with_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -128,7 +130,7 @@ def decompose_worker_team_package_with_model(
 
 
 def replan_worker_team_with_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team: dict[str, Any],
@@ -143,6 +145,11 @@ def replan_worker_team_with_model(
     task = team_repo.get_task(conn, task_id)
     if task is None:
         raise ValueError(f"task not found: {task_id}")
+    has_accepted_implementation = any(
+        item.get("status") == "succeeded"
+        and int((item.get("metadata") or {}).get("estimated_writes", 0) or 0) > 0
+        for item in team_tasks
+    )
     prompt = replan_decomposition_prompt(
         task,
         worker_team=worker_team,
@@ -177,6 +184,7 @@ def replan_worker_team_with_model(
         metadata={
             "worker_team_id": worker_team["id"],
             "retry_internal_task_ids": retry_internal_task_ids,
+            "allow_discovery_only": has_accepted_implementation,
         },
     )
     if specs is None:
@@ -196,7 +204,7 @@ def replan_worker_team_with_model(
 
 
 def _complete_validated_decomposition(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     client: ModelClient,
@@ -228,6 +236,7 @@ def _complete_validated_decomposition(
             response.content,
             parent_task=parent_task,
             max_internal_tasks=max_internal_tasks,
+            allow_discovery_only=bool((metadata or {}).get("allow_discovery_only")),
         )
         classification = classify_model_response(response)
         if response.exit_code == 0 and validation_error is not None:
@@ -249,6 +258,7 @@ def _complete_validated_decomposition(
                 task_id=str(parent_task["id"]),
                 model=response.model,
                 token_usage=response.token_usage,
+                duration_ms=response.duration_ms,
                 exit_code=response.exit_code,
                 error_class=classification.error_class,
                 retryable=classification.retryable,
@@ -298,7 +308,7 @@ def _prompt_with_validation_feedback(prompt: str, reason: str) -> str:
 
 
 def _complete_team_lead_model_with_trace(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     client: ModelClient,
     request: ModelRequest,
     *,
@@ -346,7 +356,7 @@ def _complete_team_lead_model_with_trace(
 
 
 def _record_team_lead_model_trace_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     context: TraceContext,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -39,7 +41,7 @@ LIST_FIELDS = [
 ]
 
 
-def ensure_requirements(conn: sqlite3.Connection, project_id: str) -> None:
+def ensure_requirements(conn: DatabaseConnection, project_id: str) -> None:
     _ensure_project(conn, project_id)
     if requirements_repo.requirements_exist(conn, project_id):
         return
@@ -47,7 +49,7 @@ def ensure_requirements(conn: sqlite3.Connection, project_id: str) -> None:
 
 
 def update_requirements(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     update: RequirementsUpdate,
     *,
@@ -113,7 +115,7 @@ def update_requirements(
     )
 
 
-def get_requirements(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row:
+def get_requirements(conn: DatabaseConnection, project_id: str) -> sqlite3.Row:
     ensure_requirements(conn, project_id)
     row = requirements_repo.get_requirements_for_project(conn, project_id)
     if row is None:
@@ -121,7 +123,7 @@ def get_requirements(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row:
     return row
 
 
-def check_completeness(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
+def check_completeness(conn: DatabaseConnection, project_id: str) -> dict[str, Any]:
     row = get_requirements(conn, project_id)
     missing = [field for field in REQUIREMENT_FIELDS if not _json_list(row[field])]
     return {
@@ -131,7 +133,7 @@ def check_completeness(conn: sqlite3.Connection, project_id: str) -> dict[str, A
     }
 
 
-def summarize_requirements(conn: sqlite3.Connection, config: Config, project_id: str, *, actor: str = "operator") -> str:
+def summarize_requirements(conn: DatabaseConnection, config: Config, project_id: str, *, actor: str = "operator") -> str:
     row = get_requirements(conn, project_id)
     values = {field: _json_list(row[field]) for field in LIST_FIELDS}
     summary = summarize_values(values)
@@ -148,7 +150,7 @@ def summarize_requirements(conn: sqlite3.Connection, config: Config, project_id:
     return summary
 
 
-def approve_requirements(conn: sqlite3.Connection, config: Config, project_id: str, *, actor: str = "operator") -> None:
+def approve_requirements(conn: DatabaseConnection, config: Config, project_id: str, *, actor: str = "operator") -> None:
     status = check_completeness(conn, project_id)
     if not status["complete"]:
         raise ValueError(f"requirements are incomplete: {', '.join(status['missing'])}")
@@ -191,7 +193,7 @@ def approve_requirements(conn: sqlite3.Connection, config: Config, project_id: s
     )
 
 
-def reject_requirements(conn: sqlite3.Connection, config: Config, project_id: str, *, actor: str = "operator") -> None:
+def reject_requirements(conn: DatabaseConnection, config: Config, project_id: str, *, actor: str = "operator") -> None:
     ensure_requirements(conn, project_id)
     before = get_requirements(conn, project_id)
     requirements_repo.mark_requirements_rejected(conn, project_id=project_id, rejected_by=actor, rejected_at=now())
@@ -253,7 +255,7 @@ def summarize_values(values: dict[str, list[str]]) -> str:
     return "\n\n".join(sections)
 
 
-def _ensure_project(conn: sqlite3.Connection, project_id: str) -> None:
+def _ensure_project(conn: DatabaseConnection, project_id: str) -> None:
     if not requirements_repo.project_exists(conn, project_id):
         raise ValueError(f"project not found: {project_id}")
 

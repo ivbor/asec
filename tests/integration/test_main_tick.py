@@ -8,6 +8,7 @@ from asec.control.capability_reports import create_capability_check_report
 from asec.monitoring.artifacts import read_artifact, write_artifact
 from asec.monitoring.audit import list_events
 from asec.review.code_audits import list_code_audit_triggers
+from asec.policies import product_mvp_scenarios, scenario_task
 from tests.review.test_code_audits import _accepted_worker_run, _project_with_scanned_map
 from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
 from asec.review.engineering_lead import ensure_worker_blocker_follow_up_relation
@@ -625,7 +626,13 @@ def test_main_tick_gates_pending_code_audit_trigger_with_next_action(conn, confi
 def test_main_tick_creates_engineering_lead_review_for_submitted_worker_result(conn, config):
     project_id, task_id = _planned_task(conn, config)
     run_main_tick(conn, config, project_id=project_id)
-    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
+    scenario = product_mvp_scenarios()[0]
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata=scenario_task(scenario)["metadata"]),
+        actor="worker",
+    )
     submit_worker_result(
         conn,
         config,
@@ -646,14 +653,55 @@ def test_main_tick_creates_engineering_lead_review_for_submitted_worker_result(c
     actions = {action.action_type: action for action in result.actions}
     assert actions["worker_review.create"].status == "done"
     assert actions["worker_review.create"].target_id == run_id
+    policy_outcome = actions["worker_review.create"].metadata["policy_outcome"]
+    assert policy_outcome["kind"] == "accept"
+    assert policy_outcome["owner"] == "worker_team"
+    assert policy_outcome["retryable"] is False
+    assert policy_outcome["product_acceptance"]["status"] == "completed"
     run = get_worker_run(conn, run_id)
     assert run["status"] == "reviewed"
     reviews = list_worker_reviews(conn, worker_run_id=run_id)
     assert reviews[0]["verdict"] == "approve"
+    assert reviews[0]["policy_outcome"] == actions["worker_review.create"].metadata["policy_outcome"]
     assert reviews[0]["tests_reviewed"] == [
         ".venv/bin/python -m pytest --cov=asec --cov-report=term-missing:skip-covered -q"
     ]
     assert get_task(conn, task_id)["status"] == "needs_review"
+
+
+def test_main_tick_requests_changes_for_product_false_success_worker_result(conn, config):
+    project_id, task_id = _planned_task(conn, config)
+    run_main_tick(conn, config, project_id=project_id)
+    scenario = product_mvp_scenarios()[3]
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata=scenario_task(scenario)["metadata"]),
+        actor="worker",
+    )
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            changed_files=[],
+            tests_run=["pytest tests/integration/test_main_tick.py"],
+            test_status="passed",
+            acceptance_criteria_coverage=["claimed feature completed"],
+        ),
+        actor="worker",
+    )
+
+    result = run_main_tick(conn, config, project_id=project_id)
+
+    actions = {action.action_type: action for action in result.actions}
+    assert actions["worker_review.create"].status == "done"
+    policy_outcome = actions["worker_review.create"].metadata["policy_outcome"]
+    assert policy_outcome["product_acceptance"]["status"] == "false_success"
+    reviews = list_worker_reviews(conn, worker_run_id=run_id)
+    assert reviews[0]["verdict"] == "request_changes"
+    assert reviews[0]["policy_outcome"]["product_acceptance"]["status"] == "false_success"
+    assert any("without recorded code changes" in change for change in reviews[0]["required_changes"])
 
 
 def test_main_tick_escalates_terminal_worker_subloop_once(conn, config):
@@ -834,8 +882,10 @@ def test_main_tick_creates_follow_up_candidate_for_structured_worker_blocker(con
 
     actions = {action.action_type: action for action in result.actions}
     assert actions["worker_blocker.follow_up_candidate.create"].status == "done"
+    assert actions["worker_blocker.follow_up_candidate.create"].metadata["action_label"] == "follow_up_candidate_required"
     assert actions["worker_blocker.follow_up_candidate.create"].target_id == run_id
     assert actions["worker_review.triage"].status == "done"
+    assert actions["worker_review.triage"].metadata["action_label"] == "follow_up_candidate_required"
     assert actions["worker_review.triage"].target_id == run_id
     draft_candidates = [
         candidate for candidate in list_sprint_task_candidates(conn, sprint_plan_id=plan_id) if candidate["status"] == "draft"
@@ -1007,6 +1057,13 @@ def test_main_tick_creates_triage_review_for_transport_failure(conn, config):
             worker_run_id=transport_run_id,
             test_status="failed",
             failures=["worker model exited with code 1"],
+            failure_records=[
+                {
+                    "error_class": "model_transport_failure",
+                    "source": "model_client",
+                    "retryable": False,
+                }
+            ],
             notes="Codex CLI failed before returning usable output.",
         ),
         actor="worker",
@@ -1017,6 +1074,12 @@ def test_main_tick_creates_triage_review_for_transport_failure(conn, config):
     actions = {action.target_id: action for action in result.actions if action.action_type == "worker_review.triage"}
     assert actions.get(transport_run_id) is not None
     assert actions[transport_run_id].status == "done"
+    assert actions[transport_run_id].metadata["policy_outcome"] == {
+        "kind": "failed",
+        "owner": "worker_team",
+        "retryable": False,
+        "reason": "model transport/init failure produced no implementation or blocker evidence",
+    }
     assert get_worker_run(conn, transport_run_id)["status"] == "reviewed"
     transport_review = list_worker_reviews(conn, worker_run_id=transport_run_id)[0]
     assert transport_review["verdict"] == "block"
@@ -1037,6 +1100,14 @@ def test_main_tick_creates_triage_review_for_pre_structured_ownership_blocker(co
             worker_run_id=ownership_run_id,
             test_status="blocked",
             failures=["Blocked by ownership constraint before structured blockers existed"],
+            failure_records=[
+                {
+                    "error_class": "ownership_violation",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_structured_blocker_or_follow_up",
+                }
+            ],
             notes="Needs owned path expansion.",
         ),
         actor="worker",
@@ -1069,6 +1140,14 @@ def test_main_tick_creates_request_changes_review_for_tool_contract_error(conn, 
                 "tool_contract_error: tool request 1 invalid or failed: "
                 "ValueError: test_command.command must be a non-empty list"
             ],
+            failure_records=[
+                {
+                    "error_class": "tool_contract_error",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_contract_correction",
+                }
+            ],
             notes="Worker returned an invalid tool schema.",
         ),
         actor="worker",
@@ -1078,6 +1157,13 @@ def test_main_tick_creates_request_changes_review_for_tool_contract_error(conn, 
 
     actions = {action.target_id: action for action in result.actions if action.action_type == "worker_review.triage"}
     assert actions[run_id].status == "done"
+    assert actions[run_id].metadata["action_label"] == "tool_contract_correction_required"
+    assert actions[run_id].metadata["policy_outcome"] == {
+        "kind": "request_changes",
+        "owner": "worker_team",
+        "retryable": True,
+        "reason": "worker used invalid supervised tool request schemas",
+    }
     assert get_worker_run(conn, run_id)["status"] == "reviewed"
     review = list_worker_reviews(conn, worker_run_id=run_id)[0]
     assert review["verdict"] == "request_changes"
@@ -1102,6 +1188,14 @@ def test_main_tick_blocks_tool_policy_failure_for_engineering_lead_remediation(c
                 "tool_policy_blocker: tool request abc denied by tool policy: "
                 "test_command is not in the configured allowlist"
             ],
+            failure_records=[
+                {
+                    "error_class": "permission_denied",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_policy_remediation",
+                }
+            ],
             notes="Worker reached validation but the command is not allowed.",
         ),
         actor="worker",
@@ -1111,6 +1205,12 @@ def test_main_tick_blocks_tool_policy_failure_for_engineering_lead_remediation(c
 
     actions = {action.target_id: action for action in result.actions if action.action_type == "worker_review.triage"}
     assert actions[run_id].status == "done"
+    assert actions[run_id].metadata["policy_outcome"] == {
+        "kind": "needs_capability",
+        "owner": "engineering_lead",
+        "retryable": True,
+        "reason": "worker is blocked by supervised tool policy or allowlist configuration",
+    }
     assert get_worker_run(conn, run_id)["status"] == "reviewed"
     review = list_worker_reviews(conn, worker_run_id=run_id)[0]
     assert review["verdict"] == "block"

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.audit import INSERT_AUDIT_EVENT, LIST_AUDIT_EVENTS
 
 
 def insert_audit_event(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     event_id: str,
     actor: str,
@@ -23,5 +25,5 @@ def insert_audit_event(
     )
 
 
-def list_audit_events(conn: Any, *, limit: int) -> list[Any]:
+def list_audit_events(conn: DatabaseConnection, *, limit: int) -> list[Any]:
     return list(conn.execute(LIST_AUDIT_EVENTS, (limit,)).fetchall())

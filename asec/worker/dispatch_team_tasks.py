@@ -8,6 +8,8 @@ team tasks running before the worker-team subgraph executes them.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from ..model_clients.base import ModelClient
@@ -39,7 +41,7 @@ from .team_decomposition import decompose_worker_team_package_with_model, decomp
 
 
 def prepare_worker_team_slice(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -60,7 +62,7 @@ def prepare_worker_team_slice(
 
 
 def prepare_engineering_team_assignments(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -173,7 +175,7 @@ def prepare_engineering_team_assignments(
 
 
 def prepare_worker_team_slices(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -225,7 +227,7 @@ def prepare_worker_team_slices(
 
 
 def create_decomposed_worker_team(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,

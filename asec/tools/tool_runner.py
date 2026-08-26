@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 from asec.control.states import validate_task_tool_execution_readiness
 from asec.monitoring.artifacts import now, write_artifact
 from asec.monitoring.audit import record_event
+from asec.policies import tool_execution_policy_outcome
 from asec.runtime.config import Config
 from asec.tools.allowlist import ensure_test_command_allowlist_request, test_command_permanent_denial_reason
 from asec.tools.execution import execute_tool, execute_tool_async, mark_written_path_stale, tool_error_class
@@ -24,7 +28,7 @@ from asec.tracing import TraceContext
 
 
 def run_tool_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request_id: str,
     *,
@@ -84,7 +88,14 @@ def run_tool_request(
     allowlist_request_id = None
     try:
         execution_config = workspace_config or config
-        result = execute_tool(conn, execution_config, row, arguments, timeout)
+        result = execute_tool(
+            conn,
+            execution_config,
+            row,
+            arguments,
+            timeout,
+            target_runtime_required=workspace_config is not None,
+        )
         result = _normalize_tool_result(result)
         status = "succeeded" if result.exit_code == 0 else "failed"
     except Exception as exc:
@@ -141,7 +152,16 @@ def run_tool_request(
         event_type="tool.executed",
         target_type="tool_request",
         target_id=request_id,
-        metadata={"status": status, "exit_code": result.exit_code},
+        metadata={
+            "status": status,
+            "exit_code": result.exit_code,
+            "policy_outcome": tool_execution_policy_outcome(
+                status=status,
+                error_class=result.error_class,
+                allowlist_request_id=allowlist_request_id,
+                reason=result.summary,
+            ).to_dict(),
+        },
     )
     if status == "failed":
         record_event(
@@ -159,6 +179,12 @@ def run_tool_request(
                 "stdout_ref": stdout_ref,
                 "stderr_ref": stderr_ref,
                 "allowlist_request_id": allowlist_request_id,
+                "policy_outcome": tool_execution_policy_outcome(
+                    status=status,
+                    error_class=result.error_class,
+                    allowlist_request_id=allowlist_request_id,
+                    reason=result.summary,
+                ).to_dict(),
             },
         )
     elif row["tool_name"] in {"write_file", "edit_file"}:
@@ -181,7 +207,7 @@ def run_tool_request(
 
 
 async def run_tool_request_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request_id: str,
     *,
@@ -245,7 +271,14 @@ async def run_tool_request_async(
     allowlist_request_id = None
     try:
         execution_config = workspace_config or config
-        result = await execute_tool_async(conn, execution_config, row, arguments, timeout)
+        result = await execute_tool_async(
+            conn,
+            execution_config,
+            row,
+            arguments,
+            timeout,
+            target_runtime_required=workspace_config is not None,
+        )
         result = _normalize_tool_result(result)
         status = "succeeded" if result.exit_code == 0 else "failed"
     except Exception as exc:
@@ -302,7 +335,17 @@ async def run_tool_request_async(
         event_type="tool.executed",
         target_type="tool_request",
         target_id=request_id,
-        metadata={"status": status, "exit_code": result.exit_code, "execution_mode": "async"},
+        metadata={
+            "status": status,
+            "exit_code": result.exit_code,
+            "execution_mode": "async",
+            "policy_outcome": tool_execution_policy_outcome(
+                status=status,
+                error_class=result.error_class,
+                allowlist_request_id=allowlist_request_id,
+                reason=result.summary,
+            ).to_dict(),
+        },
     )
     if status == "failed":
         record_event(
@@ -321,6 +364,12 @@ async def run_tool_request_async(
                 "stderr_ref": stderr_ref,
                 "allowlist_request_id": allowlist_request_id,
                 "execution_mode": "async",
+                "policy_outcome": tool_execution_policy_outcome(
+                    status=status,
+                    error_class=result.error_class,
+                    allowlist_request_id=allowlist_request_id,
+                    reason=result.summary,
+                ).to_dict(),
             },
         )
     elif row["tool_name"] in {"write_file", "edit_file"}:
@@ -342,7 +391,7 @@ async def run_tool_request_async(
     return result
 
 
-def _require_task_tool_execution_ready(conn: sqlite3.Connection, request: sqlite3.Row) -> None:
+def _require_task_tool_execution_ready(conn: DatabaseConnection, request: sqlite3.Row) -> None:
     if request["tool_name"] not in {"write_file", "edit_file", "test_command"}:
         return
     task_id = request["task_id"]
@@ -355,7 +404,7 @@ def _require_task_tool_execution_ready(conn: sqlite3.Connection, request: sqlite
     validate_task_tool_execution_readiness(conn, task_id, allowed_statuses=allowed_statuses)
 
 
-def _has_active_worker_subloop(conn: sqlite3.Connection, task_id: str) -> bool:
+def _has_active_worker_subloop(conn: DatabaseConnection, task_id: str) -> bool:
     row = conn.execute(
         """
         SELECT id
@@ -370,7 +419,7 @@ def _has_active_worker_subloop(conn: sqlite3.Connection, task_id: str) -> bool:
 
 
 def _ensure_test_command_allowlist_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     arguments: dict[str, object],
@@ -386,7 +435,13 @@ def _ensure_test_command_allowlist_request(
         tool_request_id=request["id"],
         requested_by=request["requesting_agent"],
         reason="worker requested a test_command that is not in the configured allowlist",
+        working_directory=_request_working_directory(config, request["working_directory"]),
     )
+
+
+def _request_working_directory(config: Config, working_directory: str) -> Path:
+    path = Path(working_directory)
+    return path if path.is_absolute() else config.root / path
 
 
 def _should_create_test_command_allowlist_request(
@@ -415,7 +470,7 @@ def _normalize_tool_result(result: ToolExecutionResult) -> ToolExecutionResult:
     )
 
 
-def _request(conn: sqlite3.Connection, request_id: str) -> sqlite3.Row:
+def _request(conn: DatabaseConnection, request_id: str) -> sqlite3.Row:
     row = tool_repo.get_tool_request(conn, request_id)
     if row is None:
         raise ValueError(f"tool request not found: {request_id}")

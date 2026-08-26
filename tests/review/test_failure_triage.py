@@ -62,6 +62,12 @@ def test_failure_report_records_phase7_workflow_failure_package(conn, config):
     assert report["failure_class"] == "merge_conflict"
     assert report["severity"] == "high"
     assert report["recommended_action"] == "create_reconciliation_task"
+    assert report["policy_outcome"] == {
+        "kind": "needs_capability",
+        "owner": "engineering_lead",
+        "retryable": True,
+        "reason": "Merge readiness found a conflict in pkg/module.py.",
+    }
     assert report["operator_attention_required"] == ["Review conflict before creating reconciliation work."]
     assert report["metadata"] == {"conflict_paths": ["pkg/module.py"]}
     assert list_failure_reports(conn, worker_run_id=run_id)[0]["id"] == report_id
@@ -74,7 +80,9 @@ def test_failure_report_records_phase7_workflow_failure_package(conn, config):
     assert payload["failure_class"] == "merge_conflict"
     event = next(event for event in list_events(conn) if event["event_type"] == "failure_report.created")
     assert event["target_id"] == report_id
-    assert json.loads(event["metadata"])["report_ref"] == report["report_ref"]
+    event_metadata = json.loads(event["metadata"])
+    assert event_metadata["report_ref"] == report["report_ref"]
+    assert event_metadata["policy_outcome"]["kind"] == "needs_capability"
 
 
 def test_failure_report_rejects_invalid_phase7_values(conn, config):
@@ -342,5 +350,14 @@ def test_failure_triage_maps_unresolved_tool_failure_to_retry(conn, config):
     assert report["severity"] == "medium"
     assert report["recommended_action"] == "retry"
     assert report["metadata"]["tool_failure_review"]["unresolved_failures"] == [
-        {"tool_request_id": tool_request_id, "reason": "request status validated"}
+        {
+            "tool_request_id": tool_request_id,
+            "reason": "request status validated",
+            "policy_outcome": {
+                "kind": "retryable_block",
+                "owner": "tool_executor",
+                "retryable": True,
+                "reason": "request status validated",
+            },
+        }
     ]

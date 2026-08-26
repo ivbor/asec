@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -10,7 +12,7 @@ from asec.tracing import TraceContext
 from ..common import state_project_id
 
 
-def requirements_completeness_check_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def requirements_completeness_check_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     project_id = state_project_id(state)
     status = check_completeness(conn, project_id)
     requirements = get_requirements(conn, project_id)

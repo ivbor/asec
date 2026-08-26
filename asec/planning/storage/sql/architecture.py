@@ -71,6 +71,12 @@ SET status = 'changes_requested',
 WHERE id = ?
 """
 
+UPDATE_ARCHITECTURE_PACKAGE_CHANGES_REQUESTED = """
+UPDATE architecture_packages
+SET status = 'changes_requested', approved_by = NULL, approved_at = NULL, updated_at = ?
+WHERE id = ?
+"""
+
 INSERT_ARCHITECTURE_DECISION = """
 INSERT INTO architecture_decisions
     (id, project_id, title, context, decision, consequences, alternatives_considered,

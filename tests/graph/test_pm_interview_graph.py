@@ -4,6 +4,8 @@ from asec.control.models import ProjectCreate
 from asec.control.projects import create_project
 from asec.graph import run_graph
 from asec.graph.main import run_main_tick
+from asec.graph.main.nodes.pm_interview import pm_interview_node
+from asec.tracing import TraceContext
 from asec.graph.subgraphs.pm_interview import build_pm_interview_graph
 from asec.planning.models import RequirementsUpdate
 from asec.planning.pm import answer_interview_turn, list_interview_turns
@@ -26,6 +28,23 @@ def test_pm_interview_subgraph_asks_questions_for_incomplete_requirements(conn, 
     assert actions[0]["action_type"] == "pm_interview.ask_client_questions"
     assert len(actions[0]["metadata"]["questions"]) == 3
     assert len(list_interview_turns(conn, project_id)) == 3
+
+
+def test_main_pm_node_scopes_product_validation_questions_to_target_repository(conn, config):
+    project_id = create_project(
+        conn,
+        config,
+        ProjectCreate("ASEC validation", "Validate ASEC against a target repository.", ".", project_kind="product_validation"),
+    )
+
+    result = pm_interview_node(
+        conn,
+        TraceContext(project_id=project_id),
+        {"config": config, "project_id": project_id, "actor": "orchestrator", "actions": []},
+    )
+
+    assert result.output["actions"][0]["action_type"] == "pm_interview.ask_client_questions"
+    assert all("validation run" in turn["question"] for turn in list_interview_turns(conn, project_id))
 
 
 def test_pm_interview_subgraph_waits_for_unanswered_turns_without_duplicates(conn, config):

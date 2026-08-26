@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -19,7 +21,7 @@ MAX_ACCEPTED_FACTS = 8
 
 
 def worker_team_memory_packet(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -69,7 +71,7 @@ def _select_relevant_accepted_tasks(
     return explicit + related + fallback
 
 
-def _accepted_task_evidence(conn: sqlite3.Connection, config: Config, task: dict[str, Any]) -> dict[str, Any]:
+def _accepted_task_evidence(conn: DatabaseConnection, config: Config, task: dict[str, Any]) -> dict[str, Any]:
     payload = _result_payload(conn, config, str(task["result_ref"]))
     blocker_report = payload.get("blocker_report") if isinstance(payload.get("blocker_report"), dict) else None
     structured_report = payload.get("structured_report") if isinstance(payload.get("structured_report"), dict) else {}
@@ -87,7 +89,7 @@ def _accepted_task_evidence(conn: sqlite3.Connection, config: Config, task: dict
     }
 
 
-def _result_payload(conn: sqlite3.Connection, config: Config, result_ref: str) -> dict[str, Any]:
+def _result_payload(conn: DatabaseConnection, config: Config, result_ref: str) -> dict[str, Any]:
     artifact = worker_execution_repo.get_artifact(conn, result_ref)
     if artifact is None:
         return {}

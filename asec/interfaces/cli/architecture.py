@@ -46,6 +46,11 @@ def register_architecture_commands(sub: argparse._SubParsersAction[argparse.Argu
     architecture_package_approve.add_argument("--actor", default="operator")
     architecture_package_approve.add_argument("--reason")
     architecture_package_approve.set_defaults(func=cmd_architecture_package_approve)
+    architecture_package_request_revision = architecture_package_sub.add_parser("request-revision")
+    architecture_package_request_revision.add_argument("package_id")
+    architecture_package_request_revision.add_argument("--actor", default="operator")
+    architecture_package_request_revision.add_argument("--reason")
+    architecture_package_request_revision.set_defaults(func=cmd_architecture_package_request_revision)
     architecture_package_approve_for_sprint = architecture_package_sub.add_parser("approve-for-sprint")
     architecture_package_approve_for_sprint.add_argument("package_id")
     architecture_package_approve_for_sprint.add_argument("--actor", default="operator")
@@ -174,6 +179,21 @@ def cmd_architecture_package_approve(args: argparse.Namespace) -> None:
         )
     status = "approved" if changed else "already approved"
     print(f"{args.package_id} {status}")
+
+
+def cmd_architecture_package_request_revision(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    from ...planning.architecture import request_architecture_revision
+
+    with conn, transaction(conn):
+        changed = request_architecture_revision(
+            conn,
+            config,
+            args.package_id,
+            actor=args.actor,
+            reason=args.reason,
+        )
+    print(f"{args.package_id} {'revision requested' if changed else 'already marked for revision'}")
 
 
 def cmd_architecture_package_approve_for_sprint(args: argparse.Namespace) -> None:

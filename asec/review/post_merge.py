@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -7,6 +9,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now, write_artifact
 from ..monitoring.audit import record_event
+from ..policies import post_merge_validation_policy_outcome
 from ..runtime.config import Config
 from ..runtime.constants import POST_MERGE_VALIDATION_STATUSES
 from asec.review.models import PostMergeValidationCreate
@@ -14,7 +17,7 @@ from .storage.repositories import review_controls as review_repo
 
 
 def create_post_merge_validation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     validation: PostMergeValidationCreate,
     *,
@@ -40,6 +43,11 @@ def create_post_merge_validation(
         "commands_run": validation.commands_run,
         "status": validation.status,
         "failures": validation.failures,
+        "policy_outcome": post_merge_validation_policy_outcome(
+            status=validation.status,
+            failures=validation.failures,
+            reason=f"post-merge validation status is {validation.status}",
+        ).to_dict(),
         "artifact_refs": validation.artifact_refs,
         "follow_up_recommendation": validation.follow_up_recommendation,
         "metadata": validation.metadata,
@@ -86,12 +94,17 @@ def create_post_merge_validation(
             "status": validation.status,
             "report_ref": report_ref,
             "failure_count": len(validation.failures),
+            "policy_outcome": post_merge_validation_policy_outcome(
+                status=validation.status,
+                failures=validation.failures,
+                reason=f"post-merge validation status is {validation.status}",
+            ).to_dict(),
         },
     )
     return validation_id
 
 
-def get_post_merge_validation(conn: sqlite3.Connection, validation_id: str) -> dict[str, Any]:
+def get_post_merge_validation(conn: DatabaseConnection, validation_id: str) -> dict[str, Any]:
     row = review_repo.get_post_merge_validation(conn, validation_id)
     if row is None:
         raise ValueError(f"post-merge validation not found: {validation_id}")
@@ -99,7 +112,7 @@ def get_post_merge_validation(conn: sqlite3.Connection, validation_id: str) -> d
 
 
 def list_post_merge_validations(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -126,6 +139,8 @@ def list_post_merge_validations(
 
 
 def _post_merge_validation_dict(row: sqlite3.Row) -> dict[str, Any]:
+    status = row["status"]
+    failures = json.loads(row["failures"])
     return {
         "id": row["id"],
         "project_id": row["project_id"],
@@ -134,11 +149,16 @@ def _post_merge_validation_dict(row: sqlite3.Row) -> dict[str, Any]:
         "merge_readiness_check_id": row["merge_readiness_check_id"],
         "commit_ref": row["commit_ref"],
         "commands_run": json.loads(row["commands_run"]),
-        "status": row["status"],
-        "failures": json.loads(row["failures"]),
+        "status": status,
+        "failures": failures,
         "artifact_refs": json.loads(row["artifact_refs"]),
         "follow_up_recommendation": row["follow_up_recommendation"],
         "metadata": json.loads(row["metadata"]),
         "report_ref": row["report_ref"],
         "created_at": row["created_at"],
+        "policy_outcome": post_merge_validation_policy_outcome(
+            status=status,
+            failures=failures,
+            reason=f"post-merge validation status is {status}",
+        ).to_dict(),
     }

@@ -1,14 +1,27 @@
 # Architecture Drift Control
 
-Architecture drift control is moved from immediate Phase 8 implementation into V2 and is explicitly postponed until after 2-5 satisfactory dogfood iterations.
+Architecture drift control is an option under consideration, not an approved
+implementation commitment. It is not scheduled until the project has enough
+real work history to determine whether it adds value beyond code audits,
+requirements review, ordinary engineering-lead review, and benchmarks.
 
-This is deliberate: the MVP now proves the worker loop can execute supervised code changes, but the system still needs faster worker subloops before architecture drift review can observe a realistic flow of accumulated work.
+The decision should be made after 2-5 satisfactory dogfood iterations. This is
+deliberate: architecture drift is only meaningful when there is an accumulated
+history of accepted work and a stable workflow to review.
 
 A satisfactory iteration means the system starts from PM or approved task input, decomposes work through team leads, executes worker changes, handles local review/retry, preserves useful result evidence, and reaches an operator-visible acceptance point without manual repair of the control flow.
 
 ## Goal
 
 Detect when accepted implementation work stops matching approved requirements, ADRs, architecture boundaries, or sprint intent.
+
+## Decision Gate
+
+Before implementation, compare representative findings from code audits and
+requirements reviews with the proposed drift findings. Proceed only if drift
+review would detect a distinct, consequential class of problems without
+duplicating those existing checks. Otherwise, close this as a deferred or
+unnecessary capability.
 
 ## Triggers
 

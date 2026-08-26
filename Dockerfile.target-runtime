@@ -1,0 +1,12 @@
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /target_repo
+
+CMD ["sh", "-lc", "python -m venv --clear --copies /target_repo/.asec/runtime/.venv && /target_repo/.asec/runtime/.venv/bin/python -m pip install --no-cache-dir -r /target_repo/excel_parcer/requirements.txt pytest && tail -f /dev/null"]

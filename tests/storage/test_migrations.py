@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import sqlite3
+import json
+
 from asec.storage.db import connect, init_db
 from asec.storage.migration_steps.helpers import execute_schema_statement, schema_table_statement
 from asec.storage.migration_steps.prompt_registry import apply as apply_prompt_registry_migration
+from asec.storage.migration_steps.worker_review_policy import apply as apply_worker_review_policy_migration
+from asec.storage.migration_steps.allowlist_paths import apply as apply_allowlist_paths_migration
 from asec.storage.migrations import MIGRATION_STEPS
 
 
@@ -25,6 +30,16 @@ def test_init_db_records_migrations_once(config) -> None:
 
     assert [row["id"] for row in rows] == [step.id for step in MIGRATION_STEPS]
     assert [row["description"] for row in rows] == [step.description for step in MIGRATION_STEPS]
+
+
+def test_sqlite_connection_uses_recoverable_write_settings(config) -> None:
+    init_db(config)
+    conn = connect(config)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
+    finally:
+        conn.close()
 
 
 def test_migration_steps_load_table_ddl_from_canonical_schema() -> None:
@@ -90,3 +105,65 @@ def test_prompt_registry_cleanup_removes_legacy_runtime_evaluation_status(conn) 
 
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(prompt_definitions)").fetchall()}
     assert "evaluation_status" not in columns
+
+
+def test_worker_review_policy_migration_backfills_existing_table() -> None:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute(
+            """
+            CREATE TABLE worker_reviews (
+                id TEXT PRIMARY KEY,
+                worker_run_id TEXT NOT NULL,
+                review_id TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        apply_worker_review_policy_migration(connection)
+
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(worker_reviews)").fetchall()}
+        assert "policy_outcome" in columns
+    finally:
+        connection.close()
+
+
+def test_allowlist_path_migration_normalizes_existing_repository_paths(conn, config) -> None:
+    repo_root = config.root / "repo"
+    repo_root.mkdir()
+    project_id = "allowlist-migration-project"
+    conn.execute(
+        """
+        INSERT INTO projects
+            (id, name, description, repo_path, project_kind, status, owner, current_phase,
+             active_sprint_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (project_id, "Repo", "Migration", str(repo_root), "implementation", "initialized", "operator", "phase-0", None, "now", "now"),
+    )
+    original = ["python", str(repo_root / "manage.py"), "test", "app"]
+    conn.execute(
+        """
+        INSERT INTO test_command_allowlist_requests
+            (id, project_id, command, command_key, status, requested_by, requested_at, metadata)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "allowlist-row",
+            project_id,
+            json.dumps(original),
+            json.dumps(original, separators=(",", ":")),
+            "approved",
+            "operator",
+            "now",
+            "{}",
+        ),
+    )
+
+    apply_allowlist_paths_migration(conn)
+
+    row = conn.execute("SELECT command, metadata FROM test_command_allowlist_requests WHERE id = ?", ("allowlist-row",)).fetchone()
+    assert json.loads(row["command"]) == ["python", "manage.py", "test", "app"]
+    assert json.loads(row["metadata"])["original_command"] == original

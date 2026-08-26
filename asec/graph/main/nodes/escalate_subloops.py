@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -9,7 +11,7 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def escalate_subloops_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def escalate_subloops_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     actions = escalate_terminal_worker_subloops(
         conn,
         state_config(state),

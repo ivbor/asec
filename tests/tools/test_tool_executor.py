@@ -30,7 +30,13 @@ from asec.tools.executor import (
     run_tool_request_async,
     ToolExecutionResult,
 )
-from asec.tools.allowlist import approve_test_command_allowlist_request, command_key, list_test_command_allowlist_requests
+from asec.tools.allowlist import (
+    approve_test_command_allowlist_request,
+    command_key,
+    list_test_command_allowlist_requests,
+    normalize_command_paths,
+    test_command_policy_denial_reason as command_policy_denial_reason,
+)
 from asec.tools.allowlist import ensure_test_command_allowlist_request
 from asec.tools.adapters.command_runner import run_command_async
 from asec.tools.execution import execute_tool_async
@@ -55,6 +61,78 @@ def test_dry_run_tool_succeeds(conn, config):
     assert traces[0]["metadata"]["arguments_summary"] == {"x": 1}
     assert traces[1]["metadata"]["exit_code"] == 0
     assert traces[1]["metadata"]["error_class"] == "none"
+
+
+def test_node_test_command_with_repository_prefix_is_allowlistable():
+    command = ["npm", "--prefix", "frontend", "test", "--", "--watchAll=false", "src/App.test.js"]
+
+    assert command_policy_denial_reason(command) is None
+
+
+def test_node_test_command_with_parent_prefix_remains_denied():
+    command = ["npm", "--prefix", "../other-repo", "test"]
+
+    assert "exact recognized" in (command_policy_denial_reason(command) or "")
+
+
+def test_command_path_normalization_uses_repository_relative_script_path(tmp_path):
+    repo_root = tmp_path / "repo"
+    nested_root = repo_root / "excel_parcer"
+    nested_root.mkdir(parents=True)
+
+    assert normalize_command_paths(
+        ["python", "manage.py", "test", "excel_parcer"],
+        repo_root=repo_root,
+        working_directory=nested_root,
+    ) == ["python", "excel_parcer/manage.py", "test", "excel_parcer"]
+
+
+def test_allowlist_matches_equivalent_repository_script_paths(conn, config, monkeypatch):
+    calls = []
+
+    def fake_run_command(command, workdir, timeout):
+        calls.append((command, workdir))
+        return ToolExecutionResult(0, "ok", "", "command completed", None, 4)
+
+    monkeypatch.setattr(test_command_adapter, "run_command", fake_run_command)
+    nested_root = config.root / "excel_parcer"
+    nested_root.mkdir()
+    (nested_root / "manage.py").write_text("# test fixture\n", encoding="utf-8")
+    project_id = create_project(conn, config, ProjectCreate("Repo Project", "Path normalization", str(config.root)))
+    first_task_id = _ready_task_for_project(conn, config, project_id, "First command form")
+    second_task_id = _ready_task_for_project(conn, config, project_id, "Second command form")
+    first_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": ["python", "manage.py", "test", "excel_parcer"]},
+            "excel_parcer",
+            task_id=first_task_id,
+        ),
+    )
+
+    denied = run_tool_request(conn, config, first_request_id)
+    allowlist_request_id = list_test_command_allowlist_requests(conn, status="requested")[0]["id"]
+    approve_test_command_allowlist_request(conn, config, allowlist_request_id)
+    second_request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate(
+            "tester",
+            "test_command",
+            {"command": ["python", "excel_parcer/manage.py", "test", "excel_parcer"]},
+            ".",
+            task_id=second_task_id,
+        ),
+    )
+
+    allowed = run_tool_request(conn, config, second_request_id)
+
+    assert denied.error_class == "permission_denied"
+    assert allowed.exit_code == 0
+    assert len(calls) == 1
 
 
 def test_async_command_runner_executes_subprocess(tmp_path):
@@ -107,9 +185,20 @@ def test_test_command_allowlist_denial_is_permission_error(conn, config):
     assert "test_command is not in the configured allowlist" in result.stderr
     assert "allowlist_request_id=" in result.stderr
     assert trace["result"]["error_class"] == "permission_denied"
+    failed_event = next(event for event in list_events(conn, limit=20) if event["event_type"] == "tool.failed")
+    assert json.loads(failed_event["metadata"])["policy_outcome"]["kind"] == "needs_operator"
     requests = list_test_command_allowlist_requests(conn, status="requested")
     assert len(requests) == 1
     assert requests[0]["command"] == ["npm", "test"]
+    allowlist_event = next(
+        event for event in list_events(conn, limit=20) if event["event_type"] == "test_command_allowlist.requested"
+    )
+    assert json.loads(allowlist_event["metadata"])["policy_outcome"] == {
+        "kind": "needs_operator",
+        "owner": "operator",
+        "retryable": True,
+        "reason": "worker requested a test_command that is not in the configured allowlist",
+    }
 
 
 @pytest.mark.parametrize("python_command", [["python", "-c", "print('nope')"], [sys.executable, "-c", "print('nope')"]])
@@ -127,6 +216,9 @@ def test_python_eval_test_command_is_permanently_denied_without_allowlist_reques
     assert "arbitrary interpreter evaluation commands are forbidden" in result.stderr
     assert "allowlist_request_id=" not in result.stderr
     assert list_test_command_allowlist_requests(conn, status="requested") == []
+    failed_event = next(event for event in list_events(conn, limit=20) if event["event_type"] == "tool.failed")
+    assert json.loads(failed_event["metadata"])["policy_outcome"]["kind"] == "request_changes"
+    assert json.loads(failed_event["metadata"])["policy_outcome"]["owner"] == "worker_team"
 
 
 def test_python_eval_test_command_cannot_be_seeded_as_allowlist_request(conn, config):
@@ -267,6 +359,8 @@ def test_approved_test_command_allowlist_request_allows_command(conn, config, mo
     assert denied.error_class == "permission_denied"
     assert allowed.exit_code == 0
     assert calls[0][0] == ["npm", "test"]
+    approved_event = next(event for event in list_events(conn, limit=20) if event["event_type"] == "test_command_allowlist.approved")
+    assert json.loads(approved_event["metadata"])["policy_outcome"]["kind"] == "accept"
 
 
 def test_approved_test_command_allowlist_request_is_repo_scoped(conn, config, monkeypatch):
@@ -638,6 +732,12 @@ def test_destructive_request_is_denied(conn, config):
     metadata = json.loads(event["metadata"])
     assert metadata["permission"] == "destructive"
     assert metadata["reason"] == "destructive actions are denied by default"
+    assert metadata["policy_outcome"] == {
+        "kind": "request_changes",
+        "owner": "worker_team",
+        "retryable": True,
+        "reason": "destructive actions are denied by default",
+    }
     traces = [
         trace
         for trace in list_trace_events(conn, event_type="permission.decision.recorded")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -17,7 +19,7 @@ from asec.runtime.config import Config
 
 
 def persist_symbols(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     code_file_id: str,
     path: str,
     language: str,
@@ -41,7 +43,7 @@ def persist_symbols(
 
 
 def generate_model_symbol_descriptions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     codebase_map_id: str,
     *,
@@ -94,6 +96,7 @@ def generate_model_symbol_descriptions(
                 output=response.content,
                 stderr=response.stderr,
                 token_usage=response.token_usage,
+                duration_ms=response.duration_ms,
                 project_id=codebase_map["project_id"],
                 metadata={
                     "codebase_map_id": codebase_map_id,
@@ -159,7 +162,7 @@ def generate_model_symbol_descriptions(
 
 
 def _insert_symbol(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     code_file_id: str,
     path: str,
     language: str,
@@ -190,7 +193,7 @@ def _insert_symbol(
 
 
 def _insert_symbol_descriptions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     symbol_id: str,
     symbol: Any,
     source_hash: str,
@@ -210,7 +213,7 @@ def _insert_symbol_descriptions(
         )
 
 
-def _require_codebase_map(conn: sqlite3.Connection, codebase_map_id: str) -> sqlite3.Row:
+def _require_codebase_map(conn: DatabaseConnection, codebase_map_id: str) -> sqlite3.Row:
     row = code_intelligence_repo.get_codebase_map(conn, codebase_map_id)
     if row is None:
         raise ValueError(f"codebase map not found: {codebase_map_id}")
@@ -218,7 +221,7 @@ def _require_codebase_map(conn: sqlite3.Connection, codebase_map_id: str) -> sql
 
 
 def _candidate_symbols(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     codebase_map_id: str,
     candidate_symbol_ids: list[str],
 ) -> list[sqlite3.Row]:
@@ -254,7 +257,7 @@ def _symbol_description_prompt(symbol: sqlite3.Row) -> str:
     )
 
 
-def _ensure_symbol_description_prompt_definition(conn: sqlite3.Connection) -> str:
+def _ensure_symbol_description_prompt_definition(conn: DatabaseConnection) -> str:
     source_path = "builtin:code-symbol-description"
     version = "current"
     existing = code_intelligence_repo.get_prompt_definition(conn, source_path=source_path, version=version)

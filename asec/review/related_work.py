@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -17,7 +19,7 @@ UNRELATED_SAMPLE_LIMIT = 3
 
 
 def build_related_work_packet(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -64,7 +66,7 @@ def build_related_work_packet(
     }
 
 
-def build_worker_run_summary(conn: sqlite3.Connection, config: Config, worker_run_id: str) -> dict[str, Any]:
+def build_worker_run_summary(conn: DatabaseConnection, config: Config, worker_run_id: str) -> dict[str, Any]:
     row = get_worker_run(conn, worker_run_id)
     if row is None:
         raise ValueError(f"worker run not found: {worker_run_id}")
@@ -82,6 +84,8 @@ def build_worker_run_summary(conn: sqlite3.Connection, config: Config, worker_ru
         "title": task["title"],
         "goal": task["goal"],
         "owned_paths": json_list(task["owned_paths"]),
+        "worker_run_metadata": json_object_column(row, "metadata"),
+        "task_metadata": json_object_column(task, "metadata"),
         "result": compact_result(result),
         "blocker_type": blocker_report.get("blocker_type") if isinstance(blocker_report, dict) else None,
         "blocker_owned_paths": _blocker_owned_paths(blocker_report),
@@ -97,6 +101,7 @@ def compact_result(result: dict[str, Any] | None) -> dict[str, Any] | None:
         "tests_run": result.get("tests_run", []),
         "changed_files": result.get("changed_files", []),
         "failures": result.get("failures", []),
+        "failure_records": result.get("failure_records", []),
         "acceptance_criteria_coverage": result.get("acceptance_criteria_coverage", []),
         "deliverables": result.get("deliverables", []),
         "path_expansion_requests": result.get("path_expansion_requests", []),
@@ -149,20 +154,36 @@ def json_list(value: Any) -> list[str]:
     return clean_list(value)
 
 
+def json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
+def json_object_column(row: sqlite3.Row, column: str) -> dict[str, Any]:
+    if column not in row.keys():
+        return {}
+    return json_object(row[column])
+
+
 def clean_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
-def task_status(conn: sqlite3.Connection, task_id: str | None) -> str | None:
+def task_status(conn: DatabaseConnection, task_id: str | None) -> str | None:
     if task_id is None:
         return None
     row = get_task_status(conn, task_id)
     return row["status"] if row is not None else None
 
 
-def _worker_result_payload(conn: sqlite3.Connection, config: Config, result_ref: str | None) -> dict[str, Any] | None:
+def _worker_result_payload(conn: DatabaseConnection, config: Config, result_ref: str | None) -> dict[str, Any] | None:
     if result_ref is None:
         return None
     artifact = get_artifact(conn, result_ref)
@@ -184,6 +205,15 @@ def _missing_result_payload(result_ref: str, reason: str, content_ref: str | Non
         "tests_run": [],
         "changed_files": [],
         "failures": [f"historical worker result unavailable: {reason}"],
+        "failure_records": [
+            {
+                "error_class": "historical_result_unavailable",
+                "source": "artifact_store",
+                "retryable": False,
+                "operator_action": "reject",
+                "summary": f"historical worker result unavailable: {reason}",
+            }
+        ],
         "acceptance_criteria_coverage": [],
         "deliverables": [],
         "path_expansion_requests": [],
@@ -223,7 +253,7 @@ def _related_worker_item(subject: dict[str, Any], other: dict[str, Any]) -> dict
     }
 
 
-def _related_candidate_item(conn: sqlite3.Connection, subject: dict[str, Any], row: sqlite3.Row) -> dict[str, Any]:
+def _related_candidate_item(conn: DatabaseConnection, subject: dict[str, Any], row: sqlite3.Row) -> dict[str, Any]:
     owned_paths = json_list(row["owned_paths"])
     risk_notes = json_list(row["risk_notes"])
     dependencies = json_list(row["dependencies"])

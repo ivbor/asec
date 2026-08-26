@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 
@@ -14,7 +16,7 @@ from asec.worker.storage.repositories import worker_dispatcher as dispatcher_rep
 
 
 def create_sprint_worker_run(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     sprint_worker_run_id: str,
@@ -52,7 +54,7 @@ def create_sprint_worker_run(
 
 
 def complete_sprint_worker_run(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     sprint_worker_run_id: str,
@@ -88,7 +90,7 @@ def complete_sprint_worker_run(
     )
 
 
-def get_sprint_worker_run(conn: sqlite3.Connection, sprint_worker_run_id: str) -> dict[str, object]:
+def get_sprint_worker_run(conn: DatabaseConnection, sprint_worker_run_id: str) -> dict[str, object]:
     row = dispatcher_repo.get_sprint_worker_run(conn, sprint_worker_run_id)
     if row is None:
         raise ValueError(f"sprint worker run not found: {sprint_worker_run_id}")
@@ -96,7 +98,7 @@ def get_sprint_worker_run(conn: sqlite3.Connection, sprint_worker_run_id: str) -
 
 
 def list_sprint_worker_runs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     sprint_plan_id: str | None = None,

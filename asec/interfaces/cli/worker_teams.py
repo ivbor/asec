@@ -11,8 +11,8 @@ from .worker_handlers import (
     register_worker_team_inspection_commands,
 )
 from ...storage.db import transaction
+from ...control_plane.reviews import apply_worker_team_review_decision
 from ...worker.worker_teams import (
-    apply_worker_team_parent_review,
     complete_worker_team_task,
     get_worker_team_parent_review_summary,
     list_worker_team_parent_review_summaries,
@@ -76,14 +76,14 @@ def cmd_worker_team_task_show(args: argparse.Namespace) -> None:
 def cmd_worker_team_review_apply(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
-        review = apply_worker_team_parent_review(
+        result = apply_worker_team_review_decision(
             conn,
             config,
             worker_team_id=args.worker_team_id,
             decision=args.decision,
             actor=args.actor,
         )
-    print(f"{args.worker_team_id} -> {args.decision or review['recommended_action']}")
+    print(f"{args.worker_team_id} -> {result['decision']}")
 
 
 def cmd_worker_team_review_show(args: argparse.Namespace) -> None:

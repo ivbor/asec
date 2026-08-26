@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -11,7 +13,7 @@ from .storage.repositories.audit import insert_audit_event, list_audit_events
 
 
 def record_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     actor: str,
@@ -50,5 +52,5 @@ def record_event(
     return event_id
 
 
-def list_events(conn: sqlite3.Connection, limit: int = 20) -> list[sqlite3.Row]:
+def list_events(conn: DatabaseConnection, limit: int = 20) -> list[sqlite3.Row]:
     return list_audit_events(conn, limit=limit)

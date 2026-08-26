@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_docker_compose_declares_dev_runtime_services() -> None:
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
-    for service in ["asec:", "broker:", "postgres:", "logging:"]:
+    for service in ["asec:", "target-runtime:", "broker:", "postgres:", "logging:"]:
         assert service in compose
 
     assert "redis://broker:6379/0" in compose
@@ -21,6 +21,8 @@ def test_docker_compose_declares_dev_runtime_services() -> None:
         in compose
     )
     assert "ASEC_TARGET_REPO:-" not in compose
+    assert "Dockerfile.target-runtime" in compose
+    assert "ASEC_TARGET_RUNTIME" in compose
 
 
 def test_dev_container_installs_project_with_dev_dependencies() -> None:
@@ -45,3 +47,13 @@ def test_docker_compose_runs_monitoring_logging_service_module() -> None:
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
     assert '["python", "-m", "asec.monitoring.logging_service"]' in compose
+
+
+def test_target_runtime_uses_target_working_directory_and_declared_dependencies() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile.target-runtime").read_text(encoding="utf-8")
+
+    assert "working_dir: /target_repo/excel_parcer" in compose
+    assert "/target_repo/excel_parcer/requirements.txt" in compose
+    assert "/target_repo/excel_parcer/requirements.txt" in dockerfile
+    assert "pytest" in dockerfile

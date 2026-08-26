@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 from pathlib import Path
@@ -14,7 +16,7 @@ from asec.runtime.config import Config
 
 
 def generate_code_file_embeddings(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     codebase_map_id: str,
     *,
@@ -89,13 +91,13 @@ def generate_code_file_embeddings(
     }
 
 
-def list_code_embeddings(conn: sqlite3.Connection, *, codebase_map_id: str) -> list[dict[str, Any]]:
+def list_code_embeddings(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:
     codebase_map = _require_codebase_map(conn, codebase_map_id)
     rows = code_intelligence_repo.list_code_file_embeddings(conn, project_id=codebase_map["project_id"])
     return [code_embedding_dict(row) for row in rows]
 
 
-def _require_codebase_map(conn: sqlite3.Connection, codebase_map_id: str) -> sqlite3.Row:
+def _require_codebase_map(conn: DatabaseConnection, codebase_map_id: str) -> sqlite3.Row:
     row = code_intelligence_repo.get_codebase_map(conn, codebase_map_id)
     if row is None:
         raise ValueError(f"codebase map not found: {codebase_map_id}")

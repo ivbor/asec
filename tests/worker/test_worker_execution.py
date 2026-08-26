@@ -15,9 +15,28 @@ from asec.control.states import transition_task
 from asec.control.tasks import create_task, get_task
 from asec.tracing import list_trace_events
 from asec.worker.tool_contracts import MAX_WORKER_READ_FILE_REQUESTS
+from asec.worker.tool_loop import tool_failure_message
 from asec.worker.worker_execution import execute_worker_task, execute_worker_task_async
+from asec.tools.results import ToolExecutionResult
 from asec.worker.workers import get_worker_run
 from tests.worker.test_workers import create_ready_task_with_context
+
+
+def test_tool_failure_message_preserves_underlying_command_output():
+    message = tool_failure_message(
+        "request-1",
+        ToolExecutionResult(
+            exit_code=1,
+            stdout="TypeError: fetchExcelTypes is not a function",
+            stderr="",
+            summary="command failed",
+            error_class="command_failed",
+            duration_ms=12,
+        ),
+    )
+
+    assert "TypeError: fetchExcelTypes is not a function" in message
+    assert "exit_code=1" in message
 
 
 class EditingClient:
@@ -110,6 +129,9 @@ def test_execute_worker_task_records_invocation_and_reviewable_result(conn, conf
     assert len(result.model_invocation_ids) == 1
     assert client.requests[0].metadata["worker_run_id"] == result.worker_run_id
     assert '"owned_paths": [' in client.requests[0].prompt
+    execution_budget = json.loads(client.requests[0].prompt)["execution_budget"]
+    assert execution_budget["model_timeout_seconds"] == 300.0
+    assert execution_budget["model_remaining_seconds"] == 300.0
 
     run = get_worker_run(conn, result.worker_run_id)
     assert run["status"] == "submitted_for_review"
@@ -126,8 +148,13 @@ def test_execute_worker_task_records_invocation_and_reviewable_result(conn, conf
     assert [event["event_type"] for event in trace_events] == [
         "model.invocation.requested",
         "model.invocation.started",
+        "execution.snapshot",
+        "execution.snapshot",
         "model.invocation.finished",
     ]
+    assert trace_events[2]["metadata"]["model_timeout_seconds"] == 300.0
+    assert trace_events[2]["metadata"]["model_remaining_seconds"] == 300.0
+    assert trace_events[3]["metadata"]["model_elapsed_seconds"] >= 0
     assert {event["worker_run_id"] for event in trace_events} == {result.worker_run_id}
 
     artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
@@ -880,6 +907,8 @@ def test_execute_worker_task_records_client_exception_as_failed_result(conn, con
     assert [event["event_type"] for event in trace_events] == [
         "model.invocation.requested",
         "model.invocation.started",
+        "execution.snapshot",
+        "execution.snapshot",
         "model.invocation.failed",
     ]
     artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (invocation["stderr_ref"],)).fetchone()
@@ -940,6 +969,24 @@ def test_execute_worker_task_enforces_phase4_tool_requests(conn, config):
 def test_execute_worker_task_retries_missing_owned_file_read_as_create_file_feedback(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
+    discovery = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "code_intelligence_query",
+                    "arguments": {"kind": "summary", "path": "pkg"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Inspecting the repository structure.",
+            },
+        }
+    )
     missing_read = json.dumps(
         {
             "tool_execution_requests": [
@@ -989,16 +1036,20 @@ def test_execute_worker_task_retries_missing_owned_file_read_as_create_file_feed
         }
     )
 
-    client = ToolRequestClient(missing_read, create_file, final_content)
+    client = ToolRequestClient(discovery, missing_read, create_file, final_content)
     result = execute_worker_task(conn, config, task_id=task_id, client=client, max_tool_rounds=3)
 
     assert result.changed_files == ["pkg/new_module.py"]
     assert result.failures == []
-    assert len(client.requests) == 3
-    second_prompt = json.loads(client.requests[1].prompt)
-    missing_trace = second_prompt["tool_loop"]["tool_traces"][0]
+    assert len(client.requests) == 4
+    second_prompt = json.loads(client.requests[2].prompt)
+    missing_trace = next(
+        trace for trace in second_prompt["tool_loop"]["tool_traces"] if trace["error_class"] == "file_not_found"
+    )
     assert missing_trace["error_class"] == "file_not_found"
     assert missing_trace["status"] == "failed"
+    assert missing_trace["policy_outcome"]["kind"] == "retryable_block"
+    assert missing_trace["policy_outcome"]["owner"] == "tool_executor"
     assert "write_file" in missing_trace["correction"]
     assert (config.root / "pkg" / "new_module.py").read_text(encoding="utf-8") == "VALUE = 'created'\n"
 
@@ -1063,9 +1114,79 @@ def test_execute_worker_task_counts_only_edit_attempts_against_tool_loop_limit(c
     assert final_prompt["tool_loop"]["max_edits"] == 1
 
 
+def test_execute_worker_task_executes_prefix_when_model_batch_exceeds_edit_budget(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    oversized_batch = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/module.py", "content": "FIRST = True\n"},
+                    "working_directory": ".",
+                },
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/second.py", "content": "SECOND = True\n"},
+                    "working_directory": ".",
+                },
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "notes": "The supervisor must execute the requested writes.",
+            },
+        }
+    )
+    final_content = json.dumps(
+        {
+            "tool_execution_requests": [],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "blocked",
+                "failures": [],
+                "notes": "Stop after the supervisor reports the deferred request.",
+            },
+        }
+    )
+
+    client = ToolRequestClient(oversized_batch, final_content)
+    result = execute_worker_task(conn, config, task_id=task_id, client=client, max_tool_rounds=1)
+
+    assert result.changed_files == ["pkg/module.py"]
+    assert result.failures == ["1 supervised tool request(s) deferred after the edit budget was exhausted"]
+    assert len(client.requests) == 2
+    second_prompt = json.loads(client.requests[1].prompt)
+    deferred_trace = second_prompt["tool_loop"]["tool_traces"][-1]
+    assert deferred_trace["tool_name"] == "worker_edit_budget"
+    assert deferred_trace["status"] == "deferred"
+    assert deferred_trace["error_class"] == "edit_budget_exhausted"
+    assert (config.root / "pkg/module.py").read_text(encoding="utf-8") == "FIRST = True\n"
+    assert not (config.root / "pkg/second.py").exists()
+
+
 def test_execute_worker_task_blocks_broad_read_for_narrow_internal_task(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
+    discovery = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "code_intelligence_query",
+                    "arguments": {"kind": "summary", "path": "pkg"},
+                    "working_directory": ".",
+                }
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Inspecting the repository structure.",
+            },
+        }
+    )
     broad_read = json.dumps(
         {
             "tool_execution_requests": [
@@ -1108,21 +1229,31 @@ def test_execute_worker_task_blocks_broad_read_for_narrow_internal_task(conn, co
             "id": "team-task-1",
             "title": "Locate class declaration only",
             "goal": "Confirm only the class declaration location; do not inspect model bodies.",
-            "owned_paths": ["pkg"],
-            "acceptance_criteria": ["class declaration location is confirmed only"],
-            "test_expectations": [],
-        },
-    }
+                "owned_paths": ["pkg"],
+                "acceptance_criteria": ["class declaration location is confirmed only"],
+                "test_expectations": [],
+                "metadata": {
+                    "read_policy": {
+                        "mode": "focused",
+                        "max_read_lines": 20,
+                    }
+                },
+            },
+        }
 
-    client = ToolRequestClient(broad_read, focused_read, final_content)
+    client = ToolRequestClient(discovery, broad_read, focused_read, final_content)
     result = execute_worker_task(conn, config, task_id=task_id, client=client, plan=plan)
 
     assert result.failures == []
-    assert len(client.requests) == 3
-    second_prompt = json.loads(client.requests[1].prompt)
-    blocked_trace = second_prompt["tool_loop"]["tool_traces"][0]
+    assert len(client.requests) == 4
+    second_prompt = json.loads(client.requests[2].prompt)
+    blocked_trace = next(
+        trace for trace in second_prompt["tool_loop"]["tool_traces"] if trace["error_class"] == "tool_contract_error"
+    )
     assert blocked_trace["status"] == "schema_invalid"
     assert blocked_trace["error_class"] == "tool_contract_error"
+    assert blocked_trace["policy_outcome"]["kind"] == "request_changes"
+    assert blocked_trace["policy_outcome"]["owner"] == "worker_team"
     assert "violates narrow read scope" in blocked_trace["summary"]
     assert "smallest start_line/end_line" in blocked_trace["correction"]
 
@@ -1147,6 +1278,27 @@ def test_execute_worker_task_limits_raw_file_reads(conn, config):
     assert any("worker read_file request limit reached" in failure for failure in result.failures)
     run = get_worker_run(conn, result.worker_run_id)
     assert run["tool_request_ids"] == []
+
+
+def test_execute_worker_task_requires_code_intelligence_before_raw_reads(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {"tool_name": "read_file", "arguments": {"path": "pkg/module.py"}, "working_directory": "."}
+            ],
+            "worker_result": {"tests_run": [], "test_status": "not_run", "failures": [], "notes": "needs context"},
+        }
+    )
+    client = ToolRequestClient(content)
+
+    result = execute_worker_task(conn, config, task_id=task_id, client=client)
+
+    assert any("before code_intelligence_query" in failure for failure in result.failures)
+    run = get_worker_run(conn, result.worker_run_id)
+    assert run["tool_request_ids"] == []
+    assert "code_intelligence_required" in json.loads(client.requests[1].prompt)["tool_loop"]["tool_traces"][0]["error_class"]
 
 
 def test_execute_worker_task_allows_unlimited_code_intelligence_queries_before_completion(conn, config):

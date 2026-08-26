@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -10,7 +12,7 @@ from asec.tracing import TraceContext
 from ..common import append_pm_action, state_project_id
 
 
-def receive_client_answer_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def receive_client_answer_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     project_id = state_project_id(state)
     pending_turn_ids = [
         turn["id"]

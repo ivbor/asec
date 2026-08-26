@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import hashlib
 import json
 import uuid
@@ -54,6 +56,7 @@ ARTIFACT_DIRS = {
     "worker_result": "worker-runs",
     "code_audit_report": "code-audits",
     "post_merge_validation": "post-merge-validations",
+    "product_validation_report": "product-validations",
 }
 
 
@@ -62,7 +65,7 @@ def now() -> str:
 
 
 def write_artifact(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     artifact_type: str,
     content: str | dict[str, Any] | list[Any],

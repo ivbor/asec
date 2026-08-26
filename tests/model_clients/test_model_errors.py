@@ -130,7 +130,8 @@ def test_all_error_classes_have_coverage_defaults():
         classify_model_response(ModelResponse(content="", exit_code=1, stderr="connection reset")).error_class,
         classify_model_response(ModelResponse(content="", exit_code=1, stderr="invalid api key")).error_class,
         classify_model_response(ModelResponse(content="", exit_code=1, stderr="rate limit")).error_class,
-        classify_model_response(ModelResponse(content="", exit_code=1, stderr="timed out")).error_class,
+            classify_model_response(ModelResponse(content="", exit_code=1, stderr="timed out")).error_class,
+            classify_model_response(ModelResponse(content="", exit_code=130)).error_class,
         classify_model_response(
             ModelResponse(content="", exit_code=1, stderr='{"input_error_code":"input_too_large","max_chars":1,"actual_chars":2}')
         ).error_class,

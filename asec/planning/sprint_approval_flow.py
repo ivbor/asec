@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -24,7 +26,7 @@ class SprintApprovalFlowResult:
 
 
 def approve_sprint_for_execution(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     sprint_plan_id: str,
     *,

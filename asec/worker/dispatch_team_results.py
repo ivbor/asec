@@ -7,10 +7,14 @@ returns the parent task to ready when more internal work remains.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
+import json
 import sqlite3
 
-from ..monitoring.artifacts import now
+from ..monitoring.artifacts import now, read_artifact
 from ..monitoring.audit import record_event
+from ..monitoring.storage.repositories.artifacts import get_artifact
 from ..runtime.config import Config
 from .dispatch_team_recovery import reconcile_terminal_running_team_tasks, team_task_status_from_subloop_status
 from .storage.repositories import worker_dispatcher as dispatcher_repo
@@ -25,7 +29,7 @@ from .worker_teams import (
 
 
 def handle_worker_team_without_ready_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
@@ -56,7 +60,7 @@ def handle_worker_team_without_ready_tasks(
 
 
 def record_worker_team_slice_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -68,6 +72,7 @@ def record_worker_team_slice_result(
     latest_execution = result.attempt_results[-1].worker_execution if result.attempt_results else None
     result_ref = latest_execution.result_ref if latest_execution is not None else None
     terminal = team_task_status_from_subloop_status(result.status)
+    blocker = _team_task_blocker(conn, config, latest_execution)
     complete_worker_team_task(
         conn,
         config,
@@ -75,7 +80,7 @@ def record_worker_team_slice_result(
         status=terminal,
         worker_subloop_id=result.worker_subloop_id,
         result_ref=result_ref,
-        blocker=", ".join(latest_execution.failures) if latest_execution and latest_execution.failures else None,
+        blocker=blocker,
         actor="team_lead",
     )
     team_tasks = list_worker_team_tasks(conn, worker_team_id)
@@ -107,8 +112,36 @@ def record_worker_team_slice_result(
     complete_worker_team(conn, config, worker_team_id=worker_team_id, status=team_status, actor="team_lead")
 
 
+def _team_task_blocker(
+    conn: DatabaseConnection,
+    config: Config,
+    execution: object | None,
+) -> str | None:
+    """Persist structured blocker types alongside legacy failure text."""
+    if execution is None:
+        return None
+    failures = list(getattr(execution, "failures", []) or [])
+    result_ref = getattr(execution, "result_ref", None)
+    blocker_type = None
+    if result_ref:
+        artifact = get_artifact(conn, str(result_ref))
+        if artifact is not None:
+            try:
+                payload = json.loads(read_artifact(config, artifact["content_ref"]))
+            except (OSError, TypeError, ValueError, KeyError):
+                payload = {}
+            blocker_report = payload.get("blocker_report") if isinstance(payload, dict) else None
+            if isinstance(blocker_report, dict) and blocker_report.get("blocker_type"):
+                blocker_type = str(blocker_report["blocker_type"])
+    parts = []
+    if blocker_type:
+        parts.append(f"blocker_type:{blocker_type}")
+    parts.extend(str(failure) for failure in failures if str(failure).strip())
+    return "; ".join(parts) or None
+
+
 def return_parent_task_to_ready(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,

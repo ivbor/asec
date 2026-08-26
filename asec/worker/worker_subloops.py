@@ -11,6 +11,8 @@ operator escalation close to the public subloop surface.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -34,6 +36,7 @@ from .subloop_lifecycle import (
     extend_worker_subloop_attempt_limit,
     get_worker_subloop,
     list_worker_subloops,
+    reopen_worker_subloop_for_retry,
 )
 from .subloop_local_review import review_worker_subloop_attempt
 from .subloop_results import WorkerSubloopEscalationResult
@@ -41,7 +44,7 @@ from .subloop_views import subloop_dict
 
 
 def escalate_worker_subloop_terminal(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,

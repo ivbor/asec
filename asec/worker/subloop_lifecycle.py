@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -17,7 +19,7 @@ from .subloop_views import subloop_dict
 
 
 def create_worker_subloop(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -61,7 +63,7 @@ def create_worker_subloop(
     return subloop_id
 
 
-def get_worker_subloop(conn: sqlite3.Connection, subloop_id: str) -> dict[str, Any]:
+def get_worker_subloop(conn: DatabaseConnection, subloop_id: str) -> dict[str, Any]:
     row = subloop_repo.get_worker_subloop(conn, subloop_id)
     if row is None:
         raise ValueError(f"worker subloop not found: {subloop_id}")
@@ -69,7 +71,7 @@ def get_worker_subloop(conn: sqlite3.Connection, subloop_id: str) -> dict[str, A
 
 
 def list_worker_subloops(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -88,7 +90,7 @@ def list_worker_subloops(
 
 
 def extend_worker_subloop_attempt_limit(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,
@@ -129,7 +131,7 @@ def extend_worker_subloop_attempt_limit(
 
 
 def complete_worker_subloop(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,
@@ -167,8 +169,32 @@ def complete_worker_subloop(
     )
 
 
+def reopen_worker_subloop_for_retry(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    worker_subloop_id: str,
+    actor: str = "team_lead",
+) -> None:
+    subloop = subloop_repo.get_worker_subloop(conn, worker_subloop_id)
+    if subloop is None:
+        raise ValueError(f"worker subloop not found: {worker_subloop_id}")
+    if subloop["status"] not in {"blocked", "failed"}:
+        raise ValueError(f"worker subloop retry reopen requires terminal status, got {subloop['status']}")
+    subloop_repo.reopen_worker_subloop_for_retry(conn, worker_subloop_id)
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="worker_subloop.reopened_for_retry",
+        target_type="worker_subloop",
+        target_id=worker_subloop_id,
+        metadata={"task_id": subloop["task_id"], "project_id": subloop["project_id"]},
+    )
+
+
 def prepare_task_for_subloop_retry(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from dataclasses import dataclass, field
@@ -40,7 +42,7 @@ class _Validation:
 
 
 def generate_sprint_plan_from_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -122,7 +124,7 @@ def generate_sprint_plan_from_model(
 
 
 def _call_sprint_planner(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -157,7 +159,7 @@ def _call_sprint_planner(
     return response, invocation_id, payload, model_error
 
 
-def _sprint_prompt(conn: sqlite3.Connection, *, project_id: str, package_id: str, revision_id: str) -> str:
+def _sprint_prompt(conn: DatabaseConnection, *, project_id: str, package_id: str, revision_id: str) -> str:
     package = get_architecture_package(conn, package_id)
     revision = get_architecture_package_revision(conn, revision_id)
     boundaries = list_team_boundaries(conn, package_id)
@@ -176,7 +178,7 @@ def _sprint_prompt(conn: sqlite3.Connection, *, project_id: str, package_id: str
     )
 
 
-def _known_capabilities(conn: sqlite3.Connection, project_id: str) -> list[dict[str, Any]]:
+def _known_capabilities(conn: DatabaseConnection, project_id: str) -> list[dict[str, Any]]:
     global_capabilities = [row for row in list_capabilities(conn) if row["project_id"] is None]
     capabilities = [*global_capabilities, *list_capabilities(conn, project_id)]
     return [
@@ -256,14 +258,14 @@ def _candidate_create(sprint_plan_id: str, project_id: str, payload: dict[str, A
     )
 
 
-def _latest_architecture_revision(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+def _latest_architecture_revision(conn: DatabaseConnection, project_id: str) -> sqlite3.Row | None:
     revisions = list_architecture_package_revisions(conn, project_id=project_id)
     if not revisions:
         return None
     return revisions[-1]
 
 
-def _next_sprint_number(conn: sqlite3.Connection, project_id: str) -> int:
+def _next_sprint_number(conn: DatabaseConnection, project_id: str) -> int:
     plans = list_sprint_plans(conn, project_id=project_id)
     if not plans:
         return 1

@@ -103,6 +103,31 @@ def reported_list(reported_result: dict[str, Any], key: str) -> list[str]:
     return [str(item) for item in value]
 
 
+def reported_failure_records(reported_result: dict[str, Any]) -> list[dict[str, Any]]:
+    value = reported_result.get("failure_records")
+    if not isinstance(value, list):
+        return []
+    records: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        error_class = item.get("error_class")
+        summary = item.get("summary")
+        if not isinstance(error_class, str) or not error_class.strip():
+            continue
+        records.append(
+            {
+                **item,
+                "error_class": error_class.strip(),
+                "source": str(item.get("source") or "worker_result"),
+                "retryable": bool(item.get("retryable", True)),
+                "operator_action": str(item.get("operator_action") or "request_changes"),
+                "summary": summary if isinstance(summary, str) and summary.strip() else error_class.strip(),
+            }
+        )
+    return records
+
+
 def reported_deliverables(reported_result: dict[str, Any]) -> list[dict[str, Any]]:
     value = reported_result.get("deliverables")
     if not isinstance(value, list):

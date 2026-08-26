@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 
@@ -11,7 +13,7 @@ from .storage.repositories import architecture as architecture_repo
 
 
 def create_architecture_package_revision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     revision: ArchitecturePackageRevisionCreate,
     *,
@@ -56,7 +58,7 @@ def create_architecture_package_revision(
     return revision_id
 
 
-def get_architecture_package_revision(conn: sqlite3.Connection, revision_id: str) -> sqlite3.Row:
+def get_architecture_package_revision(conn: DatabaseConnection, revision_id: str) -> sqlite3.Row:
     row = architecture_repo.get_architecture_package_revision(conn, revision_id)
     if row is None:
         raise ValueError(f"architecture package revision not found: {revision_id}")
@@ -64,7 +66,7 @@ def get_architecture_package_revision(conn: sqlite3.Connection, revision_id: str
 
 
 def list_architecture_package_revisions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     architecture_package_id: str | None = None,
@@ -76,7 +78,7 @@ def list_architecture_package_revisions(
     )
 
 
-def _require_approved_package(conn: sqlite3.Connection, package_id: str) -> sqlite3.Row:
+def _require_approved_package(conn: DatabaseConnection, package_id: str) -> sqlite3.Row:
     row = architecture_repo.get_architecture_package(conn, package_id)
     if row is None:
         raise ValueError(f"architecture package not found: {package_id}")
@@ -85,11 +87,11 @@ def _require_approved_package(conn: sqlite3.Connection, package_id: str) -> sqli
     return row
 
 
-def _latest_package_approval_id(conn: sqlite3.Connection, package_id: str) -> str | None:
+def _latest_package_approval_id(conn: DatabaseConnection, package_id: str) -> str | None:
     return architecture_repo.get_latest_architecture_package_approval_id(conn, package_id)
 
 
-def _require_approval(conn: sqlite3.Connection, approval_id: str, package_id: str) -> None:
+def _require_approval(conn: DatabaseConnection, approval_id: str, package_id: str) -> None:
     if not architecture_repo.has_matching_architecture_package_approval(
         conn,
         approval_id=approval_id,
@@ -98,7 +100,7 @@ def _require_approval(conn: sqlite3.Connection, approval_id: str, package_id: st
         raise ValueError("architecture package revision requires matching human architecture approval")
 
 
-def _require_same_project_package(conn: sqlite3.Connection, package_id: str, project_id: str) -> None:
+def _require_same_project_package(conn: DatabaseConnection, package_id: str, project_id: str) -> None:
     row_project_id = architecture_repo.get_architecture_package_project_id(conn, package_id)
     if row_project_id is None:
         raise ValueError(f"architecture package not found: {package_id}")
@@ -106,5 +108,5 @@ def _require_same_project_package(conn: sqlite3.Connection, package_id: str, pro
         raise ValueError("superseded architecture package must belong to the same project")
 
 
-def _next_project_version(conn: sqlite3.Connection, project_id: str) -> int:
+def _next_project_version(conn: DatabaseConnection, project_id: str) -> int:
     return architecture_repo.get_next_architecture_package_version(conn, project_id)

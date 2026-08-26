@@ -31,6 +31,7 @@ class WorkerExecutionResult:
 @dataclass(frozen=True)
 class WorkspaceSnapshot:
     files: dict[str, str | None] = field(default_factory=dict)
+    contents: dict[str, str | None] = field(default_factory=dict)
 
     def changed_paths(self, other: "WorkspaceSnapshot") -> list[str]:
         paths = sorted(set(self.files) | set(other.files))
@@ -51,6 +52,7 @@ class ToolTrace:
     error_class: str = "none"
     correction: str | None = None
     blocking: bool = False
+    policy_outcome: dict[str, Any] | None = None
 
     def to_prompt_payload(self) -> dict[str, Any]:
         payload = {
@@ -67,4 +69,6 @@ class ToolTrace:
         }
         if self.correction is not None:
             payload["correction"] = self.correction
+        if self.policy_outcome is not None:
+            payload["policy_outcome"] = self.policy_outcome
         return payload

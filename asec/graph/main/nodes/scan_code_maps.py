@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -9,7 +11,7 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def scan_code_maps_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def scan_code_maps_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     actions = scan_needed_code_maps(
         conn,
         state_config(state),

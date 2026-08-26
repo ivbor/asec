@@ -7,6 +7,8 @@ dispatcher, persisted sprint-worker-run rows, and CLI/API callers.
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from dataclasses import dataclass, field
@@ -73,7 +75,7 @@ def dispatch_result_from_worker_result(task_id: str, result: WorkerExecutionResu
 
 
 def dispatch_result_from_subloop_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     task_id: str,
     result: WorkerSubloopRunResult,
     *,

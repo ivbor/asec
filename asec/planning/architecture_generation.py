@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
 from asec.model_clients.errors import ModelErrorClassification, classify_model_response
 from asec.model_clients.invocation_events import record_model_call_invocation
 from asec.runtime.config import Config
+from asec.control.storage.repositories.projects import get_project
 
 from .architecture import create_architecture_decision, create_architecture_package, list_architecture_packages
 from .architecture_reviews import create_architecture_review
@@ -16,6 +20,7 @@ from .models import ArchitectureDecisionCreate, ArchitecturePackageCreate, Archi
 from .requirements import get_requirements
 from .requirements_history import list_requirements_history
 from .team_boundaries import create_team_boundary
+from .pm import list_interview_turns
 
 
 @dataclass(frozen=True)
@@ -38,7 +43,7 @@ class _Validation:
 
 
 def generate_architecture_from_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -133,7 +138,7 @@ def generate_architecture_from_model(
 
 
 def _call_architect(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -145,7 +150,7 @@ def _call_architect(
         ModelRequest(
             system_prompt=system_prompt,
             prompt=prompt,
-            working_directory=str(config.root),
+            working_directory=str(_project_working_directory(conn, config, project_id)),
             metadata={"role": "software_architect", "model_call": "architecture_runtime"},
         )
     )
@@ -165,7 +170,7 @@ def _call_architect(
 
 
 def _call_engineering_lead(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -179,7 +184,7 @@ def _call_engineering_lead(
         ModelRequest(
             system_prompt=system_prompt,
             prompt=prompt,
-            working_directory=str(config.root),
+            working_directory=str(_project_working_directory(conn, config, project_id)),
             metadata={"role": "engineering_lead", "model_call": "architecture_runtime"},
         )
     )
@@ -198,13 +203,22 @@ def _call_engineering_lead(
     return response, invocation_id, payload, error
 
 
-def _architect_prompt(conn: sqlite3.Connection, project_id: str) -> str:
+def _architect_prompt(conn: DatabaseConnection, project_id: str) -> str:
     requirements = get_requirements(conn, project_id)
     history = list_requirements_history(conn, project_id)
     latest_history_id = history[-1]["id"] if history else None
     return json.dumps(
         {
             "project_id": project_id,
+            "project_context": _project_context(conn, project_id),
+            "architecture_pm_clarifications": [
+                {
+                    "question": turn["question"],
+                    "answer": turn["answer"],
+                }
+                for turn in list_interview_turns(conn, project_id)
+                if str(turn["source"]).startswith("architecture_council:") and turn["answer"] is not None
+            ],
             "requirements_history_id": latest_history_id,
             "requirements": {
                 "summary": requirements["summary"],
@@ -224,6 +238,36 @@ def _architect_prompt(conn: sqlite3.Connection, project_id: str) -> str:
         indent=2,
         sort_keys=True,
     )
+
+
+def _project_working_directory(conn: DatabaseConnection, config: Config, project_id: str) -> Path:
+    project = get_project(conn, project_id)
+    if project is None:
+        return config.root
+    return Path(project["repo_path"]).resolve()
+
+
+def _project_context(conn: DatabaseConnection, project_id: str) -> dict[str, Any]:
+    project = get_project(conn, project_id)
+    if project is None:
+        return {"project_kind": "unknown", "repository_path": None, "target_documents": {}}
+    repository_path = Path(project["repo_path"]).resolve()
+    documents: dict[str, str] = {}
+    for name in ["08_positioning_options.md", "README.md", "README.rst"]:
+        path = repository_path / name
+        if not path.is_file():
+            continue
+        documents[name] = path.read_text(encoding="utf-8")[:12000]
+    return {
+        "project_kind": project["project_kind"],
+        "repository_path": str(repository_path),
+        "working_directory": str(repository_path),
+        "target_documents": documents,
+        "instruction": (
+            "For product-validation projects, reason about the target repository as the product under review. "
+            "Do not substitute ASEC's own product requirements for the target repository's requirements."
+        ),
+    }
 
 
 def _engineering_lead_prompt(package_id: str, architect_payload: dict[str, Any]) -> str:
@@ -359,7 +403,7 @@ def _team_boundary_create(package_id: str, payload: dict[str, Any]) -> TeamBound
 
 
 def _record_invocation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     role: str,

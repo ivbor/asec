@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
+import json
 import sqlite3
 import uuid
 from typing import Any
 
 from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
+from ..policies import worker_subloop_review_policy_outcome
 from ..review.models import ReviewCreate
 from ..review.reviews import create_review
 from ..runtime.config import Config
@@ -17,7 +21,7 @@ from .worker_views import worker_review_dict
 
 
 def create_worker_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     review: WorkerReviewCreate,
     *,
@@ -48,11 +52,16 @@ def create_worker_review(
     )
     link_id = str(uuid.uuid4())
     timestamp = now()
+    policy_outcome = review.policy_outcome or worker_subloop_review_policy_outcome(
+        verdict=review.verdict,
+        reason="worker review verdict",
+    ).to_dict()
     worker_repo.insert_worker_review_link(
         conn,
         link_id=link_id,
         worker_run_id=review.worker_run_id,
         review_id=review_id,
+        policy_outcome_json=json.dumps(policy_outcome),
         created_at=timestamp,
     )
     worker_repo.mark_worker_run_reviewed(conn, review.worker_run_id)
@@ -69,13 +78,14 @@ def create_worker_review(
             "review_id": review_id,
             "verdict": review.verdict,
             "reviewer_role": review.reviewer_role,
+            "policy_outcome": policy_outcome,
         },
     )
     return review_id
 
 
 def list_worker_reviews(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_run_id: str | None = None,
     task_id: str | None = None,
@@ -92,6 +102,6 @@ def list_worker_reviews(
     return [worker_review_dict(row) for row in rows]
 
 
-def worker_review_for_run(conn: sqlite3.Connection, worker_run_id: str) -> dict[str, Any] | None:
+def worker_review_for_run(conn: DatabaseConnection, worker_run_id: str) -> dict[str, Any] | None:
     rows = list_worker_reviews(conn, worker_run_id=worker_run_id)
     return rows[0] if rows else None

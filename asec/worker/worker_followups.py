@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -19,7 +21,7 @@ from .worker_reviews import worker_review_for_run
 
 
 def create_follow_up_task_candidates_from_worker_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -97,7 +99,7 @@ def create_follow_up_task_candidates_from_worker_review(
 
 
 def create_follow_up_task_candidate_from_worker_blocker(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,

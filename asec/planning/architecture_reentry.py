@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -43,7 +45,7 @@ class _Validation:
 
 
 def decide_architecture_reentry(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     project_id: str,
     *,
@@ -60,6 +62,12 @@ def decide_architecture_reentry(
             should_run=False,
             reason="already_approved",
             package_id=approved_package["id"],
+        )
+    if latest_package["status"] == "changes_requested":
+        return ArchitectureReentryDecision(
+            should_run=True,
+            reason="operator_requested_revision",
+            package_id=latest_package["id"],
         )
     if list_architecture_package_revisions(conn, project_id=project_id):
         return ArchitectureReentryDecision(
@@ -89,26 +97,26 @@ def _latest_package_with_status(packages: list[sqlite3.Row], status: str) -> sql
     return next((package for package in packages if package["status"] == status), None)
 
 
-def _has_pending_architecture_clarification(conn: sqlite3.Connection, project_id: str) -> bool:
+def _has_pending_architecture_clarification(conn: DatabaseConnection, project_id: str) -> bool:
     return any(
         turn["answer"] is None and str(turn["source"]).startswith("architecture_council:")
         for turn in list_interview_turns(conn, project_id)
     )
 
 
-def _has_answered_architecture_clarification(conn: sqlite3.Connection, project_id: str) -> bool:
+def _has_answered_architecture_clarification(conn: DatabaseConnection, project_id: str) -> bool:
     return any(
         turn["answer"] is not None and str(turn["source"]).startswith("architecture_council:")
         for turn in list_interview_turns(conn, project_id)
     )
 
 
-def _has_architecture_review_requiring_changes(conn: sqlite3.Connection, package_id: str) -> bool:
+def _has_architecture_review_requiring_changes(conn: DatabaseConnection, package_id: str) -> bool:
     return any(review["verdict"] in {"request_changes", "block"} for review in list_architecture_reviews(conn, package_id))
 
 
 def _review_reentry_with_model(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     project_id: str,
     package_id: str,
@@ -161,7 +169,7 @@ def _review_reentry_with_model(
     )
 
 
-def _reentry_prompt(conn: sqlite3.Connection, project_id: str, package_id: str) -> str:
+def _reentry_prompt(conn: DatabaseConnection, project_id: str, package_id: str) -> str:
     package = _row_dict(next(package for package in list_architecture_packages(conn, project_id) if package["id"] == package_id))
     clarifications = [
         _row_dict(turn)
@@ -223,7 +231,7 @@ def _parse_reentry_response(content: str) -> tuple[dict[str, Any], _Validation]:
 
 
 def _record_reentry_invocation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import threading
@@ -10,6 +12,7 @@ from typing import Any
 from ..control.approvals import create_approval
 from ..monitoring.artifacts import now, write_artifact
 from ..monitoring.audit import record_event
+from ..policies import policy_kind
 from ..review.code_audits import evaluate_code_audit_trigger
 from ..runtime.config import Config
 from ..runtime.constants import WORKER_RUN_STATUSES
@@ -29,7 +32,7 @@ _WORKER_RUN_ATTEMPT_INSERT_LOCK = threading.Lock()
 
 
 def create_worker_run(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     worker_run: WorkerRunCreate,
     *,
@@ -88,7 +91,7 @@ def create_worker_run(
     return run_id
 
 
-def get_worker_run(conn: sqlite3.Connection, worker_run_id: str) -> dict[str, Any]:
+def get_worker_run(conn: DatabaseConnection, worker_run_id: str) -> dict[str, Any]:
     row = worker_repo.get_worker_run(conn, worker_run_id)
     if row is None:
         raise ValueError(f"worker run not found: {worker_run_id}")
@@ -96,7 +99,7 @@ def get_worker_run(conn: sqlite3.Connection, worker_run_id: str) -> dict[str, An
 
 
 def list_worker_runs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     task_id: str | None = None,
     project_id: str | None = None,
@@ -119,7 +122,7 @@ def list_worker_runs(
 
 
 def submit_worker_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     result: WorkerResultCreate,
     *,
@@ -141,10 +144,12 @@ def submit_worker_result(
         "project_id": row["project_id"],
         "context_bundle_id": row["context_bundle_id"],
         "changed_files": result.changed_files,
+        "diff_ref": None,
         "tool_request_ids": result.tool_request_ids,
         "tests_run": result.tests_run,
         "test_status": result.test_status,
         "failures": result.failures,
+        "failure_records": result.failure_records,
         "acceptance_criteria_coverage": result.acceptance_criteria_coverage,
         "deliverables": result.deliverables,
         "path_expansion_requests": result.path_expansion_requests,
@@ -153,6 +158,19 @@ def submit_worker_result(
         "structured_report": result.structured_report,
         "submitted_at": timestamp,
     }
+    diff_ref = None
+    if result.diff:
+        diff_ref = write_artifact(
+            conn,
+            config,
+            "diff",
+            result.diff,
+            created_by=actor,
+            project_id=row["project_id"],
+            task_id=row["task_id"],
+            suffix=".diff",
+        )
+        payload["diff_ref"] = diff_ref
     result_ref = write_artifact(
         conn,
         config,
@@ -184,6 +202,7 @@ def submit_worker_result(
             "tool_request_count": len(result.tool_request_ids),
             "test_status": result.test_status,
             "failure_count": len(result.failures),
+            "failure_record_count": len(result.failure_records),
             "has_blocker_report": result.blocker_report is not None,
             "has_structured_report": bool(result.structured_report),
         },
@@ -195,7 +214,7 @@ def submit_worker_result(
 
 
 def decide_worker_run(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     decision: WorkerDecisionCreate,
 ) -> str:
@@ -208,8 +227,9 @@ def decide_worker_run(
     review = worker_review_for_run(conn, decision.worker_run_id)
     if review is None:
         raise ValueError("operator decision requires engineering-lead worker review")
-    if decision.decision == "accept" and review["verdict"] != "approve":
-        raise ValueError("operator acceptance requires an approve engineering-lead review")
+    review_policy_kind = policy_kind(review.get("policy_outcome"))
+    if decision.decision == "accept" and review_policy_kind != "accept":
+        raise ValueError("operator acceptance requires an accept worker review policy outcome")
     approval_decision = "approved" if decision.decision == "accept" else "rejected"
     approval_id = create_approval(
         conn,
@@ -227,6 +247,7 @@ def decide_worker_run(
                 "worker_run_status_before": worker_run["status"],
                 "review_id": review["review_id"],
                 "review_verdict": review["verdict"],
+                "review_policy_outcome": review["policy_outcome"],
             },
         ),
     )
@@ -281,12 +302,12 @@ def _is_internal_worker_run(metadata: dict[str, Any]) -> bool:
     )
 
 
-def _next_attempt_number(conn: sqlite3.Connection, task_id: str) -> int:
+def _next_attempt_number(conn: DatabaseConnection, task_id: str) -> int:
     return worker_repo.next_attempt_number(conn, task_id)
 
 
 def _insert_worker_run_with_attempt_retry(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     run_id: str,
     worker_run: WorkerRunCreate,
@@ -323,7 +344,7 @@ def _insert_worker_run_with_attempt_retry(
 
 
 def _write_plan_artifact(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     plan: str | dict[str, Any] | list[Any] | None,
     *,
@@ -345,7 +366,7 @@ def _write_plan_artifact(
 
 
 def _require_tool_requests_for_run(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_run: sqlite3.Row,
     tool_request_ids: list[str],
 ) -> None:

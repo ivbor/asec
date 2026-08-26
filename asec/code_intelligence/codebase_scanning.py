@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import fnmatch
 import hashlib
 from pathlib import Path
@@ -85,7 +87,7 @@ def path_matches(path: str, pattern: str) -> bool:
 
 
 def persist_dependency_edges(
-    conn: Any,
+    conn: DatabaseConnection,
     repo: Any,
     *,
     codebase_map_id: str,

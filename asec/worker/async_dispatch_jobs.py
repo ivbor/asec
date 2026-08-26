@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -54,7 +56,7 @@ JobRunner = Callable[[Config, str, ClientFactory, ClientFactory, str], Awaitable
 
 
 def create_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     create: AsyncDispatchJobCreate,
     *,
@@ -89,7 +91,7 @@ def create_async_dispatch_job(
 
 
 async def execute_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
@@ -142,7 +144,7 @@ async def execute_async_dispatch_job(
 
 
 async def execute_next_queued_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None = None,
@@ -164,7 +166,7 @@ async def execute_next_queued_async_dispatch_job(
 
 
 async def schedule_queued_async_dispatch_jobs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None = None,
@@ -213,7 +215,7 @@ async def _run_async_dispatch_job_with_own_connection(
         conn.close()
 
 
-def get_async_dispatch_job(conn: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+def get_async_dispatch_job(conn: DatabaseConnection, job_id: str) -> dict[str, Any]:
     row = dispatcher_repo.get_async_dispatch_job(conn, job_id)
     if row is None:
         raise ValueError(f"async dispatch job not found: {job_id}")
@@ -221,7 +223,7 @@ def get_async_dispatch_job(conn: sqlite3.Connection, job_id: str) -> dict[str, A
 
 
 def list_async_dispatch_jobs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     status: str | None = None,
@@ -238,7 +240,7 @@ def list_async_dispatch_jobs(
 
 
 def count_async_dispatch_jobs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     status: str | None = None,
@@ -255,13 +257,16 @@ def count_async_dispatch_jobs(
 
 
 def retry_failed_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
     actor: str = "orchestrator",
 ) -> str:
     failed_job = get_async_dispatch_job(conn, job_id)
+    for existing in list_async_dispatch_jobs(conn):
+        if existing["metadata"].get("retry_of") == job_id:
+            return str(existing["id"])
     if failed_job["status"] != "failed":
         raise ValueError(f"async dispatch job retry requires failed status: {job_id}")
     retry_job_id = create_async_dispatch_job(
@@ -293,7 +298,7 @@ def retry_failed_async_dispatch_job(
 
 
 def abandon_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
@@ -301,6 +306,8 @@ def abandon_async_dispatch_job(
     actor: str = "orchestrator",
 ) -> None:
     job = get_async_dispatch_job(conn, job_id)
+    if job["status"] == "abandoned":
+        return
     if job["status"] not in {"queued", "running", "failed"}:
         raise ValueError(f"async dispatch job abandon requires queued, running, or failed status: {job_id}")
     metadata = {
@@ -329,13 +336,16 @@ def abandon_async_dispatch_job(
 
 
 def recover_running_async_dispatch_job(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
     reason: str,
     actor: str = "orchestrator",
 ) -> str:
+    for existing in list_async_dispatch_jobs(conn):
+        if existing["metadata"].get("recovery_of") == job_id:
+            return str(existing["id"])
     running_job = get_async_dispatch_job(conn, job_id)
     if running_job["status"] != "running":
         raise ValueError(f"async dispatch job recovery requires running status: {job_id}")
@@ -369,7 +379,7 @@ def recover_running_async_dispatch_job(
 
 
 def mark_async_dispatch_job_started(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
@@ -394,7 +404,7 @@ def mark_async_dispatch_job_started(
 
 
 def mark_async_dispatch_job_completed(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,
@@ -421,7 +431,7 @@ def mark_async_dispatch_job_completed(
 
 
 def mark_async_dispatch_job_failed(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     job_id: str,
     *,

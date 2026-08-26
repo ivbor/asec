@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -14,7 +16,7 @@ from asec.worker.dispatch_team_tasks import (
 from .common import state_actor, state_config, state_task_id
 
 
-def record_team_result_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def record_team_result_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     result = state.get("worker_subloop_result")
     if result is None:
         raise ValueError("record team result node requires worker subloop result")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -21,7 +23,7 @@ from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def assemble_task_context(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     task_id: str,
     *,
@@ -160,7 +162,7 @@ def assemble_task_context(
 
 
 def _latest_project_map(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     project_id: str,
     *,
@@ -182,7 +184,7 @@ def _latest_project_map(
     return list_codebase_maps(conn, project_id=project_id)[0] | {"id": map_id}
 
 
-def _code_intelligence_waiver(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def _code_intelligence_waiver(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     rows = code_intelligence_repo.list_code_intelligence_waivers_for_task(conn, task_id)
     for row in rows:
         if row["reason"] and row["reason"].strip():
@@ -214,7 +216,7 @@ def _path_in_scope(path: str, owned_paths: list[str]) -> bool:
 
 
 def _ownership_hints_for_selected_paths(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     project_id: str,
     selected_paths: list[str],
 ) -> list[dict[str, Any]]:
@@ -244,7 +246,7 @@ def _ownership_hints_for_selected_paths(
 
 
 def _symbol_descriptions_for_selected_paths(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     codebase_map_id: str,
     selected_path_set: set[str],
 ) -> dict[str, list[dict[str, Any]]]:

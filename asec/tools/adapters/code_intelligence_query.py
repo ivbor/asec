@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -14,7 +16,7 @@ from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def execute(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     args: dict[str, Any],

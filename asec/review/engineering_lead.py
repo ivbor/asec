@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 from typing import Any
@@ -11,12 +13,12 @@ from asec.planning.pm_clarifications import create_pm_clarification_turn
 from .quality_benchmarks import get_project_regression_benchmarks
 from .related_work import build_related_work_packet, build_worker_run_summary, task_status
 from .storage.repositories import engineering_lead as engineering_lead_repo
-from .triage_policy import decide_worker_triage
+from .triage_policy import decide_worker_triage, triage_action_label
 from ..tools.storage.repositories import allowlist as allowlist_repo
 
 
 def triage_worker_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -36,14 +38,16 @@ def triage_worker_result(
         "task_id": subject["task_id"],
         "project_id": subject["project_id"],
         "recommended_action": decision.recommended_action,
+        "action_label": triage_action_label(decision.recommended_action),
         "recommended_operator_decision": decision.recommended_operator_decision,
+        "policy_outcome": decision.policy_outcome.to_dict(),
         "reason": decision.reason,
         "repo_regression_benchmarks": get_project_regression_benchmarks(conn, subject["project_id"], config=config),
         "related_work_packet": packet,
     }
 
 
-def _result_with_allowlist_request_statuses(conn: sqlite3.Connection, result: dict[str, Any] | None) -> dict[str, Any] | None:
+def _result_with_allowlist_request_statuses(conn: DatabaseConnection, result: dict[str, Any] | None) -> dict[str, Any] | None:
     if result is None:
         return None
     request_ids = [_allowlist_request_id(str(failure)) for failure in result.get("failures", []) if isinstance(failure, str)]
@@ -56,6 +60,10 @@ def _result_with_allowlist_request_statuses(conn: sqlite3.Connection, result: di
         return result
     enriched = dict(result)
     enriched["allowlist_request_statuses"] = statuses
+    enriched["failure_records"] = _failure_records_with_allowlist_statuses(
+        result.get("failure_records", []),
+        statuses,
+    )
     return enriched
 
 
@@ -66,8 +74,35 @@ def _allowlist_request_id(failure: str) -> str | None:
     return failure.split(marker, 1)[1].strip().split()[0].strip(".,;")
 
 
+def _failure_records_with_allowlist_statuses(value: Any, statuses: dict[str, str]) -> list[dict[str, Any]]:
+    records = [dict(record) for record in value if isinstance(record, dict)] if isinstance(value, list) else []
+    known = {record.get("allowlist_request_id") for record in records}
+    for request_id, status in statuses.items():
+        if request_id in known:
+            for record in records:
+                if record.get("allowlist_request_id") == request_id:
+                    record["allowlist_status"] = status
+                    if status == "rejected":
+                        record["operator_action"] = "request_denied_tool_command_correction"
+            continue
+        records.append(
+            {
+                "error_class": "permission_denied",
+                "source": "tool_allowlist",
+                "retryable": status != "rejected",
+                "operator_action": "request_denied_tool_command_correction"
+                if status == "rejected"
+                else "request_tool_policy_remediation",
+                "allowlist_request_id": request_id,
+                "allowlist_status": status,
+                "summary": f"allowlist request {request_id} is {status}",
+            }
+        )
+    return records
+
+
 def ensure_worker_blocker_follow_up_relation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -106,7 +141,7 @@ def ensure_worker_blocker_follow_up_relation(
 
 
 def create_pm_clarification_from_worker_blocker(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -151,7 +186,7 @@ def create_pm_clarification_from_worker_blocker(
     return turn_id
 
 
-def _existing_blocker_follow_up(conn: sqlite3.Connection, worker_run_id: str) -> dict[str, Any] | None:
+def _existing_blocker_follow_up(conn: DatabaseConnection, worker_run_id: str) -> dict[str, Any] | None:
     row = engineering_lead_repo.get_worker_blocker_follow_up_candidate_for_run(conn, worker_run_id)
     if row is None:
         return None

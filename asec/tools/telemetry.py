@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -13,7 +15,7 @@ from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def record_tool_request_runtime_log(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: ToolRequestCreate,
     *,
@@ -55,7 +57,7 @@ def record_tool_request_runtime_log(
 
 
 def record_permission_decision_trace(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     request: ToolRequestCreate,
     *,
     request_id: str,
@@ -108,7 +110,7 @@ def tool_execution_trace_metadata(
 
 
 def record_tool_execution_trace_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     context: TraceContext,
@@ -133,7 +135,7 @@ def record_tool_execution_trace_event(
 
 
 def record_tool_execution_runtime_log(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
     *,

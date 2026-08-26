@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -13,7 +15,7 @@ from .storage.repositories.failures import insert_failure
 
 
 def create_failure(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     failure: FailureCreate,
     *,
     config: Config | None = None,

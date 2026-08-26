@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import uuid
 from pathlib import Path
 from typing import Any
@@ -14,7 +16,7 @@ from .storage.repositories.projects import insert_project
 from .storage.repositories.projects import list_projects as list_project_rows
 
 
-def create_project(conn: Any, config: Config, project: ProjectCreate, *, actor: str = "operator") -> str:
+def create_project(conn: DatabaseConnection, config: Config, project: ProjectCreate, *, actor: str = "operator") -> str:
     project.validate()
     project_id = str(uuid.uuid4())
     timestamp = now()
@@ -25,6 +27,7 @@ def create_project(conn: Any, config: Config, project: ProjectCreate, *, actor: 
         name=project.name,
         description=project.description,
         repo_path=repo_path,
+        project_kind=project.project_kind,
         owner=project.owner,
         timestamp=timestamp,
     )
@@ -54,5 +57,5 @@ def create_project(conn: Any, config: Config, project: ProjectCreate, *, actor: 
     return project_id
 
 
-def list_projects(conn: Any) -> list[Any]:
+def list_projects(conn: DatabaseConnection) -> list[Any]:
     return list_project_rows(conn)

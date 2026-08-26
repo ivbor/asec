@@ -2,6 +2,7 @@ import json
 
 from asec.review.engineering_lead import build_related_work_packet, triage_worker_result
 from asec.review.related_work import build_worker_run_summary
+from asec.review.triage_policy import classify_worker_result_failures, decide_worker_triage
 from asec.planning.models import SprintTaskCandidateCreate
 from asec.control.models import TaskCreate
 from asec.worker.models import WorkerResultCreate, WorkerRunCreate
@@ -9,7 +10,11 @@ from asec.planning.sprint_tasks import create_sprint_task_candidate
 from asec.control.states import transition_task
 from asec.control.tasks import create_task
 from asec.code_intelligence import assemble_task_context
-from asec.tools.allowlist import ensure_test_command_allowlist_request, reject_test_command_allowlist_request
+from asec.tools.allowlist import (
+    approve_test_command_allowlist_request,
+    ensure_test_command_allowlist_request,
+    reject_test_command_allowlist_request,
+)
 from asec.worker.workers import create_follow_up_task_candidate_from_worker_blocker
 from asec.worker.workers import create_worker_run, submit_worker_result
 from asec.monitoring.artifacts import read_artifact
@@ -176,6 +181,7 @@ def test_blocker_triage_recommends_follow_up_and_recognizes_existing_candidate(c
 
     triage = triage_worker_result(conn, config, worker_run_id=run_id, sprint_plan_id=sprint_plan_id)
     assert triage["recommended_action"] == "create_follow_up_candidate"
+    assert triage["action_label"] == "follow_up_candidate_required"
     assert triage["recommended_operator_decision"] == "request_changes"
 
     candidate_id = create_follow_up_task_candidate_from_worker_blocker(
@@ -186,6 +192,7 @@ def test_blocker_triage_recommends_follow_up_and_recognizes_existing_candidate(c
     )
     repeated = triage_worker_result(conn, config, worker_run_id=run_id, sprint_plan_id=sprint_plan_id)
     assert repeated["recommended_action"] == "blocked_by_existing_follow_up"
+    assert repeated["action_label"] == "existing_follow_up_blocks_retry"
     assert repeated["related_work_packet"]["related_items"][0]["id"] == candidate_id
 
 
@@ -211,7 +218,14 @@ def test_blocker_triage_routes_unclear_requirements_to_pm_clarification(conn, co
     triage = triage_worker_result(conn, config, worker_run_id=run_id, sprint_plan_id="plan-id")
 
     assert triage["recommended_action"] == "request_pm_clarification"
+    assert triage["action_label"] == "pm_clarification_required"
     assert triage["recommended_operator_decision"] == "request_changes"
+    assert triage["policy_outcome"] == {
+        "kind": "needs_pm",
+        "owner": "pm",
+        "retryable": True,
+        "reason": "worker-team blocker describes unclear product or requirements context",
+    }
 
 
 def test_blocker_triage_blocks_retry_when_relevancy_finds_manually_promoted_follow_up(conn, config):
@@ -306,12 +320,50 @@ def test_worker_triage_classifies_transport_and_pre_structured_ownership_failure
             worker_run_id=transport_run_id,
             test_status="blocked",
             failures=["worker model exited with code 1"],
+            failure_records=[
+                {
+                    "error_class": "model_transport_failure",
+                    "source": "model_client",
+                    "retryable": False,
+                }
+            ],
         ),
     )
 
     transport = triage_worker_result(conn, config, worker_run_id=transport_run_id)
     assert transport["recommended_action"] == "reject_attempt"
+    assert transport["action_label"] == "worker_attempt_rejected"
     assert transport["recommended_operator_decision"] == "reject"
+    assert transport["policy_outcome"]["kind"] == "failed"
+    assert transport["policy_outcome"]["owner"] == "worker_team"
+    assert transport["policy_outcome"]["retryable"] is False
+
+    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (task_id,))
+    timeout_run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=timeout_run_id,
+            test_status="blocked",
+            failures=["worker model exited with code 124"],
+            failure_records=[
+                {
+                    "error_class": "model_timeout",
+                    "source": "model_client",
+                    "retryable": True,
+                }
+            ],
+        ),
+    )
+
+    timeout = triage_worker_result(conn, config, worker_run_id=timeout_run_id)
+    assert timeout["recommended_action"] == "retry_model_invocation"
+    assert timeout["action_label"] == "retryable_model_invocation"
+    assert timeout["recommended_operator_decision"] == "request_changes"
+    assert timeout["policy_outcome"]["kind"] == "retryable_block"
+    assert timeout["policy_outcome"]["owner"] == "worker_team"
+    assert timeout["policy_outcome"]["retryable"] is True
 
     # Reset task status to allow a second attempt in the same compact fixture.
     conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (task_id,))
@@ -325,19 +377,96 @@ def test_worker_triage_classifies_transport_and_pre_structured_ownership_failure
             failures=[
                 "Blocked by ownership constraint: extracting into a focused module requires a non-owned path."
             ],
+            failure_records=[
+                {
+                    "error_class": "ownership_violation",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_structured_blocker_or_follow_up",
+                }
+            ],
             notes="Implementation was not attempted because the requested extraction cannot be completed.",
         ),
     )
 
     ownership = triage_worker_result(conn, config, worker_run_id=ownership_run_id)
     assert ownership["recommended_action"] == "request_structured_blocker_or_follow_up"
+    assert ownership["action_label"] == "structured_blocker_required"
     assert ownership["recommended_operator_decision"] == "request_changes"
+    assert ownership["policy_outcome"]["kind"] == "request_changes"
+    assert ownership["policy_outcome"]["owner"] == "worker_team"
+    assert ownership["policy_outcome"]["retryable"] is True
     same_task = [
         item
         for item in ownership["related_work_packet"]["related_items"]
         if item["id"] == transport_run_id
     ][0]
     assert same_task["relationship"] == "same_task_attempt"
+
+
+def test_worker_result_failure_classifier_groups_structured_failure_records():
+    classification = classify_worker_result_failures(
+        {
+            "test_status": "blocked",
+            "failure_records": [
+                {
+                    "error_class": "permission_denied",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_denied_tool_command_correction",
+                    "allowlist_status": "rejected",
+                }
+            ],
+            "allowlist_request_statuses": {"request-1": "rejected"},
+        }
+    )
+
+    assert classification.tool_policy_blocker is True
+    assert classification.permanently_denied_tool_command is True
+    assert classification.rejected_allowlist_request is True
+    assert classification.transport_failure is False
+
+
+def test_worker_result_failure_classifier_escalates_missing_dependency():
+    classification = classify_worker_result_failures(
+        {
+            "test_status": "blocked",
+            "failure_records": [
+                {
+                    "error_class": "dependency_blocked",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_policy_remediation",
+                }
+            ],
+        }
+    )
+
+    assert classification.dependency_blocker is True
+    assert classification.tool_policy_blocker is True
+
+
+def test_worker_triage_escalates_missing_dependency_to_engineering_lead():
+    decision = decide_worker_triage(
+        {
+            "test_status": "blocked",
+            "failure_records": [
+                {
+                    "error_class": "dependency_blocked",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_policy_remediation",
+                }
+            ],
+        },
+        related_work_packet={},
+        existing_follow_up=None,
+    )
+
+    assert decision.recommended_action == "request_tool_policy_remediation"
+    assert decision.policy_outcome.kind == "needs_capability"
+    assert decision.policy_outcome.owner == "engineering_lead"
+    assert "install the dependency" in decision.reason
 
 
 def test_worker_triage_sends_verified_no_change_result_to_implementation_review(conn, config):
@@ -356,6 +485,9 @@ def test_worker_triage_sends_verified_no_change_result_to_implementation_review(
     triage = triage_worker_result(conn, config, worker_run_id=run_id)
 
     assert triage["recommended_action"] == "implementation_review"
+    assert triage["action_label"] == "implementation_review_required"
+    assert triage["policy_outcome"]["kind"] == "request_changes"
+    assert triage["policy_outcome"]["owner"] == "team_lead"
     assert triage["reason"] == "worker completed a no-change task with acceptance evidence"
     assert triage["repo_regression_benchmarks"]["coverage"]["command"] == [
         ".venv/bin/python",
@@ -405,6 +537,14 @@ def test_worker_triage_requests_changes_for_tool_contract_errors(conn, config):
                 "tool_contract_error: tool request 0 invalid or failed: "
                 "ValueError: edit_file has unsupported argument(s): instructions"
             ],
+            failure_records=[
+                {
+                    "error_class": "tool_contract_error",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_contract_correction",
+                }
+            ],
             notes="The worker needs to retry with the supported edit_file schema.",
         ),
     )
@@ -412,6 +552,7 @@ def test_worker_triage_requests_changes_for_tool_contract_errors(conn, config):
     triage = triage_worker_result(conn, config, worker_run_id=run_id)
 
     assert triage["recommended_action"] == "request_tool_contract_correction"
+    assert triage["action_label"] == "tool_contract_correction_required"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker used invalid supervised tool request schemas"
 
@@ -428,6 +569,14 @@ def test_worker_triage_requests_changes_for_result_contract_errors(conn, config)
             failures=[
                 "result_contract_error: deliverable D1 claimed satisfied tooling_change "
                 "without recorded changed files"
+            ],
+            failure_records=[
+                {
+                    "error_class": "result_contract_error",
+                    "source": "result_control",
+                    "retryable": True,
+                    "operator_action": "request_result_contract_correction",
+                }
             ],
             deliverables=[
                 {
@@ -446,6 +595,7 @@ def test_worker_triage_requests_changes_for_result_contract_errors(conn, config)
     triage = triage_worker_result(conn, config, worker_run_id=run_id)
 
     assert triage["recommended_action"] == "request_result_contract_correction"
+    assert triage["action_label"] == "result_contract_correction_required"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker result package made a claim contradicted by deterministic execution evidence"
 
@@ -463,6 +613,14 @@ def test_worker_triage_requests_changes_for_permanently_denied_tool_command(conn
                 "tool_policy_blocker: tool request tool-1 denied by tool policy: "
                 "permission denied: arbitrary interpreter evaluation commands are forbidden and cannot be allowlisted"
             ],
+            failure_records=[
+                {
+                    "error_class": "permission_denied",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_denied_tool_command_correction",
+                }
+            ],
             notes="The worker must use a safer validation method.",
         ),
     )
@@ -470,6 +628,7 @@ def test_worker_triage_requests_changes_for_permanently_denied_tool_command(conn
     triage = triage_worker_result(conn, config, worker_run_id=run_id)
 
     assert triage["recommended_action"] == "request_denied_tool_command_correction"
+    assert triage["action_label"] == "denied_tool_command_correction_required"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker requested a denied supervised tool command that must be replaced"
 
@@ -507,6 +666,41 @@ def test_worker_triage_requests_changes_for_rejected_allowlist_request(conn, con
     assert triage["recommended_action"] == "request_denied_tool_command_correction"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker requested a denied supervised tool command that must be replaced"
+
+
+def test_worker_triage_retries_after_allowlist_request_is_approved(conn, config):
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    request_id = ensure_test_command_allowlist_request(
+        conn,
+        config,
+        command=["npm", "test"],
+        project_id=project_id,
+        task_id=task_id,
+        tool_request_id=None,
+        requested_by="worker",
+        reason="worker requested a test_command that is not in the configured allowlist",
+    )
+    approve_test_command_allowlist_request(conn, config, request_id)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            test_status="blocked",
+            failures=[
+                "tool_policy_blocker: tool request tool-1 denied by tool policy: "
+                f"test_command is not in the configured allowlist; allowlist_request_id={request_id}"
+            ],
+            notes="The worker can retry after approval.",
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id)
+
+    assert triage["recommended_action"] == "retry_resolved_tool_policy"
+    assert triage["action_label"] == "resolved_tool_policy_retry_ready"
+    assert triage["recommended_operator_decision"] == "request_changes"
 
 
 def test_worker_triage_ignores_empty_placeholder_blocker_report(conn, config):

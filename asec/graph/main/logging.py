@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph.main.results import MainTickActionResult
@@ -10,7 +12,7 @@ from asec.storage.db import transaction
 
 
 def record_tick(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,

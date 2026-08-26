@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -9,7 +11,7 @@ from ..tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def acquire_lock(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     key: str,
     owner: str,
     *,
@@ -68,7 +70,7 @@ def acquire_lock(
 
 
 def acquire_locks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     keys: list[str],
     owner: str,
     *,
@@ -95,7 +97,7 @@ def acquire_locks(
 
 
 def release_lock(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     key: str,
     owner: str,
     *,
@@ -120,7 +122,7 @@ def release_lock(
 
 
 def release_locks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     keys: list[str],
     owner: str,
     *,
@@ -132,11 +134,11 @@ def release_locks(
         release_lock(conn, key, owner, trace_context=trace_context, actor=actor, source=source)
 
 
-def expire_locks(conn: sqlite3.Connection) -> int:
+def expire_locks(conn: DatabaseConnection) -> int:
     return controls_repo.delete_expired_locks(conn, now())
 
 
-def list_locks(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def list_locks(conn: DatabaseConnection) -> list[sqlite3.Row]:
     expire_locks(conn)
     return controls_repo.list_locks(conn)
 
@@ -148,7 +150,7 @@ def _expires_at(ttl_seconds: int) -> str | None:
 
 
 def _record_lock_trace_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     key: str,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -15,7 +17,7 @@ from .storage.repositories import workers as worker_repo
 
 
 def create_follow_up_task_candidate_from_worker_blocker(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -88,7 +90,7 @@ def create_follow_up_task_candidate_from_worker_blocker(
     return candidate_id
 
 
-def _worker_result_payload(conn: sqlite3.Connection, config: Config, worker_run: sqlite3.Row) -> dict[str, Any]:
+def _worker_result_payload(conn: DatabaseConnection, config: Config, worker_run: sqlite3.Row) -> dict[str, Any]:
     result_ref = worker_run["result_ref"]
     if result_ref is None:
         raise ValueError("worker run has no submitted result")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 from typing import Any
@@ -63,7 +65,7 @@ def initial_coordination_ledger(
 
 
 def update_coordination_ledger(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     plan_id: str,
     *,
     package_id: str,

@@ -1,22 +1,28 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from ..runtime.config import Config
 from ..runtime.constants import RESOLUTION_STRATEGIES
 from asec.model_clients.models import ModelInvocationResultCreate
-from ..monitoring.artifacts import now, write_artifact
+from ..monitoring.artifacts import now, read_artifact, write_artifact
 from ..monitoring.audit import record_event
+from ..monitoring.storage.repositories.artifacts import get_artifact
 from ..monitoring.storage.repositories import monitoring as monitoring_repo
 from ..tracing import TraceContext, TraceEventCreate, record_trace_event
 from .errors import MODEL_ERROR_CLASSES
+from .token_usage import estimate_token_usage, token_usage_or_estimate
 
 
 def create_model_invocation_result(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     invocation: ModelInvocationResultCreate,
     *,
@@ -29,6 +35,19 @@ def create_model_invocation_result(
         raise ValueError(f"invalid model error_class: {invocation.error_class}")
     if invocation.resolution_strategy != "continue" and invocation.resolution_strategy not in RESOLUTION_STRATEGIES:
         raise ValueError(f"invalid resolution_strategy: {invocation.resolution_strategy}")
+    token_usage, token_usage_source = token_usage_or_estimate(
+        invocation.token_usage,
+        prompt=invocation.prompt,
+        output=invocation.output,
+    )
+    invocation = replace(
+        invocation,
+        token_usage=token_usage,
+        metadata={
+            **invocation.metadata,
+            "token_usage_source": invocation.metadata.get("token_usage_source", token_usage_source),
+        },
+    )
     invocation_id = invocation_id or str(uuid.uuid4())
     created_at = now()
     prompt_ref = _write_optional_artifact(
@@ -72,6 +91,7 @@ def create_model_invocation_result(
         output_ref=output_ref,
         stderr_ref=stderr_ref,
         token_usage_json=json.dumps(invocation.token_usage, sort_keys=True) if invocation.token_usage is not None else None,
+        duration_ms=invocation.duration_ms,
         metadata_json=json.dumps(invocation.metadata, sort_keys=True),
         created_at=created_at,
     )
@@ -101,7 +121,7 @@ def create_model_invocation_result(
 
 
 def _record_model_invocation_trace(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     invocation: ModelInvocationResultCreate,
     *,
     invocation_id: str,
@@ -169,12 +189,12 @@ def _trace_metadata_from_invocation_metadata(metadata: dict[str, Any]) -> dict[s
     return {key: value for key, value in metadata.items() if key in keys}
 
 
-def get_model_invocation_result(conn: sqlite3.Connection, invocation_id: str) -> sqlite3.Row | None:
+def get_model_invocation_result(conn: DatabaseConnection, invocation_id: str) -> sqlite3.Row | None:
     return monitoring_repo.get_model_invocation_result(conn, invocation_id)
 
 
 def list_model_invocation_results(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -195,8 +215,52 @@ def list_model_invocation_results(
     return monitoring_repo.list_model_invocation_results(conn, clauses=clauses, params=params)
 
 
+def backfill_model_invocation_token_usage(conn: DatabaseConnection, config: Config) -> dict[str, int]:
+    """Estimate missing usage from persisted prompt and output artifacts."""
+    rows = monitoring_repo.list_model_invocation_results(conn, clauses=["token_usage IS NULL"], params=[])
+    result = {"scanned": len(rows), "backfilled": 0, "skipped_missing_artifacts": 0}
+    for row in rows:
+        prompt = _read_invocation_artifact(conn, config, row["prompt_ref"])
+        output = _read_invocation_artifact(conn, config, row["output_ref"])
+        if prompt is _MISSING or output is _MISSING:
+            result["skipped_missing_artifacts"] += 1
+            continue
+        metadata = json.loads(row["metadata"] or "{}")
+        metadata["token_usage_source"] = "estimated_backfill"
+        if monitoring_repo.update_model_invocation_token_usage(
+            conn,
+            invocation_id=row["id"],
+            token_usage_json=json.dumps(estimate_token_usage(prompt, output), sort_keys=True),
+            metadata_json=json.dumps(metadata, sort_keys=True),
+        ):
+            result["backfilled"] += 1
+    conn.commit()
+    return result
+
+
+_MISSING = object()
+
+
+def _read_invocation_artifact(conn: DatabaseConnection, config: Config, artifact_id: str | None) -> Any:
+    if not artifact_id:
+        return _MISSING
+    artifact = get_artifact(conn, artifact_id)
+    if artifact is None:
+        return _MISSING
+    try:
+        content = read_artifact(config, artifact["content_ref"])
+    except (FileNotFoundError, OSError):
+        return _MISSING
+    if Path(artifact["content_ref"]).suffix.lower() == ".json":
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            return _MISSING
+    return content
+
+
 def _write_optional_artifact(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     content: str | dict[str, Any] | list[Any] | None,
     *,

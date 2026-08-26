@@ -8,6 +8,7 @@ from asec.monitoring.events import LocalEventBroker
 from asec.model_clients.base import ModelResponse
 from asec.model_clients.errors import ModelErrorClassification
 from asec.model_clients.invocations import get_model_invocation_result
+import json
 
 
 def _model_error() -> ModelErrorClassification:
@@ -53,6 +54,12 @@ def test_record_model_call_invocation_publishes_and_persists(conn, config):
     row = get_model_invocation_result(conn, invocation_id)
     assert row["role"] == "project_manager"
     assert row["error_class"] == "none"
+    assert json.loads(row["token_usage"]) == {
+        "completion_tokens": 1,
+        "prompt_tokens": 12,
+        "total_tokens": 13,
+    }
+    assert json.loads(row["metadata"])["token_usage_source"] == "estimated"
 
 
 def test_model_invocation_storage_subscriber_can_be_registered_directly(conn, config):

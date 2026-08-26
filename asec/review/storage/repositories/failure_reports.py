@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.failure_reports import (
@@ -11,7 +13,7 @@ from ..sql.failure_reports import (
 
 
 def insert_failure_report(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     report_id: str,
     project_id: str,
@@ -55,17 +57,17 @@ def insert_failure_report(
     )
 
 
-def get_failure_report(conn: Any, report_id: str) -> Any | None:
+def get_failure_report(conn: DatabaseConnection, report_id: str) -> Any | None:
     return conn.execute(SELECT_FAILURE_REPORT_BY_ID, (report_id,)).fetchone()
 
 
-def list_failure_reports(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_failure_reports(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_FAILURE_REPORTS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
 def get_failure_report_for_merge_check(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     merge_readiness_check_id: str,
     failure_class: str,

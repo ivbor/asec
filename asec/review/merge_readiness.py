@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -8,6 +10,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now, read_artifact
 from ..monitoring.audit import record_event
+from ..policies import make_policy_outcome, merge_readiness_policy_outcome, policy_kind, tool_execution_policy_outcome
 from ..runtime.config import Config
 from ..runtime.constants import MERGE_READINESS_STATUSES
 from asec.review.models import MergeReadinessCreate
@@ -20,7 +23,7 @@ from ..worker.storage.repositories.workers import get_worker_run
 
 
 def create_deterministic_merge_readiness_check(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -41,7 +44,7 @@ def create_deterministic_merge_readiness_check(
 
 
 def build_deterministic_merge_readiness_check(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_run_id: str,
@@ -88,7 +91,7 @@ def build_deterministic_merge_readiness_check(
 
 
 def create_merge_readiness_check(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     check: MergeReadinessCreate,
     *,
@@ -137,12 +140,16 @@ def create_merge_readiness_check(
             "worker_run_id": check.worker_run_id,
             "status": check.status,
             "blocking_reason_count": len(check.blocking_reasons),
+            "policy_outcome": merge_readiness_policy_outcome(
+                status=check.status,
+                blocking_reasons=check.blocking_reasons,
+            ).to_dict(),
         },
     )
     return check_id
 
 
-def get_merge_readiness_check(conn: sqlite3.Connection, check_id: str) -> dict[str, Any]:
+def get_merge_readiness_check(conn: DatabaseConnection, check_id: str) -> dict[str, Any]:
     row = merge_readiness_repo.get_merge_readiness_check(conn, check_id)
     if row is None:
         raise ValueError(f"merge readiness check not found: {check_id}")
@@ -150,7 +157,7 @@ def get_merge_readiness_check(conn: sqlite3.Connection, check_id: str) -> dict[s
 
 
 def list_merge_readiness_checks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_run_id: str | None = None,
     task_id: str | None = None,
@@ -174,21 +181,21 @@ def list_merge_readiness_checks(
     return [_merge_readiness_dict(row) for row in rows]
 
 
-def _require_worker_review(conn: sqlite3.Connection, worker_run_id: str, review_id: str) -> sqlite3.Row:
+def _require_worker_review(conn: DatabaseConnection, worker_run_id: str, review_id: str) -> sqlite3.Row:
     row = merge_readiness_repo.get_worker_review_for_run(conn, worker_run_id=worker_run_id, review_id=review_id)
     if row is None:
         raise ValueError("merge readiness requires engineering-lead review for worker run")
     return row
 
 
-def _require_operator_decision(conn: sqlite3.Connection, worker_run_id: str, approval_id: str) -> sqlite3.Row:
+def _require_operator_decision(conn: DatabaseConnection, worker_run_id: str, approval_id: str) -> sqlite3.Row:
     row = get_worker_run_decision_approval(conn, approval_id=approval_id, worker_run_id=worker_run_id)
     if row is None:
         raise ValueError("merge readiness requires operator decision for worker run")
     return row
 
 
-def _worker_result_payload(conn: sqlite3.Connection, config: Config, artifact_id: str) -> dict[str, Any]:
+def _worker_result_payload(conn: DatabaseConnection, config: Config, artifact_id: str) -> dict[str, Any]:
     artifact = get_artifact(conn, artifact_id)
     if artifact is None:
         raise ValueError(f"worker result artifact not found: {artifact_id}")
@@ -309,7 +316,7 @@ def _check_ownership(
 
 
 def _check_tool_failures(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     result: dict[str, Any],
     checks: dict[str, str],
     blocking_reasons: list[str],
@@ -319,16 +326,57 @@ def _check_tool_failures(
         request = get_tool_request(conn, tool_request_id)
         tool_result = get_tool_result(conn, tool_request_id)
         if request is None:
-            unresolved.append({"tool_request_id": tool_request_id, "reason": "missing tool request"})
+            reason = "missing tool request"
+            unresolved.append(
+                {
+                    "tool_request_id": tool_request_id,
+                    "reason": reason,
+                    "policy_outcome": make_policy_outcome(
+                        "hard_block",
+                        owner="engineering_lead",
+                        retryable=False,
+                        reason=reason,
+                    ).to_dict(),
+                }
+            )
         elif request["status"] != "succeeded":
-            unresolved.append({"tool_request_id": tool_request_id, "reason": f"request status {request['status']}"})
+            reason = f"request status {request['status']}"
+            policy_outcome = make_policy_outcome(
+                "retryable_block",
+                owner="tool_executor",
+                retryable=True,
+                reason=reason,
+            ).to_dict()
+            unresolved.append(
+                {
+                    "tool_request_id": tool_request_id,
+                    "reason": reason,
+                    "policy_outcome": policy_outcome,
+                }
+            )
         elif tool_result is None:
-            unresolved.append({"tool_request_id": tool_request_id, "reason": "missing tool result"})
-        elif tool_result["exit_code"] != 0 or tool_result["error_class"] not in {None, "none"}:
+            reason = "missing tool result"
+            unresolved.append(
+                {
+                    "tool_request_id": tool_request_id,
+                    "reason": reason,
+                    "policy_outcome": make_policy_outcome(
+                        "retryable_block",
+                        owner="tool_executor",
+                        retryable=True,
+                        reason=reason,
+                    ).to_dict(),
+                }
+            )
+        else:
+            policy_outcome = _tool_result_policy_outcome(tool_result)
+            if policy_kind(policy_outcome) == "accept":
+                continue
             unresolved.append(
                 {
                     "tool_request_id": tool_request_id,
                     "reason": f"tool result {tool_result['error_class']} exit {tool_result['exit_code']}",
+                    "policy_outcome": policy_outcome,
                 }
             )
     if unresolved:
@@ -337,6 +385,15 @@ def _check_tool_failures(
     else:
         checks["tool_failures"] = "passed"
     return {"unresolved_failures": unresolved}
+
+
+def _tool_result_policy_outcome(tool_result: sqlite3.Row) -> dict[str, Any]:
+    return tool_execution_policy_outcome(
+        status="succeeded" if tool_result["exit_code"] == 0 else "failed",
+        error_class=tool_result["error_class"],
+        allowlist_request_id=None,
+        reason=tool_result["result_summary"],
+    ).to_dict()
 
 
 def _check_conflicts(
@@ -370,6 +427,8 @@ def _path_is_owned(path: str, owned_paths: list[str]) -> bool:
 
 
 def _merge_readiness_dict(row: sqlite3.Row) -> dict[str, Any]:
+    status = row["status"]
+    blocking_reasons = json.loads(row["blocking_reasons"])
     return {
         "id": row["id"],
         "project_id": row["project_id"],
@@ -378,12 +437,16 @@ def _merge_readiness_dict(row: sqlite3.Row) -> dict[str, Any]:
         "worker_result_artifact_id": row["worker_result_artifact_id"],
         "engineering_review_id": row["engineering_review_id"],
         "operator_decision_id": row["operator_decision_id"],
-        "status": row["status"],
-        "blocking_reasons": json.loads(row["blocking_reasons"]),
+        "status": status,
+        "blocking_reasons": blocking_reasons,
         "checks": json.loads(row["checks"]),
         "required_test_evidence": json.loads(row["required_test_evidence"]),
         "ownership_review": json.loads(row["ownership_review"]),
         "tool_failure_review": json.loads(row["tool_failure_review"]),
         "conflict_review": json.loads(row["conflict_review"]),
         "created_at": row["created_at"],
+        "policy_outcome": merge_readiness_policy_outcome(
+            status=status,
+            blocking_reasons=blocking_reasons,
+        ).to_dict(),
     }

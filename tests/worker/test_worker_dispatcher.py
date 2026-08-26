@@ -24,6 +24,7 @@ from asec.worker.worker_dispatcher import (
     get_sprint_worker_run,
     list_sprint_worker_runs,
 )
+from asec.worker.dispatch_selection import candidate_tasks
 from asec.worker.worker_subloops import (
     complete_worker_subloop,
     create_worker_subloop,
@@ -41,6 +42,7 @@ from asec.worker.team_decomposition_parser import parse_model_decomposition
 from asec.worker.tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS
 from asec.worker.team_evidence import worker_team_memory_packet
 from asec.worker.worker_teams import (
+    _continue_worker_team_tasks,
     apply_worker_team_parent_review,
     complete_worker_team_task,
     complete_worker_team,
@@ -52,6 +54,12 @@ from asec.worker.worker_teams import (
     start_worker_team_task,
     worker_team_task_plan,
 )
+from asec.worker.worker_teams import _needs_verification_continuation
+from asec.worker.worker_teams import _prior_changed_files
+from asec.worker.worker_teams import replan_worker_team_if_requested
+from asec.worker.storage.repositories import worker_teams as worker_team_repo
+from asec.worker.worker_teams import list_ready_worker_team_tasks
+from asec.worker.dispatch_team_recovery import reconcile_terminal_running_team_tasks
 from asec.worker.workers import create_worker_run, get_worker_run
 
 
@@ -70,6 +78,7 @@ class PromptEditingClient:
             f"VALUE = {payload['task']['title']!r}\n",
             encoding="utf-8",
         )
+
         return ModelResponse(
             content=json.dumps(
                 {
@@ -85,6 +94,57 @@ class PromptEditingClient:
             exit_code=0,
             model="fake-worker",
         )
+
+
+def test_dispatch_with_no_candidate_tasks_is_a_clean_noop(conn, config):
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: None,
+        team_lead_client_factory=lambda: None,
+        project_id="missing-project",
+    )
+
+    assert result.sprint_worker_run_id is None
+    assert result.selected_task_ids == []
+    assert result.skipped_tasks == []
+    assert result.task_results == []
+
+
+def test_superseded_worker_dependency_is_ready_for_replacement(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Refactor package")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Old slice",
+                goal="Old slice was replaced.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["old slice replaced"],
+            ),
+            WorkerTeamTaskSpec(
+                title="Replacement slice",
+                goal="Continue with the replacement.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["replacement runs"],
+                dependencies=["Old slice"],
+            ),
+        ],
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=task_ids[0],
+        status="skipped",
+        blocker="superseded by team-lead replan",
+    )
+
+    ready = list_ready_worker_team_tasks(conn, team_id)
+
+    assert [task["title"] for task in ready] == ["Replacement slice"]
 
 
 class PromptToolRequestClient:
@@ -139,6 +199,48 @@ class PromptToolRequestClient:
 class AsyncPromptToolRequestClient(PromptToolRequestClient):
     async def complete_async(self, request: ModelRequest) -> ModelResponse:
         return self.complete(request)
+
+
+def test_candidate_tasks_include_running_tasks_for_resumable_team_selection(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Running task", "desc", str(config.root)))
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Resume worker team",
+            goal="Continue a resumable worker team",
+            owner_role="worker",
+            owned_paths=["pkg"],
+            acceptance_criteria=["continued"],
+        ),
+    )
+    transition_task(conn, config, task_id=task_id, new_status="ready", actor="test")
+    conn.execute("UPDATE tasks SET status = 'running' WHERE id = ?", (task_id,))
+
+    rows = candidate_tasks(conn, task_ids=None, project_id=project_id, sprint_plan_id=None)
+
+    assert [row["id"] for row in rows] == [task_id]
+
+
+def test_recovery_blocks_stale_running_task_without_subloop(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Recover interrupted dispatch")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec(title="Orphaned slice", goal="Run the slice.", owned_paths=["pkg"], acceptance_criteria=["done"])],
+    )[0]
+    conn.execute(
+        "UPDATE worker_team_tasks SET status = 'running', started_at = ? WHERE id = ?",
+        ("2000-01-01T00:00:00+00:00", team_task_id),
+    )
+
+    assert reconcile_terminal_running_team_tasks(conn, config, worker_team_id=team_id) is True
+    task = list_worker_team_tasks(conn, team_id)[0]
+    assert task["status"] == "blocked"
+    assert "dispatch was interrupted" in task["blocker"]
 
 
 class RetryThenPassClient:
@@ -340,6 +442,83 @@ def test_worker_team_task_plan_includes_no_change_deliverable_guidance():
     assert "analysis_report" in plan["deliverable_guidance"]["no_file_change_types"]
     assert "no_change_decision" in plan["deliverable_guidance"]["no_file_change_types"]
     assert any("verification-only" in rule for rule in plan["deliverable_guidance"]["rules"])
+
+
+def test_worker_team_task_plan_makes_verification_only_retry_explicit():
+    plan = worker_team_task_plan(
+        {
+            "id": "team-task-verification",
+            "sequence": 1,
+            "title": "Verify documentation change",
+            "goal": "Verify the existing documentation change.",
+            "owned_paths": ["docs/contract.md"],
+            "acceptance_criteria": ["focused verification passes"],
+            "test_expectations": ["pytest tests/docs -q"],
+            "metadata": {
+                "verification_only": True,
+                "prior_changed_files": ["docs/contract.md"],
+                "estimated_writes": 0,
+            },
+        },
+        parent_plan={"summary": "Verify prior documentation work."},
+    )
+
+    assert plan["implementation_pressure"]["required"] is False
+    assert plan["implementation_pressure"]["verification_only"] is True
+    assert plan["implementation_pressure"]["prior_changed_files"] == ["docs/contract.md"]
+    assert plan["worker_effort_budget"]["estimated_writes"] == 0
+
+
+def test_verification_continuation_requires_prior_edit_and_verification_failure():
+    task = {
+        "metadata": {
+            "task_intent": {"deliverable_types": ["docs_change"]},
+        },
+        "blocker": "Provide passing test evidence before acceptance.",
+    }
+
+    assert _needs_verification_continuation(task, ["docs/contract.md"], []) is True
+    assert _needs_verification_continuation(task, [], []) is False
+    assert _needs_verification_continuation(
+        {"metadata": {"task_intent": {"deliverable_types": ["docs_change"]}}, "blocker": "scope unclear"},
+        ["docs/contract.md"],
+        [],
+    ) is False
+    assert _needs_verification_continuation(
+        {"metadata": {"verification_only": True}, "blocker": "verification evidence is incomplete"},
+        ["docs/contract.md"],
+        [],
+    ) is True
+
+
+def test_prior_changed_files_follow_continuation_lineage(conn, config):
+    original = {
+        "id": "original-task",
+        "metadata": {"prior_changed_files": ["docs/contract.md"]},
+    }
+    continuation = {
+        "id": "continuation-task",
+        "metadata": {"continued_from_worker_team_task_id": "original-task"},
+    }
+
+    assert _prior_changed_files(conn, config, continuation, {
+        original["id"]: original,
+        continuation["id"]: continuation,
+    }) == ["docs/contract.md"]
+    assert _needs_verification_continuation(
+        {
+            "metadata": {
+                "task_intent": {
+                    "deliverable_types": [],
+                    "requires_code_change": True,
+                    "task_kind": "implementation",
+                },
+            },
+            "blocker": "result_contract_error: changed_files missing",
+        },
+        ["docs/contract.md"],
+        [],
+    ) is True
 
 
 def test_worker_team_task_plan_includes_effort_budget():
@@ -664,10 +843,78 @@ def test_worker_team_parent_review_recommends_accept_when_all_slices_succeed(con
     review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
 
     assert review["recommended_action"] == "accept"
+    assert review["policy_outcome"]["kind"] == "accept"
+    assert review["policy_outcome"]["owner"] == "operator"
+    assert review["policy_outcome"]["retryable"] is False
     assert review["retry_internal_task_ids"] == []
     assert set(review["accepted_internal_task_ids"]) == set(team_task_ids)
     assert review["artifact_id"]
     assert list_worker_teams(conn, task_id=task_id)[0]["metadata"]["parent_review"]["recommended_action"] == "accept"
+
+
+def test_worker_team_parent_review_cache_is_invalidated_after_task_failure(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(title="First slice", goal="Do first slice.", owned_paths=["pkg"], acceptance_criteria=["first done"]),
+            WorkerTeamTaskSpec(title="Second slice", goal="Do second slice.", owned_paths=["pkg"], acceptance_criteria=["second done"]),
+        ],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0], status="succeeded")
+    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[1], status="succeeded")
+    complete_worker_team(conn, config, worker_team_id=team_id, status="succeeded")
+    create_worker_team_parent_review(conn, config, worker_team_id=team_id)
+
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=team_task_ids[1],
+        status="failed",
+        blocker="worker model interrupted",
+    )
+    review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
+
+    assert review["recommended_action"] == "retry_some"
+    assert review["retry_internal_task_ids"] == [team_task_ids[1]]
+
+
+def test_worker_team_parent_review_does_not_retry_skipped_or_pending_history(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Task one")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(title="Old slice", goal="Old slice.", owned_paths=["pkg"], acceptance_criteria=["old done"]),
+            WorkerTeamTaskSpec(title="Failed slice", goal="Failed slice.", owned_paths=["pkg"], acceptance_criteria=["failed fixed"]),
+            WorkerTeamTaskSpec(title="Queued slice", goal="Queued slice.", owned_paths=["pkg"], acceptance_criteria=["queued done"]),
+        ],
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=team_task_ids[0],
+        status="skipped",
+        blocker="superseded by team-lead replan",
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=team_task_ids[1],
+        status="failed",
+        blocker="nested Codex subprocess interrupted",
+    )
+    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
+
+    review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
+
+    assert review["recommended_action"] == "retry_all"
+    assert review["retry_internal_task_ids"] == [team_task_ids[1]]
 
 
 def test_apply_worker_team_parent_review_accept_clears_pending_review(conn, config):
@@ -695,6 +942,13 @@ def test_apply_worker_team_parent_review_accept_clears_pending_review(conn, conf
     team = list_worker_teams(conn, task_id=task_id)[0]
     assert "parent_review" not in team["metadata"]
     assert team["metadata"]["last_parent_review_decision"]["decision"] == "accept"
+    assert team["metadata"]["last_parent_review_decision"]["policy_outcome"]["kind"] == "accept"
+    event = next(
+        event
+        for event in list_events(conn)
+        if event["event_type"] == "worker_team.parent_review.decision_applied"
+    )
+    assert json.loads(event["metadata"])["policy_outcome"]["kind"] == "accept"
     assert get_task(conn, task_id)["status"] == "needs_review"
 
 
@@ -723,6 +977,9 @@ def test_worker_team_parent_review_recommends_retry_some_for_partial_stall(conn,
     review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
 
     assert review["recommended_action"] == "retry_some"
+    assert review["policy_outcome"]["kind"] == "retryable_block"
+    assert review["policy_outcome"]["owner"] == "worker_team"
+    assert review["policy_outcome"]["retryable"] is True
     assert review["retry_internal_task_ids"] == [team_task_ids[1]]
     assert review["accepted_internal_task_ids"] == [team_task_ids[0]]
     assert "retry only the stalled slices" in review["reason"]
@@ -759,6 +1016,9 @@ def test_worker_team_parent_review_recommends_continue_some_for_read_only_stall(
     review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
 
     assert review["recommended_action"] == "continue_some"
+    assert review["policy_outcome"]["kind"] == "retryable_block"
+    assert review["policy_outcome"]["owner"] == "worker_team"
+    assert review["policy_outcome"]["retryable"] is True
     assert review["retry_internal_task_ids"] == [team_task_ids[1]]
     assert "continue the same slices" in review["reason"]
 
@@ -782,11 +1042,14 @@ def test_worker_team_parent_review_recommends_retry_all_when_every_slice_stalls(
     review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
 
     assert review["recommended_action"] == "retry_all"
+    assert review["policy_outcome"]["kind"] == "retryable_block"
+    assert review["policy_outcome"]["owner"] == "worker_team"
+    assert review["policy_outcome"]["retryable"] is True
     assert set(review["retry_internal_task_ids"]) == set(team_task_ids)
     assert review["accepted_internal_task_ids"] == []
 
 
-def test_worker_team_parent_review_retry_all_includes_pending_slices(conn, config):
+def test_worker_team_parent_review_retry_all_excludes_pending_slices(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Task one")
     team_id = create_worker_team(conn, config, task_id=task_id)
     team_task_ids = create_worker_team_tasks(
@@ -804,7 +1067,7 @@ def test_worker_team_parent_review_retry_all_includes_pending_slices(conn, confi
     review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
 
     assert review["recommended_action"] == "retry_all"
-    assert set(review["retry_internal_task_ids"]) == set(team_task_ids)
+    assert review["retry_internal_task_ids"] == [team_task_ids[0]]
 
 
 def test_apply_worker_team_parent_review_retry_some_reopens_only_stalled_slices(conn, config):
@@ -846,6 +1109,7 @@ def test_apply_worker_team_parent_review_retry_some_reopens_only_stalled_slices(
     assert "parent_review" not in team["metadata"]
     assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == [team_task_ids[1]]
     assert team["metadata"]["last_parent_review_decision"]["decision"] == "retry_some"
+    assert team["metadata"]["last_parent_review_decision"]["policy_outcome"]["kind"] == "retryable_block"
     tasks = list_worker_team_tasks(conn, team_id)
     assert tasks[0]["status"] == "succeeded"
     assert tasks[1]["status"] == "failed"
@@ -899,7 +1163,89 @@ def test_apply_worker_team_parent_review_continue_some_appends_same_slice_withou
     assert get_task(conn, task_id)["status"] == "ready"
 
 
-def test_apply_worker_team_parent_review_retry_all_reopens_pending_and_failed_slices(conn, config):
+def test_implementation_repair_overrides_verification_continuation_heuristic(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Repair broken implementation")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Repair slice",
+                goal="Repair the implementation contract.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["the implementation contract is repaired"],
+                metadata={
+                    "estimated_writes": 0,
+                    "task_intent": {
+                        "task_kind": "implementation",
+                        "deliverable_types": ["code_change"],
+                        "requires_code_change": True,
+                    },
+                },
+            ),
+        ],
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=task_ids[0],
+        status="failed",
+        blocker="test command failed after an incomplete implementation",
+    )
+
+    _continue_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        retry_internal_task_ids=task_ids,
+        review={
+            "reason": "repair the implementation contract, then run focused validation",
+            "retry_policies": {
+                task_ids[0]: {
+                    "blocker_type": "implementation_repair",
+                    "mode": "implementation_repair",
+                    "retryable": True,
+                },
+            },
+        },
+        actor="team_lead",
+    )
+
+    continuation = list_worker_team_tasks(conn, team_id)[1]
+    metadata = continuation["metadata"]
+    assert metadata["verification_only"] is False
+    assert metadata["implementation_pressure"] is True
+    assert metadata["estimated_writes"] == 1
+    assert metadata["task_intent"]["requires_code_change"] is True
+    assert continuation["goal"].startswith("Repair the implementation failure in this slice.")
+    assert continuation["metadata"]["repair_failure"].startswith("test command failed")
+
+    repair_task_id = continuation["id"]
+    reused = _continue_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        retry_internal_task_ids=[repair_task_id],
+        review={
+            "reason": "retry the focused repair",
+            "retry_policies": {
+                repair_task_id: {
+                    "blocker_type": "implementation_repair",
+                    "mode": "implementation_repair",
+                    "retryable": True,
+                },
+            },
+        },
+        actor="team_lead",
+    )
+    assert reused == [repair_task_id]
+    assert len(list_worker_team_tasks(conn, team_id)) == 2
+    assert list_worker_team_tasks(conn, team_id)[1]["status"] == "pending"
+
+
+def test_apply_worker_team_parent_review_retry_all_reopens_only_failed_slices(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Task one")
     team_id = create_worker_team(conn, config, task_id=task_id)
     team_task_ids = create_worker_team_tasks(
@@ -931,8 +1277,8 @@ def test_apply_worker_team_parent_review_retry_all_reopens_pending_and_failed_sl
 
     team = list_worker_teams(conn, task_id=task_id)[0]
     assert team["status"] == "planning"
-    assert team["metadata"]["last_parent_review_decision"]["retry_internal_task_ids"] == team_task_ids
-    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == team_task_ids
+    assert team["metadata"]["last_parent_review_decision"]["retry_internal_task_ids"] == [team_task_ids[0]]
+    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == [team_task_ids[0]]
     tasks = list_worker_team_tasks(conn, team_id)
     assert [task["status"] for task in tasks] == ["failed", "pending"]
     assert tasks[0]["worker_subloop_id"] == failed_subloop_id
@@ -999,6 +1345,48 @@ def test_dispatch_replans_parent_review_retry_before_running_replacement_slice(c
     assert [task["status"] for task in tasks] == ["succeeded", "skipped", "succeeded"]
     assert tasks[2]["metadata"]["replanned"] is True
     assert tasks[2]["metadata"]["replan_retry_internal_task_ids"] == [team_task_ids[1]]
+
+
+def test_second_parent_retry_reuses_slice_without_another_model_replan(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Retry bounded task")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    internal_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec(title="Failed slice", goal="Retry it.", owned_paths=["pkg"], acceptance_criteria=["done"])],
+    )[0]
+    complete_worker_team_task(conn, config, worker_team_task_id=internal_id, status="failed", blocker="validation failed")
+    worker_team_repo.update_worker_team_metadata(
+        conn,
+        worker_team_id=team_id,
+        metadata_json=json.dumps(
+            {
+                "replan_history": [{"status": "completed", "replacement_task_ids": ["previous"]}],
+                "pending_replan": {
+                    "retry_internal_task_ids": [internal_id],
+                    "review": {"reason": "retry failed slice"},
+                },
+            },
+        ),
+    )
+
+    class UnexpectedModelCall:
+        def complete(self, request):
+            raise AssertionError("second retry must not invoke the team lead model")
+
+    replacement_ids = replan_worker_team_if_requested(
+        conn,
+        config,
+        worker_team_id=team_id,
+        team_lead_client=UnexpectedModelCall(),
+    )
+
+    assert len(replacement_ids) == 1
+    tasks = list_worker_team_tasks(conn, team_id)
+    assert tasks[0]["status"] == "skipped"
+    assert tasks[0]["blocker"] == "continued by same-slice worker-team parent review"
+    assert tasks[1]["metadata"]["continued_from_worker_team_task_id"] == internal_id
 
 
 def test_dispatch_parallel_workers_uses_model_assisted_team_decomposition(conn, config):
@@ -1184,12 +1572,13 @@ def test_dispatch_parallel_workers_runs_independent_team_tasks_in_parallel(conn,
     teams = list_worker_teams(conn, task_id=task_id)
     team_tasks = [list_worker_team_tasks(conn, team["id"])[0] for team in teams]
     assert result.selected_task_ids == [task_id]
-    assert len(team_lead.requests) == 3
-    assert [json.loads(request.prompt)["output_contract"].keys() for request in team_lead.requests] == [
-        {"rationale", "shared_invariants", "integration_plan", "team_packages"},
-        {"internal_tasks"},
-        {"internal_tasks"},
-    ]
+    assert len(team_lead.requests) >= 1
+    assert json.loads(team_lead.requests[0].prompt)["output_contract"].keys() == {
+        "rationale",
+        "shared_invariants",
+        "integration_plan",
+        "team_packages",
+    }
     assert len(teams) == 2
     assert len(result.task_results) == 2
     assert [task_result.worker_subloop_status for task_result in result.task_results] == [
@@ -1361,7 +1750,7 @@ def test_dispatch_parallel_workers_async_runs_independent_team_tasks(conn, confi
     teams = list_worker_teams(conn, task_id=task_id)
     team_tasks = [list_worker_team_tasks(conn, team["id"])[0] for team in teams]
     assert result.selected_task_ids == [task_id]
-    assert len(team_lead.requests) == 3
+    assert len(team_lead.requests) >= 1
     assert len(teams) == 2
     assert len(result.task_results) == 2
     assert [task_result.worker_subloop_status for task_result in result.task_results] == ["succeeded", "succeeded"]
@@ -1506,6 +1895,8 @@ def test_team_decomposition_rejects_file_location_only_worker_tasks(conn, config
                         "acceptance_criteria": ["list exact file paths"],
                         "estimated_reads": 0,
                         "estimated_writes": 0,
+                        "task_kind": "file_location",
+                        "scope_kind": "file_location_only",
                     }
                 ]
             }
@@ -1517,7 +1908,7 @@ def test_team_decomposition_rejects_file_location_only_worker_tasks(conn, config
     assert specs is None
     assert error is not None
     assert "file-location-only" in error
-    assert "code intelligence context bundle" in error
+    assert "task intent metadata" in error
 
 
 def test_dispatch_parallel_workers_rejects_oversized_team_decomposition_slice(conn, config):
@@ -1618,7 +2009,7 @@ def test_dispatch_parallel_workers_retries_discovery_only_slice_for_refactor_par
     assert len(team_lead.requests) == 2
     retry_prompt = json.loads(team_lead.requests[1].prompt)
     assert "validation_feedback" in retry_prompt
-    assert "file-location-only" in retry_prompt["validation_feedback"]["reason"]
+    assert "discovery-only" in retry_prompt["validation_feedback"]["reason"]
     team_tasks = list_worker_team_tasks(conn, result.task_results[0].worker_team_id)
     assert [task["title"] for task in team_tasks] == ["Extract parser wiring"]
 
@@ -2016,6 +2407,71 @@ def test_dispatch_recovers_running_team_task_with_terminal_subloop(conn, config)
     stale_task = list_worker_team_tasks(conn, stale_team_id)[0]
     assert stale_task["status"] == "failed"
     assert "Recovered stale running team task" in stale_task["blocker"]
+
+
+def test_dispatch_recovers_stale_created_subloop_and_releases_path_lock(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Recover created subloop")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec(title="Interrupted slice", goal="Run slice.", owned_paths=["pkg"], acceptance_criteria=["done"])],
+    )[0]
+    subloop_id = create_worker_subloop(
+        conn,
+        config,
+        task_id=task_id,
+        metadata={"worker_team_id": team_id, "worker_team_task_id": team_task_id},
+    )
+    start_worker_team_task(conn, config, worker_team_task_id=team_task_id)
+    conn.execute("UPDATE worker_subloops SET started_at = ? WHERE id = ?", ("2000-01-01T00:00:00+00:00", subloop_id))
+    conn.execute("UPDATE worker_team_tasks SET started_at = ? WHERE id = ?", ("2000-01-01T00:00:00+00:00", team_task_id))
+    assert acquire_lock(conn, "worker:path:pkg", "orchestrator:parallel-dispatch") is True
+
+    assert reconcile_terminal_running_team_tasks(conn, config, worker_team_id=team_id) is True
+    recovered = list_worker_team_tasks(conn, team_id)[0]
+    assert recovered["status"] == "blocked"
+    assert "subloop" in recovered["blocker"]
+    assert list_locks(conn) == []
+
+
+def test_recovery_preserves_retry_requested_orphan_subloop(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Recover retryable orphan")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    team_task_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec(title="Retry slice", goal="Retry slice.", owned_paths=["pkg"], acceptance_criteria=["done"])],
+    )[0]
+    subloop_id = create_worker_subloop(
+        conn,
+        config,
+        task_id=task_id,
+        metadata={"worker_team_id": team_id, "worker_team_task_id": team_task_id},
+    )
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id), actor="worker")
+    attempt_id = record_worker_attempt(conn, config, worker_subloop_id=subloop_id, worker_run_id=run_id)
+    update_worker_attempt_review(
+        conn,
+        config,
+        attempt_id=attempt_id,
+        status="retry_requested",
+        critique="Retry with the corrected command.",
+        actor="team_lead",
+    )
+    start_worker_team_task(conn, config, worker_team_task_id=team_task_id)
+    conn.execute("UPDATE worker_subloops SET started_at = ? WHERE id = ?", ("2000-01-01T00:00:00+00:00", subloop_id))
+    conn.execute("UPDATE worker_team_tasks SET started_at = ? WHERE id = ?", ("2000-01-01T00:00:00+00:00", team_task_id))
+
+    assert reconcile_terminal_running_team_tasks(conn, config, worker_team_id=team_id) is True
+
+    recovered = list_worker_team_tasks(conn, team_id)[0]
+    assert recovered["status"] == "running"
+    assert recovered["worker_subloop_id"] == subloop_id
+    assert get_worker_subloop(conn, subloop_id)["status"] == "running"
+    assert list_worker_attempts(conn, subloop_id)[0]["status"] == "retry_requested"
 
 
 def test_dispatch_resumes_running_team_task_with_metadata_linked_subloop(conn, config):

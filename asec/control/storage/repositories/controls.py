@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.controls import (
@@ -15,7 +17,7 @@ from ..sql.controls import (
 
 
 def insert_approval(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     approval_id: str,
     target_type: str,
@@ -47,30 +49,30 @@ def insert_approval(
     )
 
 
-def list_approvals(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_approvals(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_APPROVALS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
-def get_worker_run_decision_approval(conn: Any, *, approval_id: str, worker_run_id: str) -> Any | None:
+def get_worker_run_decision_approval(conn: DatabaseConnection, *, approval_id: str, worker_run_id: str) -> Any | None:
     return conn.execute(SELECT_APPROVAL_BY_WORKER_RUN_DECISION, (approval_id, "worker_run", worker_run_id)).fetchone()
 
 
-def lock_exists(conn: Any, key: str) -> bool:
+def lock_exists(conn: DatabaseConnection, key: str) -> bool:
     return conn.execute(SELECT_LOCK_BY_KEY, (key,)).fetchone() is not None
 
 
-def insert_lock(conn: Any, *, key: str, owner: str, acquired_at: str, expires_at: str | None) -> None:
+def insert_lock(conn: DatabaseConnection, *, key: str, owner: str, acquired_at: str, expires_at: str | None) -> None:
     conn.execute(INSERT_LOCK, (key, owner, acquired_at, expires_at))
 
 
-def delete_lock(conn: Any, *, key: str, owner: str) -> int:
+def delete_lock(conn: DatabaseConnection, *, key: str, owner: str) -> int:
     return conn.execute(DELETE_LOCK_BY_KEY_AND_OWNER, (key, owner)).rowcount
 
 
-def delete_expired_locks(conn: Any, now_value: str) -> int:
+def delete_expired_locks(conn: DatabaseConnection, now_value: str) -> int:
     return conn.execute(DELETE_EXPIRED_LOCKS, (now_value,)).rowcount
 
 
-def list_locks(conn: Any) -> list[Any]:
+def list_locks(conn: DatabaseConnection) -> list[Any]:
     return list(conn.execute(SELECT_LOCKS).fetchall())

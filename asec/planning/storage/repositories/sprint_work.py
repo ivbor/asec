@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from ..sql.sprint_work import (
@@ -23,7 +25,7 @@ from ..sql.sprint_work import (
 
 
 def insert_sprint_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     plan_id: str,
     project_id: str,
@@ -61,12 +63,12 @@ def insert_sprint_plan(
     )
 
 
-def get_sprint_plan(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:
+def get_sprint_plan(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_SPRINT_PLAN_BY_ID, (plan_id,)).fetchone()
 
 
 def list_sprint_plans(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     architecture_package_id: str | None = None,
@@ -84,7 +86,7 @@ def list_sprint_plans(
 
 
 def mark_sprint_plan_approved(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     plan_id: str,
     approved_by: str,
@@ -93,20 +95,20 @@ def mark_sprint_plan_approved(
     conn.execute(UPDATE_SPRINT_PLAN_APPROVED, (approved_by, approved_at, approved_at, plan_id))
 
 
-def get_architecture_package_revision(conn: sqlite3.Connection, revision_id: str) -> sqlite3.Row | None:
+def get_architecture_package_revision(conn: DatabaseConnection, revision_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_ARCHITECTURE_PACKAGE_REVISION_BY_ID, (revision_id,)).fetchone()
 
 
-def list_sprint_task_candidates_for_plan(conn: sqlite3.Connection, sprint_plan_id: str) -> list[sqlite3.Row]:
+def list_sprint_task_candidates_for_plan(conn: DatabaseConnection, sprint_plan_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_SPRINT_TASK_CANDIDATES_BY_PLAN, (sprint_plan_id,)).fetchall())
 
 
-def get_latest_capability_report(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlite3.Row | None:
+def get_latest_capability_report(conn: DatabaseConnection, sprint_plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_LATEST_CAPABILITY_REPORT_BY_PLAN, (sprint_plan_id,)).fetchone()
 
 
 def insert_sprint_task_candidate(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     candidate_id: str,
     sprint_plan_id: str,
@@ -148,12 +150,12 @@ def insert_sprint_task_candidate(
     )
 
 
-def get_sprint_task_candidate(conn: sqlite3.Connection, candidate_id: str) -> sqlite3.Row | None:
+def get_sprint_task_candidate(conn: DatabaseConnection, candidate_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_SPRINT_TASK_CANDIDATE_BY_ID, (candidate_id,)).fetchone()
 
 
 def list_sprint_task_candidates(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     sprint_plan_id: str | None = None,
     project_id: str | None = None,
@@ -175,7 +177,7 @@ def list_sprint_task_candidates(
 
 
 def mark_sprint_task_candidate_promoted(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     candidate_id: str,
     promoted_task_id: str,
@@ -184,16 +186,16 @@ def mark_sprint_task_candidate_promoted(
     conn.execute(UPDATE_SPRINT_TASK_CANDIDATE_PROMOTED, (promoted_task_id, updated_at, candidate_id))
 
 
-def get_team_boundary(conn: sqlite3.Connection, team_boundary_id: str) -> sqlite3.Row | None:
+def get_team_boundary(conn: DatabaseConnection, team_boundary_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TEAM_BOUNDARY_BY_ID, (team_boundary_id,)).fetchone()
 
 
-def get_sprint_plan_task_candidate_ids(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlite3.Row | None:
+def get_sprint_plan_task_candidate_ids(conn: DatabaseConnection, sprint_plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_SPRINT_PLAN_TASK_CANDIDATE_IDS, (sprint_plan_id,)).fetchone()
 
 
 def update_sprint_plan_task_candidate_ids(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     sprint_plan_id: str,
     task_candidate_ids_json: str,
@@ -203,7 +205,7 @@ def update_sprint_plan_task_candidate_ids(
 
 
 def insert_team_boundary(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     boundary_id: str,
     architecture_package_id: str,
@@ -231,5 +233,5 @@ def insert_team_boundary(
     )
 
 
-def list_team_boundaries(conn: sqlite3.Connection, architecture_package_id: str) -> list[sqlite3.Row]:
+def list_team_boundaries(conn: DatabaseConnection, architecture_package_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_TEAM_BOUNDARIES_BY_ARCHITECTURE_PACKAGE, (architecture_package_id,)).fetchall())

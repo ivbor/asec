@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from .dispatch_locks import paths_overlap
@@ -29,7 +31,7 @@ def select_parallel_ready_team_packages(packages: list[dict[str, object]], *, li
 
 
 def select_parallel_ready_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_team_id: str,
     *,
     limit: int,

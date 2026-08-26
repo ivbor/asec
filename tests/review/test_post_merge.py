@@ -50,6 +50,12 @@ def test_post_merge_validation_records_passing_validation_package(conn, config):
     assert validation["commit_ref"] == "abc123"
     assert validation["commands_run"] == ["pytest tests/test_post_merge.py"]
     assert validation["status"] == "passed"
+    assert validation["policy_outcome"] == {
+        "kind": "accept",
+        "owner": "operator",
+        "retryable": False,
+        "reason": "post-merge validation status is passed",
+    }
     assert validation["failures"] == []
     assert validation["artifact_refs"] == ["artifact:test-log"]
     assert validation["metadata"] == {"merge_target": "main"}
@@ -65,7 +71,9 @@ def test_post_merge_validation_records_passing_validation_package(conn, config):
     assert payload["status"] == "passed"
     event = next(event for event in list_events(conn) if event["event_type"] == "post_merge_validation.created")
     assert event["target_id"] == validation_id
-    assert json.loads(event["metadata"])["report_ref"] == validation["report_ref"]
+    event_metadata = json.loads(event["metadata"])
+    assert event_metadata["report_ref"] == validation["report_ref"]
+    assert event_metadata["policy_outcome"]["kind"] == "accept"
 
 
 def test_post_merge_validation_records_failed_validation_package(conn, config):
@@ -85,6 +93,8 @@ def test_post_merge_validation_records_failed_validation_package(conn, config):
 
     validation = get_post_merge_validation(conn, validation_id)
     assert validation["status"] == "failed"
+    assert validation["policy_outcome"]["kind"] == "request_changes"
+    assert validation["policy_outcome"]["owner"] == "worker_team"
     assert validation["failures"] == ["tests failed after merge"]
     assert validation["follow_up_recommendation"] == "Create a post-merge regression follow-up."
 

@@ -31,6 +31,21 @@ def test_runtime_module_exposes_app_context(tmp_path):
     assert app.config.root == tmp_path.resolve()
 
 
+def test_app_connection_context_closes_database_connection(tmp_path):
+    app = create_app(str(tmp_path))
+    app.init_storage()
+
+    with app.connect() as conn:
+        conn.execute("SELECT 1").fetchone()
+
+    try:
+        conn.execute("SELECT 1")
+    except Exception as exc:
+        assert type(exc).__name__ == "ProgrammingError"
+    else:
+        raise AssertionError("runtime connection remained open after context exit")
+
+
 def test_cli_interface_exports_existing_parser():
     parser = build_parser()
     args = parser.parse_args(["debug", "database", "status"])

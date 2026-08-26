@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from .helpers import add_missing_columns, execute_schema_tables
@@ -15,6 +17,6 @@ SPRINT_TASK_CANDIDATE_COLUMN_ADDITIONS = {
 }
 
 
-def apply(conn: sqlite3.Connection) -> None:
+def apply(conn: DatabaseConnection) -> None:
     execute_schema_tables(conn, TABLES)
     add_missing_columns(conn, "sprint_task_candidates", SPRINT_TASK_CANDIDATE_COLUMN_ADDITIONS)

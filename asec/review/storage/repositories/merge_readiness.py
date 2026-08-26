@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.merge_readiness import (
@@ -11,7 +13,7 @@ from ..sql.merge_readiness import (
 
 
 def insert_merge_readiness_check(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     check_id: str,
     project_id: str,
@@ -51,14 +53,14 @@ def insert_merge_readiness_check(
     )
 
 
-def get_merge_readiness_check(conn: Any, check_id: str) -> Any | None:
+def get_merge_readiness_check(conn: DatabaseConnection, check_id: str) -> Any | None:
     return conn.execute(SELECT_MERGE_READINESS_CHECK_BY_ID, (check_id,)).fetchone()
 
 
-def list_merge_readiness_checks(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_merge_readiness_checks(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_MERGE_READINESS_CHECKS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
-def get_worker_review_for_run(conn: Any, *, worker_run_id: str, review_id: str) -> Any | None:
+def get_worker_review_for_run(conn: DatabaseConnection, *, worker_run_id: str, review_id: str) -> Any | None:
     return conn.execute(SELECT_WORKER_REVIEW_FOR_RUN, (worker_run_id, review_id)).fetchone()

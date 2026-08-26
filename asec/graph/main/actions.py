@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
@@ -20,7 +22,7 @@ from asec.worker.worker_subloops import (
 
 
 def scan_needed_code_maps(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,
@@ -47,7 +49,7 @@ def scan_needed_code_maps(
 
 
 def assemble_planned_task_contexts(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,
@@ -74,7 +76,7 @@ def assemble_planned_task_contexts(
 
 
 def move_planned_tasks_to_ready(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,
@@ -101,7 +103,7 @@ def move_planned_tasks_to_ready(
 
 
 def gate_pending_code_audit_triggers(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None,
 ) -> list[MainTickActionResult]:
@@ -127,7 +129,7 @@ def gate_pending_code_audit_triggers(
 
 
 def escalate_terminal_worker_subloops(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,
@@ -172,7 +174,7 @@ def escalate_terminal_worker_subloops(
 
 
 def _pm_clarification_action_for_escalation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     worker_run_id: str,
     *,
@@ -195,7 +197,7 @@ def _pm_clarification_action_for_escalation(
 
 
 def finalize_exhausted_worker_subloops(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str | None,

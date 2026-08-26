@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -15,7 +17,7 @@ from .storage.repositories import architecture as architecture_repo
 
 
 def create_architecture_package(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     package: ArchitecturePackageCreate,
     *,
@@ -58,23 +60,23 @@ def create_architecture_package(
     return package_id
 
 
-def get_architecture_package(conn: sqlite3.Connection, package_id: str) -> sqlite3.Row:
+def get_architecture_package(conn: DatabaseConnection, package_id: str) -> sqlite3.Row:
     row = architecture_repo.get_architecture_package(conn, package_id)
     if row is None:
         raise ValueError(f"architecture package not found: {package_id}")
     return row
 
 
-def list_architecture_packages(conn: sqlite3.Connection, project_id: str | None = None) -> list[sqlite3.Row]:
+def list_architecture_packages(conn: DatabaseConnection, project_id: str | None = None) -> list[sqlite3.Row]:
     return architecture_repo.list_architecture_packages(conn, project_id)
 
 
-def get_latest_architecture_package(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+def get_latest_architecture_package(conn: DatabaseConnection, project_id: str) -> sqlite3.Row | None:
     return architecture_repo.get_latest_architecture_package_for_project(conn, project_id)
 
 
 def update_architecture_package(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     update: ArchitecturePackageUpdate,
     *,
@@ -141,7 +143,7 @@ def update_architecture_package(
 
 
 def approve_architecture_package(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     package_id: str,
     *,
@@ -190,8 +192,37 @@ def approve_architecture_package(
     return True
 
 
+def request_architecture_revision(
+    conn: DatabaseConnection,
+    config: Config,
+    package_id: str,
+    *,
+    actor: str = "operator",
+    reason: str | None = None,
+) -> bool:
+    package = get_architecture_package(conn, package_id)
+    _require_approved_requirements(conn, package["project_id"])
+    if package["status"] == "changes_requested":
+        return False
+    architecture_repo.mark_architecture_package_changes_requested(
+        conn,
+        package_id=package_id,
+        updated_at=now(),
+    )
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="architecture_package.revision_requested",
+        target_type="architecture_package",
+        target_id=package_id,
+        metadata={"project_id": package["project_id"], "reason": reason},
+    )
+    return True
+
+
 def invalidate_approved_architecture_packages(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     project_id: str,
     *,
@@ -223,7 +254,7 @@ def invalidate_approved_architecture_packages(
 
 
 def create_architecture_decision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     decision: ArchitectureDecisionCreate,
     *,
@@ -260,19 +291,19 @@ def create_architecture_decision(
     return decision_id
 
 
-def get_architecture_decision(conn: sqlite3.Connection, decision_id: str) -> sqlite3.Row:
+def get_architecture_decision(conn: DatabaseConnection, decision_id: str) -> sqlite3.Row:
     row = architecture_repo.get_architecture_decision(conn, decision_id)
     if row is None:
         raise ValueError(f"architecture decision not found: {decision_id}")
     return row
 
 
-def list_architecture_decisions(conn: sqlite3.Connection, project_id: str | None = None) -> list[sqlite3.Row]:
+def list_architecture_decisions(conn: DatabaseConnection, project_id: str | None = None) -> list[sqlite3.Row]:
     return architecture_repo.list_architecture_decisions(conn, project_id)
 
 
 def update_architecture_decision_status(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     decision_id: str,
     status: str,
@@ -297,7 +328,7 @@ def update_architecture_decision_status(
     return True
 
 
-def _require_approved_requirements(conn: sqlite3.Connection, project_id: str) -> None:
+def _require_approved_requirements(conn: DatabaseConnection, project_id: str) -> None:
     row = architecture_repo.get_requirements_approval_status(conn, project_id)
     if row is None:
         raise ValueError("architecture package requires approved requirements")
@@ -305,20 +336,20 @@ def _require_approved_requirements(conn: sqlite3.Connection, project_id: str) ->
         raise ValueError("architecture package requires approved requirements")
 
 
-def _require_architecture_decision(conn: sqlite3.Connection, project_id: str) -> None:
+def _require_architecture_decision(conn: DatabaseConnection, project_id: str) -> None:
     if not architecture_repo.has_approvable_architecture_decision(conn, project_id):
         raise ValueError("architecture approval requires at least one proposed or approved ADR")
 
 
-def _require_engineering_lead_review(conn: sqlite3.Connection, package_id: str) -> None:
+def _require_engineering_lead_review(conn: DatabaseConnection, package_id: str) -> None:
     if not architecture_repo.has_engineering_lead_architecture_review(conn, package_id):
         raise ValueError("architecture approval requires engineering-lead review")
 
 
-def _require_project(conn: sqlite3.Connection, project_id: str) -> None:
+def _require_project(conn: DatabaseConnection, project_id: str) -> None:
     if not architecture_repo.project_exists(conn, project_id):
         raise ValueError(f"project not found: {project_id}")
 
 
-def _latest_requirements_history_id(conn: sqlite3.Connection, project_id: str) -> str | None:
+def _latest_requirements_history_id(conn: DatabaseConnection, project_id: str) -> str | None:
     return architecture_repo.get_latest_requirements_history_id(conn, project_id)

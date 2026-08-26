@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.code_intelligence import (
@@ -44,20 +46,20 @@ from ..sql.code_intelligence import (
 )
 
 
-def update_task_context_bundle(conn: Any, *, task_id: str, context_bundle_id: str, updated_at: str) -> None:
+def update_task_context_bundle(conn: DatabaseConnection, *, task_id: str, context_bundle_id: str, updated_at: str) -> None:
     conn.execute(UPDATE_TASK_CONTEXT_BUNDLE, (context_bundle_id, updated_at, task_id))
 
 
-def get_project_repo_path(conn: Any, project_id: str) -> Any | None:
+def get_project_repo_path(conn: DatabaseConnection, project_id: str) -> Any | None:
     return conn.execute(SELECT_PROJECT_REPO_PATH_BY_ID, (project_id,)).fetchone()
 
 
-def get_codebase_map_id_for_project(conn: Any, project_id: str) -> Any | None:
+def get_codebase_map_id_for_project(conn: DatabaseConnection, project_id: str) -> Any | None:
     return conn.execute(SELECT_CODEBASE_MAP_ID_BY_PROJECT, (project_id,)).fetchone()
 
 
 def insert_codebase_map(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     map_id: str,
     project_id: str,
@@ -99,17 +101,17 @@ def insert_codebase_map(
     )
 
 
-def get_codebase_map(conn: Any, map_id: str) -> Any | None:
+def get_codebase_map(conn: DatabaseConnection, map_id: str) -> Any | None:
     return conn.execute(SELECT_CODEBASE_MAP_BY_ID, (map_id,)).fetchone()
 
 
-def list_codebase_maps(conn: Any, *, project_id: str | None = None) -> list[Any]:
+def list_codebase_maps(conn: DatabaseConnection, *, project_id: str | None = None) -> list[Any]:
     if project_id is None:
         return list(conn.execute(SELECT_CODEBASE_MAPS).fetchall())
     return list(conn.execute(SELECT_CODEBASE_MAPS_BY_PROJECT, (project_id,)).fetchall())
 
 
-def count_codebase_maps_needing_scan(conn: Any, *, project_id: str | None) -> int:
+def count_codebase_maps_needing_scan(conn: DatabaseConnection, *, project_id: str | None) -> int:
     clauses = ["status != 'ready'"]
     params: list[Any] = []
     if project_id is not None:
@@ -119,11 +121,11 @@ def count_codebase_maps_needing_scan(conn: Any, *, project_id: str | None) -> in
     return int(row["count"])
 
 
-def list_code_file_ids_for_map(conn: Any, codebase_map_id: str) -> list[Any]:
+def list_code_file_ids_for_map(conn: DatabaseConnection, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_FILE_IDS_BY_MAP, (codebase_map_id,)).fetchall())
 
 
-def clear_codebase_map_scan_rows(conn: Any, *, codebase_map_id: str, code_file_ids: list[str]) -> None:
+def clear_codebase_map_scan_rows(conn: DatabaseConnection, *, codebase_map_id: str, code_file_ids: list[str]) -> None:
     if code_file_ids:
         conn.executemany(DELETE_SYMBOL_DESCRIPTIONS_BY_FILE_ID, [(file_id,) for file_id in code_file_ids])
         conn.executemany(DELETE_CODE_SYMBOLS_BY_FILE_ID, [(file_id,) for file_id in code_file_ids])
@@ -132,7 +134,7 @@ def clear_codebase_map_scan_rows(conn: Any, *, codebase_map_id: str, code_file_i
 
 
 def insert_code_file(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     code_file_id: str,
     codebase_map_id: str,
@@ -169,7 +171,7 @@ def insert_code_file(
 
 
 def insert_code_symbol(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     symbol_id: str,
     code_file_id: str,
@@ -206,7 +208,7 @@ def insert_code_symbol(
 
 
 def insert_code_dependency_edge(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     edge_id: str,
     codebase_map_id: str,
@@ -235,7 +237,7 @@ def insert_code_dependency_edge(
 
 
 def update_codebase_map_scan_result(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     codebase_map_id: str,
     status: str,
@@ -265,24 +267,24 @@ def update_codebase_map_scan_result(
     )
 
 
-def list_code_files(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_code_files(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_FILES_BY_MAP, (codebase_map_id,)).fetchall())
 
 
-def list_code_symbols(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_code_symbols(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_SYMBOLS_BY_MAP, (codebase_map_id,)).fetchall())
 
 
-def list_code_dependency_edges(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_code_dependency_edges(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_DEPENDENCY_EDGES_BY_MAP, (codebase_map_id,)).fetchall())
 
 
-def list_symbol_descriptions_with_symbols(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_symbol_descriptions_with_symbols(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_SYMBOL_DESCRIPTIONS_WITH_SYMBOLS_BY_MAP, (codebase_map_id,)).fetchall())
 
 
 def get_symbol_description_by_symbol_hash_type(
-    conn: Any, *, code_symbol_id: str, source_hash: str, source_type: str
+    conn: DatabaseConnection, *, code_symbol_id: str, source_hash: str, source_type: str
 ) -> Any | None:
     return conn.execute(
         SELECT_SYMBOL_DESCRIPTION_BY_SYMBOL_HASH_TYPE,
@@ -291,7 +293,7 @@ def get_symbol_description_by_symbol_hash_type(
 
 
 def insert_symbol_description(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     description_id: str,
     code_symbol_id: str,
@@ -318,7 +320,7 @@ def insert_symbol_description(
 
 
 def upsert_code_mapping_rule(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     rule_id: str,
     codebase_map_id: str,
@@ -330,16 +332,16 @@ def upsert_code_mapping_rule(
     conn.execute(UPSERT_CODE_MAPPING_RULE, (rule_id, codebase_map_id, rule_type, path_pattern, created_by, created_at))
 
 
-def get_code_mapping_rule_id(conn: Any, *, codebase_map_id: str, rule_type: str, path_pattern: str) -> Any | None:
+def get_code_mapping_rule_id(conn: DatabaseConnection, *, codebase_map_id: str, rule_type: str, path_pattern: str) -> Any | None:
     return conn.execute(SELECT_CODE_MAPPING_RULE_ID, (codebase_map_id, rule_type, path_pattern)).fetchone()
 
 
-def update_codebase_map_status(conn: Any, *, codebase_map_id: str, status: str, updated_at: str) -> None:
+def update_codebase_map_status(conn: DatabaseConnection, *, codebase_map_id: str, status: str, updated_at: str) -> None:
     conn.execute(UPDATE_CODEBASE_MAP_STATUS, (status, updated_at, codebase_map_id))
 
 
 def update_code_file_scan_status(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     codebase_map_id: str,
     path: str,
@@ -350,16 +352,16 @@ def update_code_file_scan_status(
     return cursor.rowcount
 
 
-def list_code_mapping_rules(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_code_mapping_rules(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_MAPPING_RULES_BY_MAP, (codebase_map_id,)).fetchall())
 
 
-def list_embeddable_code_files(conn: Any, *, codebase_map_id: str) -> list[Any]:
+def list_embeddable_code_files(conn: DatabaseConnection, *, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_EMBEDDABLE_CODE_FILES_BY_MAP, (codebase_map_id,)).fetchall())
 
 
 def replace_code_file_summary(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     summary_id: str,
     project_id: str,
@@ -388,16 +390,16 @@ def replace_code_file_summary(
     )
 
 
-def delete_code_file_summary(conn: Any, *, project_id: str, scope_path: str) -> int:
+def delete_code_file_summary(conn: DatabaseConnection, *, project_id: str, scope_path: str) -> int:
     cursor = conn.execute(DELETE_CODE_SUMMARY_BY_SCOPE, (project_id, "code_file", scope_path))
     return cursor.rowcount
 
 
-def list_code_file_embeddings(conn: Any, *, project_id: str) -> list[Any]:
+def list_code_file_embeddings(conn: DatabaseConnection, *, project_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_FILE_EMBEDDINGS_BY_PROJECT, (project_id,)).fetchall())
 
 
-def list_candidate_symbols(conn: Any, *, codebase_map_id: str, candidate_symbol_ids: list[str]) -> list[Any]:
+def list_candidate_symbols(conn: DatabaseConnection, *, codebase_map_id: str, candidate_symbol_ids: list[str]) -> list[Any]:
     if not candidate_symbol_ids:
         return []
     placeholders = ", ".join("?" for _ in candidate_symbol_ids)
@@ -405,12 +407,12 @@ def list_candidate_symbols(conn: Any, *, codebase_map_id: str, candidate_symbol_
     return list(conn.execute(query, [codebase_map_id, *candidate_symbol_ids]).fetchall())
 
 
-def get_prompt_definition(conn: Any, *, source_path: str, version: str) -> Any | None:
+def get_prompt_definition(conn: DatabaseConnection, *, source_path: str, version: str) -> Any | None:
     return conn.execute(SELECT_PROMPT_DEFINITION_BY_SOURCE_VERSION, (source_path, version)).fetchone()
 
 
 def insert_prompt_definition(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     prompt_id: str,
     role: str,
@@ -438,13 +440,13 @@ def insert_prompt_definition(
     )
 
 
-def list_code_intelligence_waivers_for_task(conn: Any, task_id: str) -> list[Any]:
+def list_code_intelligence_waivers_for_task(conn: DatabaseConnection, task_id: str) -> list[Any]:
     return list(conn.execute(SELECT_CODE_INTELLIGENCE_WAIVERS_FOR_TASK, (task_id,)).fetchall())
 
 
-def list_approved_team_boundaries_for_project(conn: Any, project_id: str) -> list[Any]:
+def list_approved_team_boundaries_for_project(conn: DatabaseConnection, project_id: str) -> list[Any]:
     return list(conn.execute(SELECT_APPROVED_TEAM_BOUNDARIES_FOR_PROJECT, (project_id,)).fetchall())
 
 
-def list_symbol_descriptions_for_map(conn: Any, codebase_map_id: str) -> list[Any]:
+def list_symbol_descriptions_for_map(conn: DatabaseConnection, codebase_map_id: str) -> list[Any]:
     return list(conn.execute(SELECT_SYMBOL_DESCRIPTIONS_FOR_MAP, (codebase_map_id,)).fetchall())

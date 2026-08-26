@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -17,7 +19,7 @@ from .task_packaging import validate_split_task_fallback
 
 
 def create_sprint_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     plan: SprintPlanCreate,
     *,
@@ -70,7 +72,7 @@ def create_sprint_plan(
     return plan_id
 
 
-def get_sprint_plan(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row:
+def get_sprint_plan(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row:
     row = sprint_work_repo.get_sprint_plan(conn, plan_id)
     if row is None:
         raise ValueError(f"sprint plan not found: {plan_id}")
@@ -78,7 +80,7 @@ def get_sprint_plan(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row:
 
 
 def list_sprint_plans(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     architecture_package_id: str | None = None,
@@ -90,7 +92,7 @@ def list_sprint_plans(
     )
 
 
-def validate_sprint_approval_readiness(conn: sqlite3.Connection, plan_id: str) -> dict[str, Any]:
+def validate_sprint_approval_readiness(conn: DatabaseConnection, plan_id: str) -> dict[str, Any]:
     plan = get_sprint_plan(conn, plan_id)
     require_sprint_planning_ready(conn, plan["architecture_package_id"])
     _require_matching_architecture_revision(
@@ -141,7 +143,7 @@ def validate_sprint_approval_readiness(conn: sqlite3.Connection, plan_id: str) -
 
 
 def approve_sprint_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     plan_id: str,
     *,
@@ -195,7 +197,7 @@ def approve_sprint_plan(
 
 
 def _require_matching_architecture_revision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     architecture_revision_id: str,
     architecture_package_id: str,
@@ -211,7 +213,7 @@ def _require_matching_architecture_revision(
     return revision
 
 
-def _task_candidates_for_plan(conn: sqlite3.Connection, plan_id: str) -> list[sqlite3.Row]:
+def _task_candidates_for_plan(conn: DatabaseConnection, plan_id: str) -> list[sqlite3.Row]:
     return sprint_work_repo.list_sprint_task_candidates_for_plan(conn, plan_id)
 
 
@@ -276,5 +278,5 @@ def _is_executable_dependency_reference(dependency: Any, candidate_titles: set[s
     return dependency.startswith(("source_task:", "source:task:", "source_worker_run:", "source:worker_run:"))
 
 
-def _latest_capability_report(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:
+def _latest_capability_report(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row | None:
     return sprint_work_repo.get_latest_capability_report(conn, plan_id)

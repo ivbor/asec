@@ -8,6 +8,7 @@ coverage expectations before a subloop can succeed.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from ..review.quality_benchmarks import (
@@ -18,7 +19,43 @@ from ..review.quality_benchmarks import (
 )
 from .execution_results import WorkerExecutionResult
 from .models import WorkerReviewCreate
-from .task_intent import has_discovery_activity, requires_implementation
+from .task_intent import classify_task_intent_metadata
+
+
+@dataclass(frozen=True)
+class LocalReviewFailureClassification:
+    nonblocking_analysis_failure: bool
+    has_changed_files: bool
+    has_only_analysis_deliverables: bool
+    matched_nonblocking_reason: str | None
+
+
+def classify_local_review_failure(failure: str, result: dict[str, Any]) -> LocalReviewFailureClassification:
+    has_changed_files = _has_changed_files(result)
+    has_only_analysis_deliverables = _has_only_analysis_deliverables(result)
+    text = failure.lower()
+    matched_reason: str | None = None
+    if not has_changed_files and has_only_analysis_deliverables:
+        if "no focused tests were run" in text:
+            matched_reason = "analysis_result_without_focused_tests"
+        elif "test gap" in text or "tests are missing" in text:
+            matched_reason = "analysis_result_reports_test_gap"
+    if matched_reason is None and not has_changed_files:
+        schema_or_supervision_marker = any(
+            marker in text for marker in ["schema_invalid", "tool_contract_error", "supervisor", "read_file"]
+        )
+        corrected_marker = any(
+            marker in text
+            for marker in ["corrected", "reconciled", "not used as evidence", "not used as completion evidence"]
+        )
+        if schema_or_supervision_marker and corrected_marker:
+            matched_reason = "corrected_supervised_tool_issue"
+    return LocalReviewFailureClassification(
+        nonblocking_analysis_failure=matched_reason is not None,
+        has_changed_files=has_changed_files,
+        has_only_analysis_deliverables=has_only_analysis_deliverables,
+        matched_nonblocking_reason=matched_reason,
+    )
 
 
 def attempt_status_from_execution(execution: WorkerExecutionResult) -> str:
@@ -44,6 +81,15 @@ def local_review_from_triage(worker_run_id: str, triage: dict[str, Any]) -> Work
             required_changes=["Retry the task after resolving the worker transport or initialization failure"],
             tests_reviewed=[],
             architecture_alignment="No implementation evidence to review",
+        )
+    if action == "retry_model_invocation":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="request_changes",
+            findings=[triage["reason"], "The model invocation ended before producing a complete worker result."],
+            required_changes=["Retry the worker slice with the same scope and provide the complete result package."],
+            tests_reviewed=[],
+            architecture_alignment="No implementation evidence is accepted from the incomplete model invocation",
         )
     if action == "request_tool_contract_correction":
         return WorkerReviewCreate(
@@ -92,10 +138,23 @@ def local_review_from_triage(worker_run_id: str, triage: dict[str, Any]) -> Work
             findings=[triage["reason"], "Worker requested a supervised tool command that current policy denies"],
             required_changes=[
                 "Escalate to engineering lead to either add the needed command to the allowlist "
-                "or choose an already allowed validation command"
+                "or choose an already allowed validation command; if the target environment is missing a "
+                "dependency, request its installation or an approved target runtime"
             ],
             tests_reviewed=[],
             architecture_alignment="Blocked on tool policy, not implementation evidence",
+        )
+    if action == "retry_resolved_tool_policy":
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="request_changes",
+            findings=[triage["reason"]],
+            required_changes=[
+                "Retry the worker-team subloop now that the requested repository-scoped test command is approved",
+                "Run the approved command and include its result in tests_run before submitting again",
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Tool policy blocker resolved; implementation retry can proceed inside the worker subloop",
         )
     if action in {"needs_follow_up_candidate", "create_follow_up_candidate"}:
         return WorkerReviewCreate(
@@ -155,14 +214,10 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     acceptance_coverage = result.get("acceptance_criteria_coverage", [])
     tests_run = result.get("tests_run", [])
     subject = triage.get("related_work_packet", {}).get("subject", {})
-    task_identity_parts = [
-        subject.get("title", ""),
-        subject.get("goal", ""),
-    ]
+    task_intent = _subject_task_intent(subject)
     discovery_only_completion = (
-        any(str(part or "").strip() for part in task_identity_parts)
-        and requires_implementation(task_identity_parts)
-        and has_discovery_activity(task_identity_parts)
+        task_intent.requires_implementation
+        and task_intent.has_discovery_activity
     )
     if test_status == "blocked" and not failures:
         test_status = "not_run"
@@ -172,6 +227,25 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
         discovery_only_completion=discovery_only_completion,
     )
     changed_code_files = [path for path in changed_files if is_code_path(path)]
+    interrupted_failure = next(
+        (failure for failure in failures if failure.startswith("worker model exited with code 130")),
+        None,
+    )
+    if interrupted_failure:
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="request_changes",
+            findings=[
+                "Worker model invocation was interrupted before the result package was complete",
+                triage["reason"],
+            ],
+            required_changes=[
+                "Retry the interrupted worker slice; do not treat the partial result as an implementation failure",
+                *_test_evidence_requirements(subject),
+            ],
+            tests_reviewed=[],
+            architecture_alignment="Retry required before implementation evidence can be reviewed",
+        )
     regression_benchmarks = triage.get("repo_regression_benchmarks", {})
     missing_regression_coverage = (
         bool(changed_code_files)
@@ -217,6 +291,7 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     required_changes = []
     if test_status != "passed":
         required_changes.append(f"Provide passing test evidence before local subloop acceptance; current status is {test_status}")
+        required_changes.extend(_test_evidence_requirements(subject))
     if failures:
         required_changes.append("Resolve worker-reported failures before local subloop acceptance")
     required_changes.extend(deliverable_failures)
@@ -258,6 +333,26 @@ def _no_change_pressure_failures(
             "continue into a bounded code change, submit a concrete no_change_decision, or report a structured blocker"
         ]
     return []
+
+
+def _subject_task_intent(subject: dict[str, Any]) -> Any:
+    for metadata_key in ["worker_run_metadata", "task_metadata", "metadata"]:
+        metadata = subject.get(metadata_key)
+        if isinstance(metadata, dict):
+            task_intent = metadata.get("task_intent")
+            if isinstance(task_intent, dict):
+                return classify_task_intent_metadata(task_intent)
+    return classify_task_intent_metadata(None)
+
+
+def _test_evidence_requirements(subject: dict[str, Any]) -> list[str]:
+    expectations = subject.get("test_expectations", [])
+    if not isinstance(expectations, list):
+        return []
+    commands = [str(item).strip() for item in expectations if str(item).strip()]
+    if not commands:
+        return []
+    return ["Run and report passing evidence for the task test expectation(s): " + "; ".join(commands)]
 
 
 def _deliverable_validation_failures(
@@ -352,17 +447,7 @@ def _blocking_failures(result: dict[str, Any]) -> list[str]:
 
 
 def _is_nonblocking_analysis_failure(failure: str, result: dict[str, Any]) -> bool:
-    text = failure.lower()
-    if _has_changed_files(result):
-        return False
-    if _has_only_analysis_deliverables(result):
-        if "no focused tests were run" in text:
-            return True
-        if "test gap" in text or "tests are missing" in text:
-            return True
-    if not any(marker in text for marker in ["schema_invalid", "tool_contract_error", "supervisor", "read_file"]):
-        return False
-    return any(marker in text for marker in ["corrected", "reconciled", "not used as evidence", "not used as completion evidence"])
+    return classify_local_review_failure(failure, result).nonblocking_analysis_failure
 
 
 def _has_changed_files(result: dict[str, Any]) -> bool:

@@ -8,6 +8,8 @@ sprint-worker-run records, and delegates actual branch execution to
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 from typing import Callable
@@ -42,7 +44,7 @@ ClientFactory = Callable[[], ModelClient]
 
 
 def dispatch_parallel_workers(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     client_factory: ClientFactory,
@@ -66,7 +68,13 @@ def dispatch_parallel_workers(
         raise ValueError("worker dispatch requires team_lead_client_factory")
     rows = candidate_tasks(conn, task_ids=task_ids, project_id=project_id, sprint_plan_id=sprint_plan_id)
     if not rows:
-        raise ValueError("worker dispatch requires at least one candidate task")
+        return WorkerDispatchResult(
+            sprint_worker_run_id=None,
+            selected_task_ids=[],
+            skipped_tasks=[],
+            task_results=[],
+            max_workers=max_workers,
+        )
     grouping = dispatch_grouping(conn, rows, project_id=project_id, sprint_plan_id=sprint_plan_id)
 
     selected, skipped = select_dispatchable_tasks(conn, rows, limit=max_workers)
@@ -176,7 +184,7 @@ def dispatch_parallel_workers(
 
 
 async def dispatch_parallel_workers_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     client_factory: ClientFactory,
@@ -200,7 +208,13 @@ async def dispatch_parallel_workers_async(
         raise ValueError("worker dispatch requires team_lead_client_factory")
     rows = candidate_tasks(conn, task_ids=task_ids, project_id=project_id, sprint_plan_id=sprint_plan_id)
     if not rows:
-        raise ValueError("worker dispatch requires at least one candidate task")
+        return WorkerDispatchResult(
+            sprint_worker_run_id=None,
+            selected_task_ids=[],
+            skipped_tasks=[],
+            task_results=[],
+            max_workers=max_workers,
+        )
     grouping = dispatch_grouping(conn, rows, project_id=project_id, sprint_plan_id=sprint_plan_id)
 
     selected, skipped = select_dispatchable_tasks(conn, rows, limit=max_workers)
@@ -312,12 +326,12 @@ async def dispatch_parallel_workers_async(
     )
 
 
-def get_sprint_worker_run(conn: sqlite3.Connection, sprint_worker_run_id: str) -> dict[str, object]:
+def get_sprint_worker_run(conn: DatabaseConnection, sprint_worker_run_id: str) -> dict[str, object]:
     return get_sprint_worker_run_record(conn, sprint_worker_run_id)
 
 
 def list_sprint_worker_runs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     sprint_plan_id: str | None = None,
@@ -327,7 +341,7 @@ def list_sprint_worker_runs(
 
 
 def list_resumable_worker_task_ids(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     limit: int | None = None,

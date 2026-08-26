@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -20,6 +23,7 @@ def worker_model_request(
     worker_run_id: str,
     isolate_worktree: bool,
     tool_round: int | None,
+    model_timeout_seconds: float | None = None,
 ) -> ModelRequest:
     metadata = {
         "task_id": task_id,
@@ -29,6 +33,8 @@ def worker_model_request(
     }
     if tool_round is not None:
         metadata["tool_round"] = str(tool_round)
+    if model_timeout_seconds is not None:
+        metadata["model_timeout_seconds"] = str(model_timeout_seconds)
     return ModelRequest(
         system_prompt=system_prompt,
         prompt=prompt,
@@ -38,7 +44,7 @@ def worker_model_request(
 
 
 def complete_worker_model_with_trace(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     client: ModelClient,
     request: ModelRequest,
     *,
@@ -64,6 +70,7 @@ def complete_worker_model_with_trace(
         "worker_team_id": worker_team_id,
         "worker_team_task_id": worker_team_task_id,
         "tool_round": request.metadata.get("tool_round"),
+        "model_timeout_seconds": request.metadata.get("model_timeout_seconds"),
     }
     _record_model_trace_event(
         conn,
@@ -83,11 +90,31 @@ def complete_worker_model_with_trace(
         status="started",
         metadata=metadata,
     )
-    return complete_worker_model(client, request), invocation_id, context
+    _record_execution_snapshot(
+        conn,
+        context=context,
+        actor=actor,
+        status="started",
+        metadata=metadata,
+    )
+    started = time.monotonic()
+    response = complete_worker_model(client, request)
+    _record_execution_snapshot(
+        conn,
+        context=context,
+        actor=actor,
+        status="finished" if response.exit_code == 0 else "failed",
+        metadata={
+            **metadata,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "exit_code": response.exit_code,
+        },
+    )
+    return response, invocation_id, context
 
 
 async def complete_worker_model_with_trace_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     client: ModelClient | AsyncModelClient,
     request: ModelRequest,
     *,
@@ -113,6 +140,7 @@ async def complete_worker_model_with_trace_async(
         "worker_team_id": worker_team_id,
         "worker_team_task_id": worker_team_task_id,
         "tool_round": request.metadata.get("tool_round"),
+        "model_timeout_seconds": request.metadata.get("model_timeout_seconds"),
         "execution_mode": "async",
     }
     _record_model_trace_event(
@@ -133,12 +161,39 @@ async def complete_worker_model_with_trace_async(
         status="started",
         metadata=metadata,
     )
-    return await complete_worker_model_async(client, request), invocation_id, context
+    _record_execution_snapshot(
+        conn,
+        context=context,
+        actor=actor,
+        status="started",
+        metadata=metadata,
+    )
+    started = time.monotonic()
+    response = await complete_worker_model_async(client, request)
+    _record_execution_snapshot(
+        conn,
+        context=context,
+        actor=actor,
+        status="finished" if response.exit_code == 0 else "failed",
+        metadata={
+            **metadata,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "exit_code": response.exit_code,
+        },
+    )
+    return response, invocation_id, context
 
 
 def complete_worker_model(client: ModelClient, request: ModelRequest) -> ModelResponse:
     try:
         return client.complete(request)
+    except KeyboardInterrupt:
+        return ModelResponse(
+            content="",
+            exit_code=130,
+            stderr="Worker model subprocess interrupted before producing a response",
+            model="worker-client",
+        )
     except Exception as exc:
         return ModelResponse(
             content="",
@@ -168,7 +223,7 @@ def metadata_text(metadata: dict[str, Any] | None, key: str) -> str | None:
 
 
 def _record_model_trace_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     context: TraceContext,
@@ -189,5 +244,49 @@ def _record_model_trace_event(
             target_id=context.model_invocation_id,
             status=status,
             metadata={key: value for key, value in metadata.items() if value is not None},
+        ),
+    )
+
+
+def _record_execution_snapshot(
+    conn: DatabaseConnection,
+    *,
+    context: TraceContext,
+    actor: str,
+    status: str,
+    metadata: dict[str, Any],
+) -> None:
+    timeout = metadata.get("model_timeout_seconds")
+    elapsed = metadata.get("elapsed_seconds", 0)
+    remaining = None
+    timeout_value = None
+    if timeout is not None:
+        try:
+            timeout_value = float(timeout)
+            remaining = max(timeout_value - float(elapsed), 0.0)
+        except (TypeError, ValueError):
+            remaining = None
+    record_trace_event(
+        conn,
+        TraceEventCreate(
+            event_type="execution.snapshot",
+            actor=actor,
+            source="worker.execution",
+            summary="Worker model execution snapshot",
+            context=context,
+            target_type="model_invocation_result",
+            target_id=context.model_invocation_id,
+            status=status,
+            metadata={
+                "execution_phase": "worker_model_call",
+                "model_timeout_seconds": timeout_value,
+                "model_elapsed_seconds": elapsed,
+                "model_remaining_seconds": remaining,
+                "tool_round": metadata.get("tool_round"),
+                "worker_run_id": metadata.get("worker_run_id"),
+                "worker_team_id": metadata.get("worker_team_id"),
+                "worker_team_task_id": metadata.get("worker_team_task_id"),
+                "exit_code": metadata.get("exit_code"),
+            },
         ),
     )

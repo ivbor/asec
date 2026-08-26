@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from ..sql.architecture import (
@@ -29,13 +31,14 @@ from ..sql.architecture import (
     SELECT_REQUIREMENTS_APPROVAL_STATUS_BY_PROJECT,
     UPDATE_ARCHITECTURE_DECISION_STATUS,
     UPDATE_ARCHITECTURE_PACKAGE_APPROVED,
+    UPDATE_ARCHITECTURE_PACKAGE_CHANGES_REQUESTED,
     UPDATE_ARCHITECTURE_PACKAGE_INVALIDATED,
     UPDATE_ARCHITECTURE_PACKAGE_VALUES,
 )
 
 
 def insert_architecture_package(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     package_id: str,
     project_id: str,
@@ -79,22 +82,22 @@ def insert_architecture_package(
     )
 
 
-def get_architecture_package(conn: sqlite3.Connection, package_id: str) -> sqlite3.Row | None:
+def get_architecture_package(conn: DatabaseConnection, package_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_ARCHITECTURE_PACKAGE_BY_ID, (package_id,)).fetchone()
 
 
-def list_architecture_packages(conn: sqlite3.Connection, project_id: str | None = None) -> list[sqlite3.Row]:
+def list_architecture_packages(conn: DatabaseConnection, project_id: str | None = None) -> list[sqlite3.Row]:
     if project_id is None:
         return list(conn.execute(SELECT_ARCHITECTURE_PACKAGES).fetchall())
     return list(conn.execute(SELECT_ARCHITECTURE_PACKAGES_BY_PROJECT, (project_id,)).fetchall())
 
 
-def get_latest_architecture_package_for_project(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+def get_latest_architecture_package_for_project(conn: DatabaseConnection, project_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_LATEST_ARCHITECTURE_PACKAGE_BY_PROJECT, (project_id,)).fetchone()
 
 
 def update_architecture_package_values(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     package_id: str,
     summary: str,
@@ -127,7 +130,7 @@ def update_architecture_package_values(
 
 
 def mark_architecture_package_approved(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     package_id: str,
     approved_by: str,
@@ -136,19 +139,28 @@ def mark_architecture_package_approved(
     conn.execute(UPDATE_ARCHITECTURE_PACKAGE_APPROVED, (approved_by, approved_at, approved_at, package_id))
 
 
+def mark_architecture_package_changes_requested(
+    conn: DatabaseConnection,
+    *,
+    package_id: str,
+    updated_at: str,
+) -> None:
+    conn.execute(UPDATE_ARCHITECTURE_PACKAGE_CHANGES_REQUESTED, (updated_at, package_id))
+
+
 def list_approved_architecture_packages_for_project(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     project_id: str,
 ) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_APPROVED_ARCHITECTURE_PACKAGES_BY_PROJECT, (project_id,)).fetchall())
 
 
-def invalidate_architecture_packages(conn: sqlite3.Connection, *, package_ids: list[str], updated_at: str) -> None:
+def invalidate_architecture_packages(conn: DatabaseConnection, *, package_ids: list[str], updated_at: str) -> None:
     conn.executemany(UPDATE_ARCHITECTURE_PACKAGE_INVALIDATED, [(updated_at, package_id) for package_id in package_ids])
 
 
 def insert_architecture_decision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     decision_id: str,
     project_id: str,
@@ -180,43 +192,43 @@ def insert_architecture_decision(
     )
 
 
-def get_architecture_decision(conn: sqlite3.Connection, decision_id: str) -> sqlite3.Row | None:
+def get_architecture_decision(conn: DatabaseConnection, decision_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_ARCHITECTURE_DECISION_BY_ID, (decision_id,)).fetchone()
 
 
-def list_architecture_decisions(conn: sqlite3.Connection, project_id: str | None = None) -> list[sqlite3.Row]:
+def list_architecture_decisions(conn: DatabaseConnection, project_id: str | None = None) -> list[sqlite3.Row]:
     if project_id is None:
         return list(conn.execute(SELECT_ARCHITECTURE_DECISIONS).fetchall())
     return list(conn.execute(SELECT_ARCHITECTURE_DECISIONS_BY_PROJECT, (project_id,)).fetchall())
 
 
-def update_architecture_decision_status(conn: sqlite3.Connection, *, decision_id: str, status: str) -> None:
+def update_architecture_decision_status(conn: DatabaseConnection, *, decision_id: str, status: str) -> None:
     conn.execute(UPDATE_ARCHITECTURE_DECISION_STATUS, (status, decision_id))
 
 
-def get_requirements_approval_status(conn: sqlite3.Connection, project_id: str) -> sqlite3.Row | None:
+def get_requirements_approval_status(conn: DatabaseConnection, project_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_REQUIREMENTS_APPROVAL_STATUS_BY_PROJECT, (project_id,)).fetchone()
 
 
-def has_approvable_architecture_decision(conn: sqlite3.Connection, project_id: str) -> bool:
+def has_approvable_architecture_decision(conn: DatabaseConnection, project_id: str) -> bool:
     return conn.execute(SELECT_APPROVABLE_ARCHITECTURE_DECISION, (project_id,)).fetchone() is not None
 
 
-def has_engineering_lead_architecture_review(conn: sqlite3.Connection, package_id: str) -> bool:
+def has_engineering_lead_architecture_review(conn: DatabaseConnection, package_id: str) -> bool:
     return conn.execute(SELECT_ENGINEERING_LEAD_ARCHITECTURE_REVIEW, (package_id,)).fetchone() is not None
 
 
-def project_exists(conn: sqlite3.Connection, project_id: str) -> bool:
+def project_exists(conn: DatabaseConnection, project_id: str) -> bool:
     return conn.execute(SELECT_PROJECT_BY_ID, (project_id,)).fetchone() is not None
 
 
-def get_latest_requirements_history_id(conn: sqlite3.Connection, project_id: str) -> str | None:
+def get_latest_requirements_history_id(conn: DatabaseConnection, project_id: str) -> str | None:
     row = conn.execute(SELECT_LATEST_REQUIREMENTS_HISTORY_ID, (project_id,)).fetchone()
     return None if row is None else row["id"]
 
 
 def insert_architecture_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     review_id: str,
     architecture_package_id: str,
@@ -242,12 +254,12 @@ def insert_architecture_review(
     )
 
 
-def list_architecture_reviews(conn: sqlite3.Connection, architecture_package_id: str) -> list[sqlite3.Row]:
+def list_architecture_reviews(conn: DatabaseConnection, architecture_package_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_ARCHITECTURE_REVIEWS_BY_PACKAGE, (architecture_package_id,)).fetchall())
 
 
 def insert_architecture_package_revision(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     revision_id: str,
     architecture_package_id: str,
@@ -273,12 +285,12 @@ def insert_architecture_package_revision(
     )
 
 
-def get_architecture_package_revision(conn: sqlite3.Connection, revision_id: str) -> sqlite3.Row | None:
+def get_architecture_package_revision(conn: DatabaseConnection, revision_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_ARCHITECTURE_PACKAGE_REVISION_BY_ID, (revision_id,)).fetchone()
 
 
 def list_architecture_package_revisions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     architecture_package_id: str | None = None,
@@ -298,13 +310,13 @@ def list_architecture_package_revisions(
     )
 
 
-def get_latest_architecture_package_approval_id(conn: sqlite3.Connection, package_id: str) -> str | None:
+def get_latest_architecture_package_approval_id(conn: DatabaseConnection, package_id: str) -> str | None:
     row = conn.execute(SELECT_LATEST_ARCHITECTURE_PACKAGE_APPROVAL, (package_id,)).fetchone()
     return None if row is None else row["id"]
 
 
 def has_matching_architecture_package_approval(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     approval_id: str,
     package_id: str,
@@ -312,11 +324,11 @@ def has_matching_architecture_package_approval(
     return conn.execute(SELECT_ARCHITECTURE_PACKAGE_APPROVAL, (approval_id, package_id)).fetchone() is not None
 
 
-def get_architecture_package_project_id(conn: sqlite3.Connection, package_id: str) -> str | None:
+def get_architecture_package_project_id(conn: DatabaseConnection, package_id: str) -> str | None:
     row = conn.execute(SELECT_ARCHITECTURE_PACKAGE_PROJECT_ID, (package_id,)).fetchone()
     return None if row is None else row["project_id"]
 
 
-def get_next_architecture_package_version(conn: sqlite3.Connection, project_id: str) -> int:
+def get_next_architecture_package_version(conn: DatabaseConnection, project_id: str) -> int:
     row = conn.execute(SELECT_NEXT_ARCHITECTURE_PACKAGE_VERSION, (project_id,)).fetchone()
     return int(row["next_version"])

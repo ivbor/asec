@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,7 +20,7 @@ MODEL_INVOCATION_COMPLETED_TOPIC = "model_invocation.completed"
 
 @dataclass
 class ModelInvocationStorageSubscriber:
-    conn: sqlite3.Connection
+    conn: DatabaseConnection
     config: Config
     actor: str = "model_call_test_runner"
     invocation_ids: list[str] = field(default_factory=list)
@@ -40,7 +42,7 @@ class ModelInvocationStorageSubscriber:
 
 
 def record_model_call_invocation(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     test_name: str,
@@ -78,7 +80,7 @@ def record_model_call_invocation(
 
 
 def build_model_call_invocation_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     test_name: str,
     role: str,
@@ -110,6 +112,7 @@ def build_model_call_invocation_event(
             "output": response.content,
             "stderr": response.stderr,
             "token_usage": response.token_usage,
+            "duration_ms": response.duration_ms,
             "metadata": {
                 "model_call_test": test_name,
                 "fixture_id": fixture["id"],
@@ -136,9 +139,10 @@ def _invocation_from_event(event: Event) -> ModelInvocationResultCreate:
         output=payload.get("output"),
         stderr=payload.get("stderr"),
         token_usage=payload.get("token_usage"),
+        duration_ms=payload.get("duration_ms"),
         metadata=payload.get("metadata", {}),
     )
 
 
-def _project_exists(conn: sqlite3.Connection, project_id: str) -> bool:
+def _project_exists(conn: DatabaseConnection, project_id: str) -> bool:
     return get_project(conn, project_id) is not None

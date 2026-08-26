@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -12,6 +14,7 @@ from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
 from ..runtime.config import Config
 from asec.control.models import TaskCreate
+from asec.control.storage.repositories.projects import get_project
 from asec.planning.models import SprintTaskCandidateCreate
 from .storage.repositories import sprint_work as sprint_work_repo
 from .task_packaging import validate_split_task_fallback
@@ -19,7 +22,7 @@ from ..control.tasks import create_task
 
 
 def create_sprint_task_candidate(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     candidate: SprintTaskCandidateCreate,
     *,
@@ -74,7 +77,7 @@ def create_sprint_task_candidate(
     return candidate_id
 
 
-def get_sprint_task_candidate(conn: sqlite3.Connection, candidate_id: str) -> sqlite3.Row:
+def get_sprint_task_candidate(conn: DatabaseConnection, candidate_id: str) -> sqlite3.Row:
     row = sprint_work_repo.get_sprint_task_candidate(conn, candidate_id)
     if row is None:
         raise ValueError(f"sprint task candidate not found: {candidate_id}")
@@ -82,7 +85,7 @@ def get_sprint_task_candidate(conn: sqlite3.Connection, candidate_id: str) -> sq
 
 
 def list_sprint_task_candidates(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     sprint_plan_id: str | None = None,
     project_id: str | None = None,
@@ -97,7 +100,7 @@ def list_sprint_task_candidates(
 
 
 def promote_sprint_task_candidates(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     sprint_plan_id: str,
     *,
@@ -118,7 +121,10 @@ def promote_sprint_task_candidates(
         if candidate["status"] == "promoted" and candidate["promoted_task_id"]:
             task_ids.append(candidate["promoted_task_id"])
             continue
-        _validate_concrete_owned_paths(config.root, json.loads(candidate["owned_paths"]))
+        project = get_project(conn, candidate["project_id"])
+        if project is None:
+            raise ValueError(f"project not found: {candidate['project_id']}")
+        _validate_concrete_owned_paths(Path(project["repo_path"]), json.loads(candidate["owned_paths"]))
         dependencies = _executable_task_dependencies(
             json.loads(candidate["dependencies"]),
             promoted_task_by_candidate_title=promoted_task_by_candidate_title,
@@ -169,7 +175,7 @@ def promote_sprint_task_candidates(
     return task_ids
 
 
-def _latest_waived_capabilities(conn: sqlite3.Connection, sprint_plan_id: str) -> set[str]:
+def _latest_waived_capabilities(conn: DatabaseConnection, sprint_plan_id: str) -> set[str]:
     report = sprint_work_repo.get_latest_capability_report(conn, sprint_plan_id)
     if report is None:
         return set()
@@ -177,7 +183,7 @@ def _latest_waived_capabilities(conn: sqlite3.Connection, sprint_plan_id: str) -
 
 
 def _create_task_capability_waivers(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -247,6 +253,9 @@ def _validate_concrete_owned_paths(project_root: Path, owned_paths: list[str]) -
         relative = normalize_relative(project_root, path)
         if str(relative) in {"", "."}:
             raise ValueError("sprint task candidate owned path must not target the whole repo")
+        target = project_root / relative
+        if not target.exists() and "/" not in path and Path(path).suffix == "":
+            raise ValueError(f"sprint task candidate owned path is not a concrete repository path: {path}")
 
 
 def _validate_task_packaging_before_promotion(candidates: list[sqlite3.Row]) -> None:
@@ -265,7 +274,7 @@ def _validate_task_packaging_before_promotion(candidates: list[sqlite3.Row]) -> 
         )
 
 
-def _require_sprint_plan(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlite3.Row:
+def _require_sprint_plan(conn: DatabaseConnection, sprint_plan_id: str) -> sqlite3.Row:
     row = sprint_work_repo.get_sprint_plan(conn, sprint_plan_id)
     if row is None:
         raise ValueError(f"sprint plan not found: {sprint_plan_id}")
@@ -273,7 +282,7 @@ def _require_sprint_plan(conn: sqlite3.Connection, sprint_plan_id: str) -> sqlit
 
 
 def _require_matching_team_boundary(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     team_boundary_id: str,
     architecture_package_id: str,
@@ -287,7 +296,7 @@ def _require_matching_team_boundary(
 
 
 def _append_task_candidate_id(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     sprint_plan_id: str,
     candidate_id: str,
     updated_at: str,

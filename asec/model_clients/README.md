@@ -10,6 +10,7 @@ The model clients domain owns LLM provider boundaries, response classification, 
 - `errors.py`: model-specific error classification and guidance.
 - `invocations.py`: durable invocation recording, artifacts, audit events, and trace events.
 - `invocation_events.py`: broker event shape for invocation publishing.
+- `token_usage.py`: deterministic token estimates used when providers do not report usage.
 
 ## Modules
 
@@ -41,6 +42,14 @@ The model clients domain owns LLM provider boundaries, response classification, 
 - Persists model invocation results.
 - Stores prompt, output, and stderr payloads as artifacts.
 - Emits audit and trace events for each invocation.
+
+`token_usage.py`
+
+- Preserves provider-reported usage when available.
+- Otherwise estimates prompt and completion tokens from serialized UTF-8 payloads
+  at four bytes per token.
+- Marks the record metadata with `token_usage_source: "estimated"`; estimates are
+  for trends and budget statistics, not billing.
 
 ## Execution
 

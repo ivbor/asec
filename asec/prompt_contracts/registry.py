@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 from pathlib import Path
@@ -63,7 +65,7 @@ def scan_prompt_seeds(config: Config) -> list[tuple[Path, str]]:
     return seeds
 
 
-def register_prompt_seeds(conn: sqlite3.Connection, config: Config, *, actor: str = "operator") -> list[str]:
+def register_prompt_seeds(conn: DatabaseConnection, config: Config, *, actor: str = "operator") -> list[str]:
     prompt_ids = []
     for path, role in scan_prompt_seeds(config):
         source_path = str(path.relative_to(config.root))
@@ -99,5 +101,5 @@ def register_prompt_seeds(conn: sqlite3.Connection, config: Config, *, actor: st
     return prompt_ids
 
 
-def list_prompts(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def list_prompts(conn: DatabaseConnection) -> list[sqlite3.Row]:
     return prompt_repo.list_prompt_definitions(conn)

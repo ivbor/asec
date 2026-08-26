@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.monitoring import (
@@ -14,11 +16,12 @@ from ..sql.monitoring import (
     SELECT_TASK_BY_ID,
     SELECT_TRACE_EVENT_BY_ID,
     SELECT_TRACE_EVENTS_FILTERED,
+    UPDATE_MODEL_INVOCATION_TOKEN_USAGE,
 )
 
 
 def insert_model_invocation_result(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     invocation_id: str,
     project_id: str | None,
@@ -35,6 +38,7 @@ def insert_model_invocation_result(
     output_ref: str | None,
     stderr_ref: str | None,
     token_usage_json: str | None,
+    duration_ms: int | None,
     metadata_json: str,
     created_at: str,
 ) -> None:
@@ -56,23 +60,35 @@ def insert_model_invocation_result(
             output_ref,
             stderr_ref,
             token_usage_json,
+            duration_ms,
             metadata_json,
             created_at,
         ),
     )
 
 
-def get_model_invocation_result(conn: Any, invocation_id: str) -> Any | None:
+def get_model_invocation_result(conn: DatabaseConnection, invocation_id: str) -> Any | None:
     return conn.execute(SELECT_MODEL_INVOCATION_RESULT_BY_ID, (invocation_id,)).fetchone()
 
 
-def list_model_invocation_results(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_model_invocation_results(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_MODEL_INVOCATION_RESULTS_FILTERED.format(where=where), params).fetchall())
 
 
+def update_model_invocation_token_usage(
+    conn: DatabaseConnection,
+    *,
+    invocation_id: str,
+    token_usage_json: str,
+    metadata_json: str,
+) -> bool:
+    cursor = conn.execute(UPDATE_MODEL_INVOCATION_TOKEN_USAGE, (token_usage_json, metadata_json, invocation_id))
+    return cursor.rowcount == 1
+
+
 def insert_runtime_log(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     log_id: str,
     project_id: str | None,
@@ -118,25 +134,25 @@ def insert_runtime_log(
     )
 
 
-def get_runtime_log(conn: Any, log_id: str) -> Any | None:
+def get_runtime_log(conn: DatabaseConnection, log_id: str) -> Any | None:
     return conn.execute(SELECT_RUNTIME_LOG_BY_ID, (log_id,)).fetchone()
 
 
-def list_runtime_logs(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_runtime_logs(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_RUNTIME_LOGS_FILTERED.format(where=where), params).fetchall())
 
 
-def project_exists(conn: Any, project_id: str) -> bool:
+def project_exists(conn: DatabaseConnection, project_id: str) -> bool:
     return conn.execute(SELECT_PROJECT_BY_ID, (project_id,)).fetchone() is not None
 
 
-def task_exists(conn: Any, task_id: str) -> bool:
+def task_exists(conn: DatabaseConnection, task_id: str) -> bool:
     return conn.execute(SELECT_TASK_BY_ID, (task_id,)).fetchone() is not None
 
 
 def insert_trace_event(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     event_id: str,
     event_type: str,
@@ -192,10 +208,10 @@ def insert_trace_event(
     )
 
 
-def get_trace_event(conn: Any, event_id: str) -> Any | None:
+def get_trace_event(conn: DatabaseConnection, event_id: str) -> Any | None:
     return conn.execute(SELECT_TRACE_EVENT_BY_ID, (event_id,)).fetchone()
 
 
-def list_trace_events(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_trace_events(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_TRACE_EVENTS_FILTERED.format(where=where), params).fetchall())

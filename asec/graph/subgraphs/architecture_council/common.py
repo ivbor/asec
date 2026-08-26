@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from typing import Any
 
@@ -25,7 +27,7 @@ def approval_gate_result(state: GraphState) -> NodeResult:
     )
 
 
-def create_architecture_pm_clarifications(conn: sqlite3.Connection, state: GraphState) -> NodeResult | None:
+def create_architecture_pm_clarifications(conn: DatabaseConnection, state: GraphState) -> NodeResult | None:
     questions = _string_list(state.get("architecture_questions_for_pm"))
     if not questions:
         return None

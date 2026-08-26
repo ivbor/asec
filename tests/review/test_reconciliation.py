@@ -78,9 +78,26 @@ def test_reconciliation_proposal_creates_draft_task_candidate_from_merge_conflic
     assert list_reconciliation_proposals(conn, failure_report_id=failure_report_id)[0][
         "sprint_task_candidate_id"
     ] == candidate_id
+    assert list_reconciliation_proposals(conn, failure_report_id=failure_report_id)[0]["policy_outcome"] == {
+        "kind": "needs_operator",
+        "owner": "operator",
+        "retryable": True,
+        "reason": "reconciliation proposal exists and awaits promotion",
+    }
     event = next(event for event in list_events(conn) if event["event_type"] == "reconciliation.proposal_created")
     assert event["target_id"] == failure_report_id
-    assert json.loads(event["metadata"])["sprint_task_candidate_id"] == candidate_id
+    event_metadata = json.loads(event["metadata"])
+    assert event_metadata["sprint_task_candidate_id"] == candidate_id
+    assert event_metadata["policy_outcome"]["kind"] == "needs_operator"
+    reused_event = next(event for event in list_events(conn) if event["event_type"] == "reconciliation.proposal_reused")
+    reused_metadata = json.loads(reused_event["metadata"])
+    assert reused_metadata["sprint_task_candidate_id"] == candidate_id
+    assert reused_metadata["policy_outcome"] == {
+        "kind": "retryable_block",
+        "owner": "engineering_lead",
+        "retryable": True,
+        "reason": "reconciliation proposal already exists; retry after proposal promotion or rejection",
+    }
 
 
 def test_reconciliation_proposal_requires_reconciliation_recommendation(conn, config):

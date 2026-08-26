@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 
@@ -8,6 +10,7 @@ from ..monitoring.audit import record_event
 from ..runtime.config import Config
 from asec.planning.models import InterviewTurnCreate
 from asec.planning.models import RequirementsUpdate
+from asec.control.storage.repositories.projects import get_project
 from .storage.repositories import requirements as requirements_repo
 from .requirements import check_completeness, ensure_requirements, update_requirements
 
@@ -22,11 +25,24 @@ QUESTION_BY_FIELD = {
     "assumptions": "Which assumptions should be made explicit before architecture begins?",
 }
 
-FIELD_BY_QUESTION = {question: field for field, question in QUESTION_BY_FIELD.items()}
+VALIDATION_QUESTION_BY_FIELD = {
+    "target_users": "For this validation run, who is the intended operator and user of the target project's software?",
+    "core_workflows": "For this validation run, which user-visible workflows should be prioritized?",
+    "data_model_expectations": "For this validation run, which entities, records, or relationships are important to preserve or improve?",
+    "integrations": "For this validation run, which external tools, APIs, CLIs, repositories, or services must remain supported?",
+    "acceptance_criteria": "What concrete outcome would make you accept this validation run as successful?",
+    "non_functional_requirements": "What reliability, security, performance, usability, or maintainability constraints should guide this validation run?",
+    "assumptions": "Which assumptions about the requested outcome should be explicit before implementation begins?",
+}
+
+FIELD_BY_QUESTION = {
+    **{question: field for field, question in QUESTION_BY_FIELD.items()},
+    **{question: field for field, question in VALIDATION_QUESTION_BY_FIELD.items()},
+}
 
 
 def ask_next_questions(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     project_id: str,
     *,
@@ -35,7 +51,13 @@ def ask_next_questions(
 ) -> list[str]:
     ensure_requirements(conn, project_id)
     missing = check_completeness(conn, project_id)["missing"]
-    questions = [QUESTION_BY_FIELD[field] for field in missing[:limit]]
+    project = get_project(conn, project_id)
+    question_map = (
+        VALIDATION_QUESTION_BY_FIELD
+        if project is not None and project["project_kind"] == "product_validation"
+        else QUESTION_BY_FIELD
+    )
+    questions = [question_map[field] for field in missing[:limit]]
     for question in questions:
         create_interview_turn(
             conn,
@@ -47,7 +69,7 @@ def ask_next_questions(
 
 
 def create_interview_turn(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     turn: InterviewTurnCreate,
     *,
@@ -81,7 +103,7 @@ def create_interview_turn(
 
 
 def answer_interview_turn(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     turn_id: str,
     answer: str,
@@ -114,6 +136,6 @@ def answer_interview_turn(
     )
 
 
-def list_interview_turns(conn: sqlite3.Connection, project_id: str) -> list[sqlite3.Row]:
+def list_interview_turns(conn: DatabaseConnection, project_id: str) -> list[sqlite3.Row]:
     ensure_requirements(conn, project_id)
     return requirements_repo.list_pm_interview_turns(conn, project_id)

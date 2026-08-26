@@ -235,6 +235,9 @@ For merge-readiness review, return a single JSON object with this shape:
 
 Always include every merge-readiness key exactly as shown, even when the value is empty.
 Use `{}` for empty evidence review objects and `[]` for empty lists.
+Do not rename, abbreviate, or substitute any merge-readiness keys: the evidence object
+must contain exactly `tool_failure_reviewed` and `conflict_reviewed`, not
+`tool_failure_review` or `conflict_review`.
 
 For failure-triage review, return a single JSON object with this shape:
 

@@ -317,6 +317,16 @@ def test_running_async_dispatch_job_can_be_recovered_as_new_queued_job(conn, con
         "async_dispatch_job.queued",
     ]
 
+    repeated_recovery_job_id = recover_running_async_dispatch_job(
+        conn,
+        config,
+        running_job_id,
+        reason="a repeated recovery request",
+        actor="operator",
+    )
+    assert repeated_recovery_job_id == recovery_job_id
+    assert len([job for job in list_async_dispatch_jobs(conn) if job["metadata"].get("recovery_of") == running_job_id]) == 1
+
 
 def test_async_dispatch_job_recovery_requires_running_status(conn, config):
     job_id = create_async_dispatch_job(conn, config, AsyncDispatchJobCreate())
@@ -381,7 +391,7 @@ def test_async_dispatch_job_schedule_requires_positive_limit(conn, config):
         raise AssertionError("expected ValueError")
 
 
-def test_background_async_dispatch_job_failure_is_persisted_without_raising(conn, config):
+def test_background_async_dispatch_job_with_no_candidates_completes_without_raising(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Async Dispatch Background Failure", "Desc", "."))
     job_id = create_async_dispatch_job(conn, config, AsyncDispatchJobCreate(project_id=project_id))
 
@@ -400,9 +410,9 @@ def test_background_async_dispatch_job_failure_is_persisted_without_raising(conn
     result = asyncio.run(run_schedule())
 
     assert result.scheduled_job_ids == [job_id]
-    failed = get_async_dispatch_job(conn, job_id)
-    assert failed["status"] == "failed"
-    assert failed["error"] == "ValueError: worker dispatch requires at least one candidate task"
+    completed = get_async_dispatch_job(conn, job_id)
+    assert completed["status"] == "completed"
+    assert completed["error"] is None
 
 
 def test_path_expansion_repository_reads_created_request(conn, config):

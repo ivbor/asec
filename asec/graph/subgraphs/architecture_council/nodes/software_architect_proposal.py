@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -11,7 +13,7 @@ from asec.tracing import TraceContext
 from ..common import planning_node_result
 
 
-def software_architect_proposal_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def software_architect_proposal_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     architect_client = _client_from_state(state, "architecture_client_factory")
     if architect_client is None:
         return planning_node_result("software_architect_proposal")

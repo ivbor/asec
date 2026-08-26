@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.capability_reports import (
@@ -12,7 +14,7 @@ from ..sql.capability_reports import (
 
 
 def insert_capability_check_report(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     report_id: str,
     sprint_plan_id: str,
@@ -38,20 +40,20 @@ def insert_capability_check_report(
     )
 
 
-def get_capability_check_report(conn: Any, report_id: str) -> Any | None:
+def get_capability_check_report(conn: DatabaseConnection, report_id: str) -> Any | None:
     return conn.execute(SELECT_CAPABILITY_CHECK_REPORT_BY_ID, (report_id,)).fetchone()
 
 
-def list_capability_check_reports(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_capability_check_reports(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(f"{SELECT_CAPABILITY_CHECK_REPORTS_BASE} {where} ORDER BY created_at", params).fetchall())
 
 
-def list_required_capabilities_for_plan(conn: Any, sprint_plan_id: str) -> list[Any]:
+def list_required_capabilities_for_plan(conn: DatabaseConnection, sprint_plan_id: str) -> list[Any]:
     return list(conn.execute(SELECT_REQUIRED_CAPABILITIES_FOR_SPRINT_PLAN, (sprint_plan_id,)).fetchall())
 
 
-def list_available_capabilities(conn: Any, *, project_id: str, required: set[str]) -> list[Any]:
+def list_available_capabilities(conn: DatabaseConnection, *, project_id: str, required: set[str]) -> list[Any]:
     if not required:
         return []
     placeholders = ",".join("?" for _ in required)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -11,6 +13,7 @@ from asec.control.approvals import create_approval
 from asec.control.models import ApprovalCreate
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
+from asec.policies import tool_request_policy_outcome
 from asec.runtime.config import Config
 from asec.tools.execution import lock_keys
 from asec.tools.models import ToolRequestCreate
@@ -32,7 +35,7 @@ from asec.tools.views import (
 
 
 def create_tool_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request: ToolRequestCreate,
     *,
@@ -49,6 +52,13 @@ def create_tool_request(
     lock_keys_for_request = lock_keys(lock_config, request.tool_name, request.arguments, request.working_directory)
     status = "denied" if decision.denied else "waiting_for_approval" if decision.approval_required else "validated"
     approval_status = "denied" if decision.denied else "required" if decision.approval_required else "not_required"
+    policy_outcome = tool_request_policy_outcome(
+        status=status,
+        permission_class=decision.permission_class,
+        approval_required=decision.approval_required,
+        denied=decision.denied,
+        reason=decision.reason,
+    )
     request_id = str(uuid.uuid4())
     tool_repo.insert_tool_request(
         conn,
@@ -72,7 +82,12 @@ def create_tool_request(
         event_type="tool.requested",
         target_type="tool_request",
         target_id=request_id,
-        metadata={"tool_name": request.tool_name, "permission": decision.permission_class, "status": status},
+        metadata={
+            "tool_name": request.tool_name,
+            "permission": decision.permission_class,
+            "status": status,
+            "policy_outcome": policy_outcome.to_dict(),
+        },
     )
     record_tool_request_runtime_log(
         conn,
@@ -107,12 +122,13 @@ def create_tool_request(
                 "tool_name": request.tool_name,
                 "permission": decision.permission_class,
                 "reason": decision.reason,
+                "policy_outcome": policy_outcome.to_dict(),
             },
         )
     return request_id
 
 
-def approve_tool_request(conn: sqlite3.Connection, config: Config, request_id: str, *, actor: str = "operator") -> None:
+def approve_tool_request(conn: DatabaseConnection, config: Config, request_id: str, *, actor: str = "operator") -> None:
     row = _request(conn, request_id)
     if row["status"] == "denied":
         raise ValueError("denied tool request cannot be approved")
@@ -145,7 +161,7 @@ def approve_tool_request(conn: sqlite3.Connection, config: Config, request_id: s
     )
 
 
-def get_tool_request_trace(conn: sqlite3.Connection, request_id: str) -> dict[str, Any]:
+def get_tool_request_trace(conn: DatabaseConnection, request_id: str) -> dict[str, Any]:
     row = _request(conn, request_id)
     result = tool_repo.get_tool_result(conn, request_id)
     approvals = tool_repo.list_tool_request_approvals(conn, request_id)
@@ -159,7 +175,7 @@ def get_tool_request_trace(conn: sqlite3.Connection, request_id: str) -> dict[st
 
 
 def list_tool_request_summaries(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -176,14 +192,14 @@ def list_tool_request_summaries(
     return [tool_request_summary_dict(row) for row in rows]
 
 
-def _request(conn: sqlite3.Connection, request_id: str) -> sqlite3.Row:
+def _request(conn: DatabaseConnection, request_id: str) -> sqlite3.Row:
     row = tool_repo.get_tool_request(conn, request_id)
     if row is None:
         raise ValueError(f"tool request not found: {request_id}")
     return row
 
 
-def _resolve_tool_request_project_id(conn: sqlite3.Connection, request: ToolRequestCreate) -> str | None:
+def _resolve_tool_request_project_id(conn: DatabaseConnection, request: ToolRequestCreate) -> str | None:
     if request.task_id is None:
         return request.project_id
     task = tool_repo.get_task_project(conn, request.task_id)

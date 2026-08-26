@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.capabilities import (
@@ -12,7 +14,7 @@ from ..sql.capabilities import (
 )
 
 
-def get_capability_id_by_name(conn: Any, *, name: str, project_id: str | None) -> str | None:
+def get_capability_id_by_name(conn: DatabaseConnection, *, name: str, project_id: str | None) -> str | None:
     if project_id is None:
         row = conn.execute(SELECT_GLOBAL_CAPABILITY_BY_NAME, (name,)).fetchone()
     else:
@@ -21,7 +23,7 @@ def get_capability_id_by_name(conn: Any, *, name: str, project_id: str | None) -
 
 
 def insert_capability(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     capability_id: str,
     project_id: str | None,
@@ -52,7 +54,7 @@ def insert_capability(
 
 
 def update_capability(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     capability_id: str,
     kind: str,
@@ -78,7 +80,7 @@ def update_capability(
     )
 
 
-def list_capabilities(conn: Any, project_id: str | None = None) -> list[Any]:
+def list_capabilities(conn: DatabaseConnection, project_id: str | None = None) -> list[Any]:
     if project_id is None:
         return list(conn.execute(SELECT_ALL_CAPABILITIES).fetchall())
     return list(conn.execute(SELECT_PROJECT_CAPABILITIES, (project_id,)).fetchall())

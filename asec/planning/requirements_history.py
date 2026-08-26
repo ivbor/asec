@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -11,7 +13,7 @@ from .storage.repositories import requirements as requirements_repo
 
 
 def record_requirements_history(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     project_id: str,
@@ -67,5 +69,5 @@ def record_requirements_history(
     return history_id
 
 
-def list_requirements_history(conn: sqlite3.Connection, project_id: str) -> list[sqlite3.Row]:
+def list_requirements_history(conn: DatabaseConnection, project_id: str) -> list[sqlite3.Row]:
     return requirements_repo.list_requirements_history_for_project(conn, project_id)

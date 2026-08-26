@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 from typing import Any
 
 from ..sql.tools import (
@@ -23,7 +25,7 @@ from ..sql.tools import (
 
 
 def insert_tool_request(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     request_id: str,
     project_id: str | None,
@@ -58,41 +60,41 @@ def insert_tool_request(
     )
 
 
-def approve_tool_request(conn: Any, request_id: str) -> None:
+def approve_tool_request(conn: DatabaseConnection, request_id: str) -> None:
     conn.execute(UPDATE_TOOL_REQUEST_APPROVAL, ("approved", "approved", request_id))
 
 
-def get_tool_request(conn: Any, request_id: str) -> Any | None:
+def get_tool_request(conn: DatabaseConnection, request_id: str) -> Any | None:
     return conn.execute(SELECT_TOOL_REQUEST_BY_ID, (request_id,)).fetchone()
 
 
-def get_tool_result(conn: Any, request_id: str) -> Any | None:
+def get_tool_result(conn: DatabaseConnection, request_id: str) -> Any | None:
     return conn.execute(SELECT_TOOL_RESULT_BY_REQUEST_ID, (request_id,)).fetchone()
 
 
-def list_tool_request_approvals(conn: Any, request_id: str) -> list[Any]:
+def list_tool_request_approvals(conn: DatabaseConnection, request_id: str) -> list[Any]:
     return list(conn.execute(SELECT_TOOL_REQUEST_APPROVALS, (request_id,)).fetchall())
 
 
-def list_tool_request_audit_events(conn: Any, request_id: str) -> list[Any]:
+def list_tool_request_audit_events(conn: DatabaseConnection, request_id: str) -> list[Any]:
     return list(conn.execute(SELECT_TOOL_REQUEST_AUDIT_EVENTS, (request_id,)).fetchall())
 
 
-def list_tool_request_summaries(conn: Any, *, clauses: list[str], params: list[str]) -> list[Any]:
+def list_tool_request_summaries(conn: DatabaseConnection, *, clauses: list[str], params: list[str]) -> list[Any]:
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return list(conn.execute(SELECT_TOOL_REQUEST_SUMMARIES.format(where=where), params).fetchall())
 
 
-def set_tool_request_waiting_for_lock(conn: Any, request_id: str) -> None:
+def set_tool_request_waiting_for_lock(conn: DatabaseConnection, request_id: str) -> None:
     conn.execute(UPDATE_TOOL_REQUEST_STATUS, ("waiting_for_lock", request_id))
 
 
-def mark_tool_request_running(conn: Any, *, request_id: str, started_at: str) -> None:
+def mark_tool_request_running(conn: DatabaseConnection, *, request_id: str, started_at: str) -> None:
     conn.execute(UPDATE_TOOL_REQUEST_STARTED, ("running", started_at, request_id))
 
 
 def replace_tool_result(
-    conn: Any,
+    conn: DatabaseConnection,
     *,
     request_id: str,
     exit_code: int,
@@ -121,21 +123,21 @@ def replace_tool_result(
     )
 
 
-def mark_tool_request_completed(conn: Any, *, request_id: str, status: str, completed_at: str) -> None:
+def mark_tool_request_completed(conn: DatabaseConnection, *, request_id: str, status: str, completed_at: str) -> None:
     conn.execute(UPDATE_TOOL_REQUEST_COMPLETED, (status, completed_at, request_id))
 
 
-def get_task_project(conn: Any, task_id: str) -> Any | None:
+def get_task_project(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_PROJECT_BY_ID, (task_id,)).fetchone()
 
 
-def get_task_context_bundle(conn: Any, task_id: str) -> Any | None:
+def get_task_context_bundle(conn: DatabaseConnection, task_id: str) -> Any | None:
     return conn.execute(SELECT_TASK_CONTEXT_BUNDLE_BY_ID, (task_id,)).fetchone()
 
 
-def get_artifact_content_ref(conn: Any, artifact_id: str) -> Any | None:
+def get_artifact_content_ref(conn: DatabaseConnection, artifact_id: str) -> Any | None:
     return conn.execute(SELECT_ARTIFACT_CONTENT_REF_BY_ID, (artifact_id,)).fetchone()
 
 
-def task_exists(conn: Any, task_id: str) -> bool:
+def task_exists(conn: DatabaseConnection, task_id: str) -> bool:
     return conn.execute(SELECT_TASK_BY_ID, (task_id,)).fetchone() is not None

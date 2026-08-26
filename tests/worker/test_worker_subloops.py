@@ -17,10 +17,12 @@ from asec.worker.path_expansions import (
     PathExpansionRequestCreate,
     approved_paths_for_task,
     create_path_expansion_request,
+    get_path_expansion_request,
     revoke_path_expansion_request,
     review_path_expansion_request,
 )
-from asec.worker.subloop_reviews import local_review_from_triage
+from asec.worker.subloop_reviews import classify_local_review_failure, local_review_from_triage
+from asec.worker.task_intent import task_intent_metadata
 from asec.control.states import transition_task
 from asec.control.tasks import create_task, get_task
 from asec.tools.executor import create_tool_request, run_tool_request
@@ -42,7 +44,14 @@ from asec.worker.worker_subloops import (
     run_worker_subloop_until_terminal,
     update_worker_attempt_review,
 )
-from asec.worker.workers import create_worker_review, create_worker_run, decide_worker_run, get_worker_run, submit_worker_result
+from asec.worker.workers import (
+    create_worker_review,
+    create_worker_run,
+    decide_worker_run,
+    get_worker_run,
+    list_worker_reviews,
+    submit_worker_result,
+)
 from asec.model_clients.base import ModelRequest, ModelResponse
 from tests.review.test_reconciliation import sprint_plan_for_project
 from tests.worker.test_worker_execution import EditingClient, FailingClient, ToolRequestClient, _copy_worker_prompt
@@ -69,9 +78,62 @@ class SequenceClient:
         return ModelResponse(content=self.contents[index], exit_code=0, model="fake-worker")
 
 
+def test_local_review_classifies_interrupted_model_as_retryable_transport_failure():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "test_expectations": ["pytest tests/test_models.py"],
+                "result": {
+                    "changed_files": ["pkg/models.py"],
+                    "failures": ["worker model exited with code 130"],
+                    "test_status": "not_run",
+                    "tests_run": [],
+                    "acceptance_criteria_coverage": [],
+                    "deliverables": [],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "request_changes"
+    assert any("invocation was interrupted before the result package was complete" in finding for finding in review.findings)
+    assert any("Retry the interrupted worker slice" in change for change in review.required_changes)
+    assert "pytest tests/test_models.py" in review.required_changes[-1]
+
+
 class AsyncSequenceClient(SequenceClient):
     async def complete_async(self, request: ModelRequest) -> ModelResponse:
         return self.complete(request)
+
+
+def test_local_review_failure_classifier_names_nonblocking_analysis_failures():
+    result = {
+        "changed_files": [],
+        "deliverables": [
+            {
+                "id": "D1",
+                "type": "analysis_report",
+                "required": True,
+                "status": "satisfied",
+                "evidence": [{"type": "report", "status": "satisfied"}],
+            }
+        ],
+    }
+
+    classification = classify_local_review_failure(
+        "No focused tests were run for successful analysis-only deliverables.",
+        result,
+    )
+
+    assert classification.nonblocking_analysis_failure is True
+    assert classification.has_changed_files is False
+    assert classification.has_only_analysis_deliverables is True
+    assert classification.matched_nonblocking_reason == "analysis_result_without_focused_tests"
 
 
 def test_local_review_does_not_require_asec_coverage_for_external_repo_benchmark():
@@ -210,6 +272,17 @@ def test_local_review_retries_discovery_only_no_change_for_implementation_slice(
             "subject": {
                 "title": "Refactor parser candidate files",
                 "goal": "Locate files that may contain parser wiring before implementing the parser refactor.",
+                "metadata": {
+                    "task_intent": task_intent_metadata(
+                        task_kind="implementation",
+                        deliverable_types=["code_change"],
+                        estimated_writes=1,
+                        requires_code_change=True,
+                        allows_no_change=False,
+                        requires_discovery=True,
+                        scope_kind="implementation_slice",
+                    )
+                },
                 "result": {
                     "changed_files": [],
                     "failures": [],
@@ -496,6 +569,24 @@ def test_worker_subloop_local_review_approves_verified_no_change_attempt(conn, c
     assert attempts[0]["review_id"] == review_id
     assert attempts[0]["completed_at"] is not None
     assert "no-change local subloop attempt" in attempts[0]["critique"]
+    review = list_worker_reviews(conn, worker_run_id=attempts[0]["worker_run_id"])[0]
+    assert review["policy_outcome"] == {
+        "kind": "accept",
+        "owner": "worker_team",
+        "retryable": False,
+        "reason": "worker completed a no-change task with acceptance evidence",
+    }
+    review_event = next(
+        event
+        for event in list_events(conn)
+        if event["event_type"] == "worker_attempt.reviewed" and event["target_id"] == result.worker_attempt_id
+    )
+    assert json.loads(review_event["metadata"])["policy_outcome"] == {
+        "kind": "accept",
+        "owner": "worker_team",
+        "retryable": False,
+        "reason": "worker completed a no-change task with acceptance evidence",
+    }
 
 
 def test_worker_subloop_local_review_approves_no_change_selection_attempt(conn, config):
@@ -693,6 +784,17 @@ def test_worker_subloop_team_lead_model_approves_safe_path_expansion(conn, confi
     assert attempts[0]["status"] == "retry_requested"
     assert attempts[0]["review_id"] == review_id
     assert "Path expansion approved locally" in attempts[0]["critique"]
+    review_event = next(
+        event
+        for event in list_events(conn)
+        if event["event_type"] == "worker_attempt.reviewed" and event["target_id"] == result.worker_attempt_id
+    )
+    assert json.loads(review_event["metadata"])["policy_outcome"] == {
+        "kind": "request_changes",
+        "owner": "worker_team",
+        "retryable": True,
+        "reason": "path expansion local review",
+    }
     assert approved_paths_for_task(conn, task_id) == ["pkg/helper.py"]
     assert len(team_lead_client.requests) == 1
     review = conn.execute("SELECT reviewer_role FROM reviews WHERE id = ?", (review_id,)).fetchone()
@@ -780,8 +882,15 @@ def test_path_expansion_without_team_lead_model_requires_operator_review(conn, c
 
     assert reviewed["status"] == "operator_required"
     assert reviewed["review_reason"] == "Team lead model review is required to evaluate the path expansion argument."
+    assert reviewed["policy_outcome"] == {
+        "kind": "needs_operator",
+        "owner": "operator",
+        "retryable": True,
+        "reason": "Team lead model review is required to evaluate the path expansion argument.",
+    }
     traces = list_trace_events(conn, task_id=task_id, event_type="path_expansion.decision.recorded")
     assert traces[0]["metadata"]["used_model_review"] is False
+    assert traces[0]["metadata"]["policy_outcome"]["kind"] == "needs_operator"
 
 
 def test_tool_executor_allows_write_to_approved_expanded_path(conn, config):
@@ -808,6 +917,8 @@ def test_tool_executor_allows_write_to_approved_expanded_path(conn, config):
         team_lead_client=path_expansion_approval_client(),
     )
     assert reviewed["status"] == "approved"
+    assert reviewed["policy_outcome"]["kind"] == "accept"
+    assert reviewed["policy_outcome"]["owner"] == "worker_team"
     request_id = create_tool_request(
         conn,
         config,
@@ -866,6 +977,12 @@ def test_revoked_path_expansion_no_longer_extends_effective_owned_paths(conn, co
     assert revoked["status"] == "revoked"
     assert revoked["revoked_at"] is not None
     assert revoked["revocation_reason"] == "scope no longer needed after team review"
+    assert revoked["policy_outcome"] == {
+        "kind": "hard_block",
+        "owner": "operator",
+        "retryable": False,
+        "reason": "scope no longer needed after team review",
+    }
     assert approved_paths_for_task(conn, task_id) == []
     request_id = create_tool_request(
         conn,
@@ -921,6 +1038,9 @@ def test_successful_team_lead_subloop_expires_approved_path_expansions(conn, con
     assert row["status"] == "expired"
     assert row["expired_at"] is not None
     assert "worker task completed" in row["expiration_reason"]
+    expired = get_path_expansion_request(conn, expansion_id)
+    assert expired["policy_outcome"]["kind"] == "accept"
+    assert expired["policy_outcome"]["owner"] == "worker_team"
 
 
 def test_worker_subloop_local_review_requests_retry_for_incomplete_evidence(conn, config):

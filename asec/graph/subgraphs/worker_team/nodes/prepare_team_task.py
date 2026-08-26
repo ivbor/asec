@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -9,7 +11,7 @@ from asec.worker.dispatch_team_tasks import prepare_worker_team_slice
 from .common import state_actor, state_client, state_config, state_plan, state_task_id
 
 
-def prepare_team_task_node(conn: sqlite3.Connection, _context: TraceContext, state: GraphState) -> NodeResult:
+def prepare_team_task_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     worker_team_id, team_task = prepare_worker_team_slice(
         conn,
         state_config(state),

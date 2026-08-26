@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 
@@ -17,7 +19,7 @@ def lock_keys_for_rows(rows: list[sqlite3.Row]) -> list[str]:
     return [f"worker:path:{path.strip('/')}" for path in owned_paths_for_rows(rows)]
 
 
-def overlapping_locked_paths(conn: sqlite3.Connection, owned_paths: list[str]) -> str | None:
+def overlapping_locked_paths(conn: DatabaseConnection, owned_paths: list[str]) -> str | None:
     rows = dispatcher_repo.list_worker_path_lock_keys(conn)
     locked_paths = [row["key"].removeprefix("worker:path:") for row in rows]
     conflicts = sorted(

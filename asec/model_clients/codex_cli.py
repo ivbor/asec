@@ -5,6 +5,7 @@ import os
 import signal
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,7 @@ class CodexCliClient:
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
+        started = time.perf_counter()
         try:
             completed = _run_codex_command(
                 command,
@@ -30,11 +32,14 @@ class CodexCliClient:
                 timeout=self.timeout_seconds,
             )
         except subprocess.TimeoutExpired as exc:
-            return _timeout_response(exc)
-        return _completed_response(completed)
+            return _with_duration(_timeout_response(exc), started)
+        except KeyboardInterrupt:
+            return _with_duration(_interrupted_response(), started)
+        return _with_duration(_completed_response(completed), started)
 
     async def complete_async(self, request: ModelRequest) -> ModelResponse:
         command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
+        started = time.perf_counter()
         try:
             completed = await _run_codex_command_async(
                 command,
@@ -44,8 +49,10 @@ class CodexCliClient:
                 timeout=self.timeout_seconds,
             )
         except subprocess.TimeoutExpired as exc:
-            return _timeout_response(exc)
-        return _completed_response(completed)
+            return _with_duration(_timeout_response(exc), started)
+        except KeyboardInterrupt:
+            return _with_duration(_interrupted_response(), started)
+        return _with_duration(_completed_response(completed), started)
 
     def _request_execution_parts(
         self,
@@ -126,7 +133,7 @@ def _run_codex_command(
         stdout, stderr = process.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _terminate_process_group(process)
-        stdout, stderr = process.communicate()
+        stdout, stderr = _communicate_after_termination(process, exc)
         raise subprocess.TimeoutExpired(
             command,
             timeout,
@@ -157,7 +164,15 @@ async def _run_codex_command_async(
         stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(prompt.encode()), timeout=timeout)
     except TimeoutError as exc:
         _terminate_async_process_group(process)
-        stdout_bytes, stderr_bytes = await process.communicate()
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(), timeout=5)
+        except TimeoutError:
+            process.kill()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=1)
+            except (TimeoutError, ProcessLookupError):
+                pass
+            stdout_bytes, stderr_bytes = b"", b""
         raise subprocess.TimeoutExpired(
             command,
             timeout,
@@ -178,6 +193,28 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
         process.kill()
 
 
+def _communicate_after_termination(
+    process: subprocess.Popen[str],
+    timeout_error: subprocess.TimeoutExpired,
+) -> tuple[str, str]:
+    try:
+        return process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        kill = getattr(process, "kill", None)
+        if kill is not None:
+            kill()
+        wait = getattr(process, "wait", None)
+        if wait is not None:
+            try:
+                wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+        return (
+            timeout_error.output or "",
+            timeout_error.stderr or "",
+        )
+
+
 def _terminate_async_process_group(process: asyncio.subprocess.Process) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -196,6 +233,15 @@ def _timeout_response(exc: subprocess.TimeoutExpired) -> ModelResponse:
     )
 
 
+def _interrupted_response() -> ModelResponse:
+    return ModelResponse(
+        content="",
+        exit_code=130,
+        stderr="Codex subprocess interrupted before producing a response",
+        model="codex-cli",
+    )
+
+
 def _completed_response(completed: subprocess.CompletedProcess[str]) -> ModelResponse:
     return ModelResponse(
         content=completed.stdout,
@@ -203,6 +249,10 @@ def _completed_response(completed: subprocess.CompletedProcess[str]) -> ModelRes
         stderr=_with_outer_sandbox_hint(completed.stderr),
         model="codex-cli",
     )
+
+
+def _with_duration(response: ModelResponse, started: float) -> ModelResponse:
+    return ModelResponse(**{**response.__dict__, "duration_ms": round((time.perf_counter() - started) * 1000)})
 
 
 def _sanitized_path(path_value: str) -> str:

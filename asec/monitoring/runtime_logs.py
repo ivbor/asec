@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -49,7 +51,7 @@ class RuntimeLogCreate:
 
 
 def record_runtime_log(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     log: RuntimeLogCreate,
     *,
@@ -112,7 +114,7 @@ def record_runtime_log(
     return log_id
 
 
-def get_runtime_log(conn: sqlite3.Connection, log_id: str) -> dict[str, Any]:
+def get_runtime_log(conn: DatabaseConnection, log_id: str) -> dict[str, Any]:
     row = monitoring_repo.get_runtime_log(conn, log_id)
     if row is None:
         raise ValueError(f"runtime log not found: {log_id}")
@@ -120,7 +122,7 @@ def get_runtime_log(conn: sqlite3.Connection, log_id: str) -> dict[str, Any]:
 
 
 def list_runtime_logs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -196,7 +198,7 @@ def _is_sensitive_key(key: str) -> bool:
 
 
 def _safe_foreign_refs(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     log: RuntimeLogCreate,
 ) -> tuple[str | None, str | None, dict[str, Any]]:
     metadata = dict(log.metadata)

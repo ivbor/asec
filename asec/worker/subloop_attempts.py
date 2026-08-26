@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -16,7 +18,7 @@ from .subloop_views import attempt_dict
 
 
 def record_worker_attempt(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_subloop_id: str,
@@ -72,13 +74,14 @@ def record_worker_attempt(
 
 
 def update_worker_attempt_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     attempt_id: str,
     status: str,
     review_id: str | None = None,
     critique: str | None = None,
+    policy_outcome: dict[str, Any] | None = None,
     actor: str = "engineering_lead",
 ) -> None:
     if status not in WORKER_ATTEMPT_STATUSES:
@@ -108,16 +111,17 @@ def update_worker_attempt_review(
             "attempt_number": attempt["attempt_number"],
             "status": status,
             "review_id": review_id,
+            "policy_outcome": policy_outcome,
         },
     )
 
 
-def list_worker_attempts(conn: sqlite3.Connection, worker_subloop_id: str) -> list[dict[str, Any]]:
+def list_worker_attempts(conn: DatabaseConnection, worker_subloop_id: str) -> list[dict[str, Any]]:
     rows = subloop_repo.list_worker_attempts(conn, worker_subloop_id)
     return [attempt_dict(row) for row in rows]
 
 
-def counted_worker_attempt_count(conn: sqlite3.Connection, worker_subloop_id: str) -> int:
+def counted_worker_attempt_count(conn: DatabaseConnection, worker_subloop_id: str) -> int:
     return _counted_attempts(conn, worker_subloop_id)
 
 
@@ -129,7 +133,7 @@ def is_policy_only_attempt(attempt: dict[str, Any]) -> bool:
     return _legacy_policy_blocker_shape(attempt, metadata)
 
 
-def _counted_attempts(conn: sqlite3.Connection, worker_subloop_id: str) -> int:
+def _counted_attempts(conn: DatabaseConnection, worker_subloop_id: str) -> int:
     attempts = [attempt_dict(row) for row in subloop_repo.list_worker_attempts(conn, worker_subloop_id)]
     return len([attempt for attempt in attempts if not is_policy_only_attempt(attempt)])
 

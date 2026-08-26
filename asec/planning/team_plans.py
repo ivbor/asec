@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -25,7 +27,7 @@ from ..tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 def ensure_engineering_team_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -83,6 +85,7 @@ def ensure_engineering_team_plan(
             task_id=task_id,
             model=response.model,
             token_usage=response.token_usage,
+            duration_ms=response.duration_ms,
             exit_code=response.exit_code,
             error_class=classification.error_class,
             retryable=classification.retryable,
@@ -115,7 +118,7 @@ def ensure_engineering_team_plan(
 
 
 def _complete_engineering_lead_model_with_trace(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     client: ModelClient,
     request: ModelRequest,
     *,
@@ -158,7 +161,7 @@ def _complete_engineering_lead_model_with_trace(
 
 
 def _record_engineering_lead_model_trace_event(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     event_type: str,
     *,
     context: TraceContext,
@@ -184,7 +187,7 @@ def _record_engineering_lead_model_trace_event(
 
 
 def list_ready_team_packages(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     engineering_team_plan_id: str,
     *,
     limit: int | None = None,
@@ -204,7 +207,7 @@ def list_ready_team_packages(
 
 
 def mark_team_package_started(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     package_id: str,
@@ -236,7 +239,7 @@ def mark_team_package_started(
 
 
 def mark_team_package_completed(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     package_id: str,
@@ -273,7 +276,7 @@ def mark_team_package_completed(
     )
 
 
-def _lock_engineering_team_plan(conn: sqlite3.Connection, config: Config, plan_id: str) -> None:
+def _lock_engineering_team_plan(conn: DatabaseConnection, config: Config, plan_id: str) -> None:
     if config.database.active_backend != "postgresql":
         return
     row = team_plan_repo.lock_team_plan(conn, plan_id)
@@ -281,7 +284,7 @@ def _lock_engineering_team_plan(conn: sqlite3.Connection, config: Config, plan_i
         raise ValueError(f"engineering team plan not found: {plan_id}")
 
 
-def get_engineering_team_plan(conn: sqlite3.Connection, plan_id: str) -> dict[str, Any]:
+def get_engineering_team_plan(conn: DatabaseConnection, plan_id: str) -> dict[str, Any]:
     row = team_plan_repo.get_team_plan(conn, plan_id)
     if row is None:
         raise ValueError(f"engineering team plan not found: {plan_id}")
@@ -291,13 +294,13 @@ def get_engineering_team_plan(conn: sqlite3.Connection, plan_id: str) -> dict[st
     return plan
 
 
-def _active_team_plan(conn: sqlite3.Connection, task_id: str) -> dict[str, Any] | None:
+def _active_team_plan(conn: DatabaseConnection, task_id: str) -> dict[str, Any] | None:
     row = team_plan_repo.get_active_team_plan(conn, task_id)
     return get_engineering_team_plan(conn, row["id"]) if row is not None else None
 
 
 def _create_team_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task: sqlite3.Row,
@@ -362,7 +365,7 @@ def _create_team_plan(
     return plan_id
 
 
-def _update_plan_status(conn: sqlite3.Connection, plan_id: str) -> None:
+def _update_plan_status(conn: DatabaseConnection, plan_id: str) -> None:
     rows = team_plan_repo.list_team_plan_package_statuses(conn, plan_id)
     statuses = {row["status"] for row in rows}
     if statuses and statuses <= {"succeeded"}:
@@ -374,4 +377,3 @@ def _update_plan_status(conn: sqlite3.Connection, plan_id: str) -> None:
     else:
         status = "created"
     team_plan_repo.update_team_plan_status(conn, plan_id=plan_id, status=status)
-

@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 from ..runtime.config import Config
+from ..tools.locks import list_locks, release_locks
 from .storage.repositories import worker_dispatcher as dispatcher_repo
-from .worker_subloops import get_worker_subloop, list_worker_attempts
-from .worker_teams import complete_worker_team_task, list_worker_team_tasks, list_worker_teams
+from .worker_subloops import (
+    complete_worker_subloop,
+    get_worker_subloop,
+    list_worker_attempts,
+    reopen_worker_subloop_for_retry,
+)
+from .worker_teams import complete_worker_team_task, list_worker_team_tasks, list_worker_teams, start_worker_team_task
 
 RESUMABLE_SUBLOOP_STATUSES = {"created", "running"}
+STALE_RUNNING_TEAM_TASK_SECONDS = 300
 
 
-def has_resumable_worker_team(conn: sqlite3.Connection, task_id: str) -> bool:
+def has_resumable_worker_team(conn: DatabaseConnection, task_id: str) -> bool:
     teams = list_worker_teams(conn, task_id=task_id)
     active_teams = [team for team in teams if team["status"] in {"created", "planning", "running"}]
     for team in active_teams:
@@ -31,13 +41,15 @@ def has_resumable_worker_team(conn: sqlite3.Connection, task_id: str) -> bool:
 
 
 def reconcile_terminal_running_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     worker_team_id: str,
 ) -> bool:
     reconciled = False
-    for team_task in list_worker_team_tasks(conn, worker_team_id, status="running"):
+    for team_task in list_worker_team_tasks(conn, worker_team_id):
+        if team_task["status"] not in {"running", "blocked"}:
+            continue
         worker_subloop_id = team_task.get("worker_subloop_id")
         if not worker_subloop_id:
             subloop = terminal_subloop_for_team_task(
@@ -46,11 +58,65 @@ def reconcile_terminal_running_team_tasks(
                 worker_team_task_id=str(team_task["id"]),
             )
             if subloop is None:
+                subloop = running_subloop_for_team_task(
+                    conn,
+                    worker_team_id=worker_team_id,
+                    worker_team_task_id=str(team_task["id"]),
+                )
+            if subloop is None:
+                if _is_stale_running_team_task(team_task.get("started_at")):
+                    complete_worker_team_task(
+                        conn,
+                        config,
+                        worker_team_task_id=str(team_task["id"]),
+                        status="blocked",
+                        blocker="Recovered stale running team task; dispatch was interrupted before the worker subloop started",
+                        actor="team_lead",
+                    )
+                    _release_stale_dispatch_locks(conn, team_task)
+                    reconciled = True
                 continue
             worker_subloop_id = subloop["id"]
         else:
             subloop = get_worker_subloop(conn, str(worker_subloop_id))
         if subloop["status"] in {"created", "running"}:
+            if _is_stale_running_team_task(subloop.get("started_at")):
+                if _retry_requested_attempt(list_worker_attempts(conn, str(worker_subloop_id))):
+                    _resume_retryable_subloop(
+                        conn,
+                        config,
+                        team_task=team_task,
+                        worker_subloop_id=str(worker_subloop_id),
+                    )
+                    reconciled = True
+                    continue
+                complete_worker_subloop(
+                    conn,
+                    config,
+                    worker_subloop_id=str(worker_subloop_id),
+                    status="blocked",
+                    actor="team_lead",
+                )
+                complete_worker_team_task(
+                    conn,
+                    config,
+                    worker_team_task_id=str(team_task["id"]),
+                    status="blocked",
+                    worker_subloop_id=str(worker_subloop_id),
+                    blocker="Recovered stale worker subloop; dispatch was interrupted before the attempt completed",
+                    actor="team_lead",
+                )
+                _release_stale_dispatch_locks(conn, team_task)
+                reconciled = True
+            continue
+        if _retry_requested_attempt(list_worker_attempts(conn, str(worker_subloop_id))):
+            _resume_retryable_subloop(
+                conn,
+                config,
+                team_task=team_task,
+                worker_subloop_id=str(worker_subloop_id),
+            )
+            reconciled = True
             continue
         latest_attempts = list_worker_attempts(conn, str(worker_subloop_id))
         latest_attempt = latest_attempts[-1] if latest_attempts else None
@@ -73,8 +139,71 @@ def reconcile_terminal_running_team_tasks(
     return reconciled
 
 
+def _retry_requested_attempt(attempts: list[dict[str, object]]) -> bool:
+    return bool(attempts) and attempts[-1].get("status") == "retry_requested"
+
+
+def _resume_retryable_subloop(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    team_task: dict[str, object],
+    worker_subloop_id: str,
+) -> None:
+    if team_task.get("status") != "running":
+        reopen_worker_subloop_for_retry(
+            conn,
+            config,
+            worker_subloop_id=worker_subloop_id,
+            actor="team_lead",
+        )
+        start_worker_team_task(conn, config, worker_team_task_id=str(team_task["id"]), actor="team_lead")
+    dispatcher_repo.attach_worker_subloop_to_team_task(
+        conn,
+        worker_team_task_id=str(team_task["id"]),
+        worker_subloop_id=worker_subloop_id,
+    )
+
+
+def _is_stale_running_team_task(started_at: object) -> bool:
+    if not isinstance(started_at, str) or not started_at:
+        return False
+    try:
+        started = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - started > timedelta(seconds=STALE_RUNNING_TEAM_TASK_SECONDS)
+
+
+def _release_stale_dispatch_locks(conn: DatabaseConnection, team_task: dict[str, object]) -> None:
+    owned_paths = team_task.get("owned_paths")
+    paths = list(owned_paths) if isinstance(owned_paths, list) else []
+    task_id = team_task.get("task_id")
+    if task_id:
+        parent = dispatcher_repo.get_task_owned_paths(conn, str(task_id))
+        if parent is not None:
+            try:
+                parent_paths = json.loads(parent["owned_paths"])
+            except (KeyError, TypeError, json.JSONDecodeError):
+                parent_paths = []
+            if isinstance(parent_paths, list):
+                paths.extend(parent_paths)
+    keys = {f"worker:path:{str(path).strip('/')}" for path in paths if str(path).strip("/")}
+    for lock in list_locks(conn):
+        if lock["key"] in keys and "parallel-dispatch" in str(lock["owner"]):
+            release_locks(
+                conn,
+                [lock["key"]],
+                str(lock["owner"]),
+                actor="team_lead",
+                source="worker_team.recovery",
+            )
+
+
 def terminal_subloop_for_team_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_team_id: str,
     worker_team_task_id: str,
@@ -91,7 +220,7 @@ def terminal_subloop_for_team_task(
 
 
 def select_resumable_running_team_tasks(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     worker_team_id: str,
     *,
     limit: int,
@@ -125,7 +254,7 @@ def select_resumable_running_team_tasks(
 
 
 def running_subloop_for_team_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     worker_team_id: str,
     worker_team_task_id: str,

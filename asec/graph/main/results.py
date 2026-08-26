@@ -43,6 +43,7 @@ class MainTickStatus:
     queued_async_dispatch_jobs: int
     running_async_dispatch_jobs: int
     failed_async_dispatch_jobs: int
+    product_validation: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return self.__dict__.copy()

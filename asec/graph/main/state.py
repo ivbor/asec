@@ -28,6 +28,7 @@ class MainTickOptions:
     isolate_worktrees: bool = True
     async_worker_dispatch: bool = False
     background_async_worker_dispatch: bool = False
+    execute_metadata: dict[str, object] | None = None
 
     def validate(self) -> "MainTickOptions":
         if self.dispatch_workers and self.client_factory is None:
@@ -61,7 +62,7 @@ def build_main_tick_state(config: Config, options: MainTickOptions) -> dict[str,
         "isolate_worktrees": options.isolate_worktrees,
         "async_worker_dispatch": options.async_worker_dispatch,
         "background_async_worker_dispatch": options.background_async_worker_dispatch,
-        "execute_metadata": {"mode": "main_tick_server"},
+        "execute_metadata": options.execute_metadata or {"mode": "main_tick_server"},
     }
 
 

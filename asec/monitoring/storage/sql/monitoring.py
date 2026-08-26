@@ -2,13 +2,19 @@ INSERT_MODEL_INVOCATION_RESULT = """
 INSERT INTO model_invocation_results
     (id, project_id, task_id, role, prompt_definition_id, model, exit_code,
      error_class, retryable, resolution_strategy, provider_error_code,
-     prompt_ref, output_ref, stderr_ref, token_usage, metadata, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     prompt_ref, output_ref, stderr_ref, token_usage, duration_ms, metadata, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 SELECT_MODEL_INVOCATION_RESULT_BY_ID = "SELECT * FROM model_invocation_results WHERE id = ?"
 
 SELECT_MODEL_INVOCATION_RESULTS_FILTERED = "SELECT * FROM model_invocation_results {where} ORDER BY created_at"
+
+UPDATE_MODEL_INVOCATION_TOKEN_USAGE = """
+UPDATE model_invocation_results
+SET token_usage = ?, metadata = ?
+WHERE id = ? AND token_usage IS NULL
+"""
 
 INSERT_RUNTIME_LOG = """
 INSERT INTO runtime_logs

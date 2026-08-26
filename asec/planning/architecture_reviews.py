@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -13,7 +15,7 @@ from .storage.repositories import architecture as architecture_repo
 
 
 def create_architecture_review(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     review: ArchitectureReviewCreate,
     *,
@@ -47,11 +49,11 @@ def create_architecture_review(
     return review_id
 
 
-def list_architecture_reviews(conn: sqlite3.Connection, architecture_package_id: str) -> list[sqlite3.Row]:
+def list_architecture_reviews(conn: DatabaseConnection, architecture_package_id: str) -> list[sqlite3.Row]:
     _require_architecture_package(conn, architecture_package_id)
     return architecture_repo.list_architecture_reviews(conn, architecture_package_id)
 
 
-def _require_architecture_package(conn: sqlite3.Connection, architecture_package_id: str) -> None:
+def _require_architecture_package(conn: DatabaseConnection, architecture_package_id: str) -> None:
     if architecture_repo.get_architecture_package(conn, architecture_package_id) is None:
         raise ValueError(f"architecture package not found: {architecture_package_id}")

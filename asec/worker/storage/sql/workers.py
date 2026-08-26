@@ -36,8 +36,8 @@ SELECT_WORKER_REVIEW_LINK_BY_RUN_ID = "SELECT id FROM worker_reviews WHERE worke
 
 INSERT_WORKER_REVIEW_LINK = """
 INSERT INTO worker_reviews
-    (id, worker_run_id, review_id, created_at)
-VALUES (?, ?, ?, ?)
+    (id, worker_run_id, review_id, policy_outcome, created_at)
+VALUES (?, ?, ?, ?, ?)
 """
 
 UPDATE_WORKER_RUN_STATUS = "UPDATE worker_runs SET status = ? WHERE id = ?"
@@ -79,6 +79,7 @@ WHERE id IN ({placeholders})
 SELECT_WORKER_REVIEWS_FILTERED = """
 SELECT worker_reviews.id AS worker_review_id,
        worker_reviews.worker_run_id,
+       worker_reviews.policy_outcome,
        worker_reviews.created_at AS worker_review_created_at,
        reviews.*
 FROM worker_reviews

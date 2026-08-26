@@ -35,6 +35,7 @@ def worker_review_dict(row: sqlite3.Row) -> dict[str, Any]:
         "task_id": row["task_id"],
         "reviewer_role": row["reviewer_role"],
         "verdict": row["verdict"],
+        "policy_outcome": json.loads(row["policy_outcome"] or "{}"),
         "findings": json.loads(row["findings"]),
         "required_changes": json.loads(row["required_changes"]),
         "tests_reviewed": json.loads(row["tests_reviewed"]),

@@ -1,6 +1,12 @@
+import json
+
 from asec.cli import build_parser
 from asec.interfaces.cli import server as server_cli
 from asec.model_clients.codex_cli import CodexCliClient
+from asec.policies import product_mvp_scenarios, scenario_task
+from asec.worker.models import WorkerResultCreate, WorkerRunCreate
+from asec.worker.workers import create_worker_run, submit_worker_result
+from tests.worker.test_workers import create_ready_task_with_context
 
 
 def test_server_cli_is_registered():
@@ -146,6 +152,39 @@ def test_server_cli_rejects_permissive_model_sandbox_without_execute_model_flag(
         assert "worktree isolation" in str(exc)
     else:
         raise AssertionError("expected SystemExit")
+
+
+def test_server_status_includes_product_validation(conn, config, capsys):
+    project_id, task_id, _ = create_ready_task_with_context(conn, config)
+    scenario = product_mvp_scenarios()[0]
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(task_id=task_id, metadata=scenario_task(scenario)["metadata"]),
+        actor="worker",
+    )
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            changed_files=["pkg/module.py"],
+            tests_run=["pytest tests/test_module.py"],
+            test_status="passed",
+            acceptance_criteria_coverage=["module behavior preserved"],
+        ),
+        actor="worker",
+    )
+    conn.commit()
+    parser = build_parser()
+    args = parser.parse_args(["--root", str(config.root), "server", "status", "--project-id", project_id])
+
+    server_cli.cmd_server_status(args)
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["product_validation"]["satisfied"] is False
+    by_id = {result["scenario_id"]: result for result in output["product_validation"]["results"]}
+    assert by_id["refactor_large_module"]["satisfied"] is True
 
 
 def test_server_run_rejects_background_async_without_worker_dispatch():

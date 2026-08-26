@@ -12,6 +12,10 @@ from .team_specs import (
 )
 
 
+MAX_REPLAN_ACCEPTED_TASKS = 8
+MAX_REPLAN_STALLED_TASKS = 16
+
+
 TEAM_LEAD_SYSTEM_PROMPT = (
     "You are a local team lead. Decompose one assigned engineering task into small, ordered internal tasks. "
     "Return only valid JSON. Do not propose work outside the provided owned paths."
@@ -145,6 +149,16 @@ def replan_decomposition_prompt(
     review: dict[str, Any],
     max_internal_tasks: int,
 ) -> str:
+    retry_ids = {str(task_id) for task_id in retry_internal_task_ids}
+    accepted_tasks = [
+        task for task in team_tasks
+        if task["status"] == "succeeded" and task.get("blocker") != "superseded by team-lead replan"
+    ][-MAX_REPLAN_ACCEPTED_TASKS:]
+    stalled_tasks = [
+        task for task in team_tasks
+        if str(task["id"]) in retry_ids
+        and task["status"] in {"pending", "running", "blocked", "failed"}
+    ][-MAX_REPLAN_STALLED_TASKS:]
     return json.dumps(
         {
             "instruction": (
@@ -188,16 +202,12 @@ def replan_decomposition_prompt(
                 "id": worker_team["id"],
                 "status": worker_team["status"],
                 "team_lead_role": worker_team["team_lead_role"],
-                "metadata": worker_team.get("metadata", {}),
+                "metadata": _compact_metadata(worker_team.get("metadata", {})),
             },
-            "parent_review": review,
-            "retry_internal_task_ids": retry_internal_task_ids,
-            "accepted_internal_tasks": [
-                _team_task_payload(team_task) for team_task in team_tasks if team_task["status"] == "succeeded"
-            ],
-            "stalled_internal_tasks": [
-                _team_task_payload(team_task) for team_task in team_tasks if team_task["id"] in set(retry_internal_task_ids)
-            ],
+            "parent_review": _replan_review_payload(review),
+            "retry_internal_task_ids": [str(task["id"]) for task in stalled_tasks],
+            "accepted_internal_tasks": [_team_task_payload(task) for task in accepted_tasks],
+            "stalled_internal_tasks": [_team_task_payload(task) for task in stalled_tasks],
         },
         indent=2,
         sort_keys=True,
@@ -230,5 +240,25 @@ def _team_task_payload(team_task: dict[str, Any]) -> dict[str, Any]:
         "worker_subloop_id": team_task["worker_subloop_id"],
         "result_ref": team_task["result_ref"],
         "blocker": team_task["blocker"],
-        "metadata": team_task["metadata"],
+        "metadata": _compact_metadata(team_task.get("metadata", {})),
+    }
+
+
+def _compact_metadata(metadata: Any) -> dict[str, Any]:
+    if not isinstance(metadata, dict):
+        return {}
+    allowed = {
+        "replanned",
+        "replan_of_worker_team_id",
+        "package_title",
+        "parallel_group",
+    }
+    return {key: metadata[key] for key in allowed if key in metadata}
+
+
+def _replan_review_payload(review: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: review[key]
+        for key in ("policy_outcome", "recommended_action", "reason", "retry_internal_task_ids")
+        if key in review
     }

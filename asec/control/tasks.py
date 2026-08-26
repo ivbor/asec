@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import uuid
 from typing import Any
@@ -9,10 +11,10 @@ from ..monitoring.audit import record_event
 from ..runtime.config import Config
 from asec.control.models import TaskCreate
 from .storage.repositories.tasks import get_task as get_task_row
-from .storage.repositories.tasks import insert_task, project_exists
+from .storage.repositories.tasks import insert_task, project_exists, update_task_owned_paths
 
 
-def create_task(conn: Any, config: Config, task: TaskCreate, *, actor: str = "operator") -> str:
+def create_task(conn: DatabaseConnection, config: Config, task: TaskCreate, *, actor: str = "operator") -> str:
     task.validate()
     if not project_exists(conn, task.project_id):
         raise ValueError(f"project not found: {task.project_id}")
@@ -47,8 +49,34 @@ def create_task(conn: Any, config: Config, task: TaskCreate, *, actor: str = "op
     return task_id
 
 
-def get_task(conn: Any, task_id: str) -> Any:
+def get_task(conn: DatabaseConnection, task_id: str) -> Any:
     row = get_task_row(conn, task_id)
     if row is None:
         raise ValueError(f"task not found: {task_id}")
     return row
+
+
+def replace_task_owned_paths(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    task_id: str,
+    owned_paths: list[str],
+    actor: str = "operator",
+) -> None:
+    """Correct a task scope after operator review of concrete repository paths."""
+
+    task = get_task(conn, task_id)
+    if not owned_paths or any(not isinstance(path, str) or not path.strip() for path in owned_paths):
+        raise ValueError("task owned_paths must contain non-empty strings")
+    timestamp = now()
+    update_task_owned_paths(conn, task_id=task_id, owned_paths_json=json.dumps(owned_paths), updated_at=timestamp)
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="task.owned_paths_replaced",
+        target_type="task",
+        target_id=task_id,
+        metadata={"project_id": task["project_id"], "owned_paths": owned_paths},
+    )

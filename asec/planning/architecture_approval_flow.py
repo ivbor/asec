@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 from dataclasses import dataclass
 
@@ -27,7 +29,7 @@ class ArchitectureApprovalFlowResult:
 
 
 def approve_architecture_for_sprint_planning(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     package_id: str,
     *,
@@ -63,7 +65,7 @@ def approve_architecture_for_sprint_planning(
     )
 
 
-def _latest_revision_id(conn: sqlite3.Connection, package_id: str) -> str | None:
+def _latest_revision_id(conn: DatabaseConnection, package_id: str) -> str | None:
     revisions = list_architecture_package_revisions(conn, architecture_package_id=package_id)
     if not revisions:
         return None

@@ -97,8 +97,8 @@ def register_server_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
 
 def cmd_server_tick(args: argparse.Namespace) -> None:
     _validate_server_model_sandbox(args)
-    config, conn = conn_from_args(args)
-    with conn:
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         result = run_main_tick(
             conn,
             config,
@@ -115,14 +115,18 @@ def cmd_server_tick(args: argparse.Namespace) -> None:
             enforce_tool_loop=not args.allow_direct_edits,
             isolate_worktrees=not args.no_worktree_isolation,
             async_worker_dispatch=args.async_worker_dispatch,
+            execute_metadata={
+                "mode": "server_tick",
+                "model_timeout_seconds": args.model_timeout_seconds,
+            },
         )
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
 
 
 def cmd_server_run(args: argparse.Namespace) -> None:
     _validate_server_model_sandbox(args)
-    config, conn = conn_from_args(args)
-    with conn:
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         background_async_worker_dispatch = _effective_background_async_worker_dispatch(args)
         async_worker_dispatch = args.async_worker_dispatch or background_async_worker_dispatch
         common_kwargs = {
@@ -141,6 +145,10 @@ def cmd_server_run(args: argparse.Namespace) -> None:
             "enforce_tool_loop": not args.allow_direct_edits,
             "isolate_worktrees": not args.no_worktree_isolation,
             "async_worker_dispatch": async_worker_dispatch,
+            "execute_metadata": {
+                "mode": "server_loop",
+                "model_timeout_seconds": args.model_timeout_seconds,
+            },
         }
         if background_async_worker_dispatch:
             results = asyncio.run(
@@ -157,36 +165,36 @@ def cmd_server_run(args: argparse.Namespace) -> None:
 
 
 def cmd_server_status(args: argparse.Namespace) -> None:
-    _, conn = conn_from_args(args)
-    with conn:
-        status = get_main_tick_status(conn, project_id=args.project_id)
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
+        status = get_main_tick_status(conn, config, project_id=args.project_id)
     print(json.dumps(status.to_dict(), indent=2, sort_keys=True))
 
 
 def cmd_server_async_jobs(args: argparse.Namespace) -> None:
-    _, conn = conn_from_args(args)
-    with conn:
+    _, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         jobs = list_async_dispatch_jobs(conn, project_id=args.project_id, status=args.status)
     print(json.dumps(jobs, indent=2, sort_keys=True))
 
 
 def cmd_server_async_job_retry(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn:
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         retry_job_id = retry_failed_async_dispatch_job(conn, config, args.job_id, actor=args.actor)
     print(json.dumps({"job_id": retry_job_id, "retry_of": args.job_id}, indent=2, sort_keys=True))
 
 
 def cmd_server_async_job_abandon(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn:
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         abandon_async_dispatch_job(conn, config, args.job_id, reason=args.reason, actor=args.actor)
     print(json.dumps({"job_id": args.job_id, "status": "abandoned"}, indent=2, sort_keys=True))
 
 
 def cmd_server_async_job_recover(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn:
+    config, connection_scope = conn_from_args(args)
+    with connection_scope as conn:
         recovery_job_id = recover_running_async_dispatch_job(conn, config, args.job_id, reason=args.reason, actor=args.actor)
     print(json.dumps({"job_id": recovery_job_id, "recovery_of": args.job_id}, indent=2, sort_keys=True))
 

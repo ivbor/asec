@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import json
 import sqlite3
 import uuid
@@ -10,8 +12,10 @@ from typing import Any
 
 from asec.control.approvals import create_approval
 from asec.control.models import ApprovalCreate
+from asec.control.storage.repositories.projects import get_project
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
+from asec.policies import command_allowlist_policy_outcome
 from asec.runtime.config import Config
 from asec.tools.storage.repositories import allowlist as allowlist_repo
 
@@ -20,25 +24,78 @@ def command_key(command: list[str]) -> str:
     return json.dumps([str(part) for part in command], separators=(",", ":"))
 
 
+def normalize_command_paths(
+    command: list[str],
+    *,
+    repo_root: Path,
+    working_directory: Path,
+) -> list[str]:
+    """Canonicalize executable-owned repository paths without widening commands."""
+    normalized = [str(part) for part in command]
+    if not normalized:
+        return normalized
+    executable = Path(normalized[0]).name
+    path_indexes: list[int] = []
+    if executable.startswith("python") and len(normalized) > 1 and not normalized[1].startswith("-"):
+        path_indexes.append(1)
+    if executable == "npm":
+        for index, part in enumerate(normalized[:-1]):
+            if part == "--prefix":
+                path_indexes.append(index + 1)
+    repo_root = repo_root.resolve()
+    working_directory = working_directory.resolve()
+    for index in path_indexes:
+        candidate = Path(normalized[index])
+        absolute = candidate if candidate.is_absolute() else working_directory / candidate
+        try:
+            normalized[index] = absolute.resolve().relative_to(repo_root).as_posix()
+        except ValueError:
+            continue
+    return normalized
+
+
 def is_test_command_allowed(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     command: list[str],
     project_id: str | None,
     task_id: str | None,
+    working_directory: Path | None = None,
 ) -> bool:
     if test_command_policy_denial_reason(command) is not None:
         return False
     if _is_builtin_test_command(command):
         return True
-    return (
-        allowlist_repo.get_approved_test_command_allowlist_entry(
-            conn,
-            command_key=command_key(command),
-            project_id=project_id,
-            task_id=task_id,
-        )
-        is not None
+    canonical_command = _canonical_command(
+        conn,
+        command,
+        project_id=project_id,
+        working_directory=working_directory,
+    )
+    return allowlist_repo.get_approved_test_command_allowlist_entry(
+        conn,
+        command_key=command_key(canonical_command),
+        project_id=project_id,
+        task_id=task_id,
+    ) is not None
+
+
+def _canonical_command(
+    conn: DatabaseConnection,
+    command: list[str],
+    *,
+    project_id: str | None,
+    working_directory: Path | None,
+) -> list[str]:
+    if project_id is None or working_directory is None:
+        return [str(part) for part in command]
+    project = get_project(conn, project_id)
+    if project is None:
+        return [str(part) for part in command]
+    return normalize_command_paths(
+        command,
+        repo_root=Path(project["repo_path"]),
+        working_directory=working_directory,
     )
 
 
@@ -61,7 +118,7 @@ def test_command_policy_denial_reason(command: list[str]) -> str | None:
 
 
 def ensure_test_command_allowlist_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     command: list[str],
@@ -70,11 +127,18 @@ def ensure_test_command_allowlist_request(
     tool_request_id: str | None,
     requested_by: str,
     reason: str,
+    working_directory: Path | None = None,
 ) -> str:
     denial_reason = test_command_policy_denial_reason(command)
     if denial_reason is not None:
         raise ValueError(denial_reason)
-    key = command_key(command)
+    canonical_command = _canonical_command(
+        conn,
+        command,
+        project_id=project_id,
+        working_directory=working_directory,
+    )
+    key = command_key(canonical_command)
     existing = allowlist_repo.get_open_test_command_allowlist_request(
         conn,
         command_key=key,
@@ -90,7 +154,7 @@ def ensure_test_command_allowlist_request(
         project_id=project_id,
         task_id=task_id,
         tool_request_id=tool_request_id,
-        command_json=json.dumps(command),
+        command_json=json.dumps(canonical_command),
         command_key=key,
         status="requested",
         reason=reason,
@@ -98,6 +162,7 @@ def ensure_test_command_allowlist_request(
         requested_at=now(),
         metadata_json=json.dumps({"source": "tool_policy_blocker"}, sort_keys=True),
     )
+    policy_outcome = command_allowlist_policy_outcome(status="requested", reason=reason)
     record_event(
         conn,
         config,
@@ -109,15 +174,16 @@ def ensure_test_command_allowlist_request(
             "project_id": project_id,
             "task_id": task_id,
             "tool_request_id": tool_request_id,
-            "command": command,
+            "command": canonical_command,
             "reason": reason,
+            "policy_outcome": policy_outcome.to_dict(),
         },
     )
     return request_id
 
 
 def approve_test_command_allowlist_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request_id: str,
     *,
@@ -150,6 +216,10 @@ def approve_test_command_allowlist_request(
         reviewed_at=now(),
         approval_id=approval_id,
     )
+    policy_outcome = command_allowlist_policy_outcome(
+        status="approved",
+        reason=f"approved test_command allowlist extension for {row['command']}",
+    )
     record_event(
         conn,
         config,
@@ -157,13 +227,13 @@ def approve_test_command_allowlist_request(
         event_type="test_command_allowlist.approved",
         target_type="test_command_allowlist_request",
         target_id=request_id,
-        metadata={"approval_id": approval_id, "command": command},
+        metadata={"approval_id": approval_id, "command": command, "policy_outcome": policy_outcome.to_dict()},
     )
     return approval_id
 
 
 def reject_test_command_allowlist_request(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     request_id: str,
     *,
@@ -178,6 +248,10 @@ def reject_test_command_allowlist_request(
         reviewed_at=now(),
         approval_id=None,
     )
+    policy_outcome = command_allowlist_policy_outcome(
+        status="rejected",
+        reason=f"rejected test_command allowlist extension for {row['command']}",
+    )
     record_event(
         conn,
         config,
@@ -185,12 +259,12 @@ def reject_test_command_allowlist_request(
         event_type="test_command_allowlist.rejected",
         target_type="test_command_allowlist_request",
         target_id=request_id,
-        metadata={"command": json.loads(row["command"])},
+        metadata={"command": json.loads(row["command"]), "policy_outcome": policy_outcome.to_dict()},
     )
 
 
 def list_test_command_allowlist_requests(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     project_id: str | None = None,
     task_id: str | None = None,
@@ -205,7 +279,7 @@ def list_test_command_allowlist_requests(
     return [_request_dict(row) for row in allowlist_repo.list_test_command_allowlist_requests(conn, clauses=clauses, params=params)]
 
 
-def _request(conn: sqlite3.Connection, request_id: str) -> sqlite3.Row:
+def _request(conn: DatabaseConnection, request_id: str) -> sqlite3.Row:
     row = allowlist_repo.get_test_command_allowlist_request(conn, request_id)
     if row is None:
         raise ValueError(f"test command allowlist request not found: {request_id}")
@@ -270,6 +344,11 @@ def _is_allowlistable_exact_command(command: list[str]) -> bool:
 def _is_node_project_lifecycle_command(command: list[str]) -> bool:
     if len(command) < 2:
         return False
+    if len(command) >= 4 and command[1] == "--prefix":
+        prefix = command[2]
+        if not _is_safe_relative_directory(prefix):
+            return False
+        return _is_node_project_lifecycle_command([command[0], *command[3:]])
     if command[1] in {"test", "start"}:
         return _has_only_safe_extra_args(command[2:])
     if len(command) >= 3 and command[1] == "run" and command[2] in {"test", "build", "check", "lint", "start", "dev"}:
@@ -315,3 +394,8 @@ def _is_json_validation_command(command: list[str]) -> bool:
 def _is_safe_relative_path(path: str, *, suffix: str) -> bool:
     candidate = Path(path)
     return not candidate.is_absolute() and ".." not in candidate.parts and path.endswith(suffix)
+
+
+def _is_safe_relative_directory(path: str) -> bool:
+    candidate = Path(path)
+    return bool(path) and not candidate.is_absolute() and ".." not in candidate.parts

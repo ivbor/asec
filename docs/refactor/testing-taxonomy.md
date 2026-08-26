@@ -61,6 +61,15 @@ model response + invocation metadata -> invocation row + artifacts + trace/audit
 
 They are not prompt-quality tests. They check that outputs from model-call paths are recorded and inspectable.
 
+## Product Scenario Tests
+
+Product scenario tests verify useful-work outcomes, not internal node success. They use
+bounded repo-task scenarios such as refactoring one module, adding regression coverage,
+fixing a failing test, implementing a small feature slice, or improving bounded error
+handling. These tests should assert observable evidence: changed files, verification
+commands, acceptance-criteria coverage, or a structured blocker. See
+`docs/refactor/product-validation-plan.md`.
+
 ## Ownership
 
 - `tests/` owns all pytest modules.
@@ -68,5 +77,7 @@ They are not prompt-quality tests. They check that outputs from model-call paths
 - `tests/model_calls/records/live/` owns compact generated live run records; ignored `.asec/artifacts/live-model-transcripts/` owns full live process transcripts.
 - `tests/model_calls/fixtures/` owns model-call input fixtures grouped by role.
 - `tests/model_calls/` owns reusable model-call execution helpers and deterministic output checks.
+- `tests/policies/test_product_scenarios.py` owns the initial useful-work scenario
+  contract tests.
 - `tests.prompt_contracts.checks` owns reusable prompt and output contract checks for prompt-contract and model-call tests. Runtime prompt registration assumes prompts have already been validated by the development/test process.
 - Runtime domain code must not depend on `tests.model_calls`.

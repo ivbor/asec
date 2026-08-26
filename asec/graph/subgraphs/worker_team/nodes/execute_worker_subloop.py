@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
@@ -11,7 +13,7 @@ from asec.worker.worker_teams import worker_team_task_plan
 from .common import state_actor, state_bool, state_client, state_config, state_int, state_plan, state_task_id
 
 
-def execute_worker_subloop_node(conn: sqlite3.Connection, context: TraceContext, state: GraphState) -> NodeResult:
+def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     team_task = state.get("worker_team_task")
     if not isinstance(team_task, dict):
         raise ValueError("execute worker subloop node requires prepared worker team task")

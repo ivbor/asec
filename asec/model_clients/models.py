@@ -22,6 +22,7 @@ class ModelInvocationResultCreate:
     model: str | None = None
     provider_error_code: str | None = None
     token_usage: dict[str, int] | None = None
+    duration_ms: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def validate(self) -> "ModelInvocationResultCreate":
@@ -30,4 +31,6 @@ class ModelInvocationResultCreate:
         require_text(self.resolution_strategy, "resolution_strategy")
         if self.exit_code < 0:
             raise ValueError("exit_code must be non-negative")
+        if self.duration_ms is not None and self.duration_ms < 0:
+            raise ValueError("duration_ms must not be negative")
         return self

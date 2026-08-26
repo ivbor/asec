@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 
 from ..sql.team_plans import (
@@ -21,20 +23,20 @@ from ..sql.team_plans import (
 )
 
 
-def get_task(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def get_task(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TASK_BY_ID, (task_id,)).fetchone()
 
 
-def list_team_plan_packages(conn: sqlite3.Connection, engineering_team_plan_id: str) -> list[sqlite3.Row]:
+def list_team_plan_packages(conn: DatabaseConnection, engineering_team_plan_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_READY_TEAM_PACKAGES, (engineering_team_plan_id,)).fetchall())
 
 
-def get_team_plan_package(conn: sqlite3.Connection, package_id: str) -> sqlite3.Row | None:
+def get_team_plan_package(conn: DatabaseConnection, package_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TEAM_PLAN_PACKAGE_BY_ID, (package_id,)).fetchone()
 
 
 def mark_team_plan_package_started(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     package_id: str,
     worker_team_id: str,
@@ -42,24 +44,24 @@ def mark_team_plan_package_started(
     conn.execute(UPDATE_TEAM_PLAN_PACKAGE_STARTED, ("running", worker_team_id, package_id))
 
 
-def update_team_plan_package_status(conn: sqlite3.Connection, *, package_id: str, status: str) -> None:
+def update_team_plan_package_status(conn: DatabaseConnection, *, package_id: str, status: str) -> None:
     conn.execute(UPDATE_TEAM_PLAN_PACKAGE_STATUS, (status, package_id))
 
 
-def lock_team_plan(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:
+def lock_team_plan(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TEAM_PLAN_FOR_UPDATE, (plan_id,)).fetchone()
 
 
-def get_team_plan(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:
+def get_team_plan(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TEAM_PLAN_BY_ID, (plan_id,)).fetchone()
 
 
-def get_active_team_plan(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+def get_active_team_plan(conn: DatabaseConnection, task_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_ACTIVE_TEAM_PLAN_BY_TASK, (task_id,)).fetchone()
 
 
 def insert_team_plan(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     plan_id: str,
     task_id: str,
@@ -90,7 +92,7 @@ def insert_team_plan(
 
 
 def insert_team_plan_package(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     *,
     package_id: str,
     engineering_team_plan_id: str,
@@ -132,17 +134,17 @@ def insert_team_plan_package(
     )
 
 
-def list_team_plan_package_statuses(conn: sqlite3.Connection, plan_id: str) -> list[sqlite3.Row]:
+def list_team_plan_package_statuses(conn: DatabaseConnection, plan_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(SELECT_TEAM_PLAN_PACKAGE_STATUSES, (plan_id,)).fetchall())
 
 
-def update_team_plan_status(conn: sqlite3.Connection, *, plan_id: str, status: str) -> None:
+def update_team_plan_status(conn: DatabaseConnection, *, plan_id: str, status: str) -> None:
     conn.execute(UPDATE_TEAM_PLAN_STATUS, (status, plan_id))
 
 
-def get_team_plan_metadata(conn: sqlite3.Connection, plan_id: str) -> sqlite3.Row | None:
+def get_team_plan_metadata(conn: DatabaseConnection, plan_id: str) -> sqlite3.Row | None:
     return conn.execute(SELECT_TEAM_PLAN_METADATA, (plan_id,)).fetchone()
 
 
-def update_team_plan_metadata(conn: sqlite3.Connection, *, plan_id: str, metadata_json: str) -> None:
+def update_team_plan_metadata(conn: DatabaseConnection, *, plan_id: str, metadata_json: str) -> None:
     conn.execute(UPDATE_TEAM_PLAN_METADATA, (metadata_json, plan_id))

@@ -25,7 +25,9 @@ from asec.planning.requirements_history import list_requirements_history
 
 
 def make_project(conn, config):
-    return create_project(conn, config, ProjectCreate("Architecture", "Phase 2", "."))
+    for relative_path in ("pkg", "src", "tests"):
+        (config.root / relative_path).mkdir(parents=True, exist_ok=True)
+    return create_project(conn, config, ProjectCreate("Architecture", "Phase 2", str(config.root)))
 
 
 def approve_project_requirements(conn, config, project_id):

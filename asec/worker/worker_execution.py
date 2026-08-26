@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from asec.storage.types import DatabaseConnection
+
 import sqlite3
 import uuid
 from typing import Any
@@ -25,6 +27,7 @@ from .result_reporting import (
     acceptance_coverage,
     reported_blocker_report,
     reported_deliverables,
+    reported_failure_records,
     reported_list,
     reported_no_change_completion,
     reported_path_expansion_requests,
@@ -38,26 +41,34 @@ from .result_control import enforce_result_control
 from ..review.quality_benchmarks import get_project_regression_benchmarks
 from .tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS, MAX_WORKER_READ_FILE_REQUESTS
 from .tool_loop import (
+    bound_requests_to_edit_budget,
     count_edit_attempts,
     count_read_file_requests,
+    deferred_edit_budget_trace,
     execute_reported_tool_requests,
     execute_reported_tool_requests_async,
 )
 from ..tracing import TraceContext
 from .model_calls import complete_worker_model_with_trace, complete_worker_model_with_trace_async, metadata_text, worker_model_request
-from .worker_execution_payloads import context_bundle_payload, execution_failures, path_in_scope, task_payload
+from .worker_execution_payloads import (
+    context_bundle_payload,
+    execution_failure_records,
+    execution_failures,
+    path_in_scope,
+    task_payload,
+)
 from .worker_execution_storage import (
     attach_model_invocation_ids,
     record_path_expansion_requests,
     submit_execution_result,
 )
 from .storage.repositories import worker_execution as worker_execution_repo
-from .workspace_snapshots import copy_owned_changes_back, snapshot_workspace
+from .workspace_snapshots import copy_owned_changes_back, snapshot_workspace, workspace_diff
 from .workers import create_worker_run, get_worker_run
 
 
 def execute_worker_task(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -114,6 +125,8 @@ def execute_worker_task(
                 worktree_setup_error = exc
 
     owned_paths = task["owned_paths"]
+    initial_workspace = snapshot_workspace(execution_root, capture_paths=owned_paths)
+    change_diff: str | None = None
     concurrent_paths = concurrent_owned_paths or []
     path_expansion_state = path_expansion_prompt_payload(conn, task_id)
     observed_changes: list[str] = []
@@ -140,6 +153,7 @@ def execute_worker_task(
                 model_round = 0
                 edit_attempts = 0
                 read_file_requests_used = 0
+                code_intelligence_used = False
                 max_model_rounds = max(max_tool_rounds * 6, 12)
                 while model_round < max_model_rounds:
                     model_round += 1
@@ -156,6 +170,7 @@ def execute_worker_task(
                         edit_attempts_used=edit_attempts,
                         read_file_requests_used=read_file_requests_used,
                         max_read_file_requests=max_read_file_requests,
+                        model_timeout_seconds=_model_timeout_seconds(metadata),
                     )
                     before = snapshot_workspace(execution_root)
                     before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -167,6 +182,7 @@ def execute_worker_task(
                         worker_run_id=worker_run_id,
                         isolate_worktree=isolate_worktree,
                         tool_round=model_round,
+                        model_timeout_seconds=_model_timeout_seconds(metadata),
                     )
                     response, invocation_id, invocation_context = complete_worker_model_with_trace(
                         conn,
@@ -217,6 +233,8 @@ def execute_worker_task(
 
                     requests = reported_tool_requests(response.content)
                     if not requests:
+                        tool_failures.extend(pending_tool_failures)
+                        pending_tool_failures = []
                         empty_request_result = worker_result_from_response(response.content)
                         if (
                             not tool_request_ids
@@ -225,14 +243,18 @@ def execute_worker_task(
                         ):
                             tool_failures.append("worker output did not include supervised tool requests")
                         break
-                    batch_edit_attempts = count_edit_attempts(requests)
-                    batch_read_file_requests = count_read_file_requests(requests)
-                    if edit_attempts + batch_edit_attempts > max_tool_rounds:
+                    executable_requests, deferred_count = bound_requests_to_edit_budget(
+                        requests,
+                        remaining_edit_attempts=max_tool_rounds - edit_attempts,
+                    )
+                    if not executable_requests:
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         tool_failures.append("worker edit attempt limit reached before completion")
                         break
-                    if read_file_requests_used + batch_read_file_requests > max_read_file_requests:
+                    executable_edit_attempts = count_edit_attempts(executable_requests)
+                    executable_read_file_requests = count_read_file_requests(executable_requests)
+                    if read_file_requests_used + executable_read_file_requests > max_read_file_requests:
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         tool_failures.append(
@@ -246,17 +268,34 @@ def execute_worker_task(
                         config,
                         workspace_config=workspace_config,
                         task=tool_policy_task,
-                        requests=requests,
+                        requests=executable_requests,
                         actor=actor,
+                        code_intelligence_used=code_intelligence_used,
                     )
-                    edit_attempts += batch_edit_attempts
-                    read_file_requests_used += batch_read_file_requests
+                    edit_attempts += executable_edit_attempts
+                    read_file_requests_used += executable_read_file_requests
                     tool_request_ids.extend(batch_ids)
                     if batch_failures:
                         pending_tool_failures = batch_failures
                     else:
                         pending_tool_failures = []
                     tool_traces.extend(batch_traces)
+                    code_intelligence_used = code_intelligence_used or any(
+                        trace.tool_name == "code_intelligence_query"
+                        and trace.status == "succeeded"
+                        and trace.exit_code == 0
+                        for trace in batch_traces
+                    )
+                    if deferred_count:
+                        tool_traces.append(
+                            deferred_edit_budget_trace(
+                                deferred_count,
+                                remaining_edit_attempts=max_tool_rounds - edit_attempts,
+                            )
+                        )
+                        pending_tool_failures.append(
+                            f"{deferred_count} supervised tool request(s) deferred after the edit budget was exhausted"
+                        )
                     after_tools = snapshot_workspace(workspace_config.root)
                     changed_file_set.update(
                         path for path in after_tools.changed_paths(before_tools) if path_in_scope(path, owned_paths)
@@ -278,6 +317,7 @@ def execute_worker_task(
                     enforce_tool_loop=enforce_tool_loop,
                     repo_regression_benchmarks=get_project_regression_benchmarks(conn, task["project_id"], config=config),
                     path_expansion_state=path_expansion_state,
+                    model_timeout_seconds=_model_timeout_seconds(metadata),
                 )
                 before = snapshot_workspace(execution_root)
                 before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -289,6 +329,7 @@ def execute_worker_task(
                     worker_run_id=worker_run_id,
                     isolate_worktree=isolate_worktree,
                     tool_round=None,
+                    model_timeout_seconds=_model_timeout_seconds(metadata),
                 )
                 response, invocation_id, invocation_context = complete_worker_model_with_trace(
                     conn,
@@ -329,6 +370,7 @@ def execute_worker_task(
                         changed_files=changed_files,
                     )
         finally:
+            change_diff = workspace_diff(initial_workspace, snapshot_workspace(execution_root, capture_paths=owned_paths))
             if worktree is not None:
                 worktree.remove(workspace_config)
     reported_result = worker_result_from_response(response.content)
@@ -354,6 +396,15 @@ def execute_worker_task(
     path_expansion_requests = reported_path_expansion_requests(reported_result)
     reported_failures = reported_list(reported_result, "failures")
     all_failures = failures + reported_failures
+    failure_records = execution_failure_records(
+        response.exit_code,
+        out_of_scope_changes,
+        direct_edit_failures=direct_edit_failures,
+        tool_traces=tool_traces,
+        result_control_failures=controlled_result.failures,
+        reported_failures=reported_failures,
+    )
+    failure_records.extend(reported_failure_records(reported_result))
 
     invocation_broker = broker or LocalEventBroker()
     subscriber = ModelInvocationStorageSubscriber(conn, config, actor="worker_executor")
@@ -409,10 +460,12 @@ def execute_worker_task(
             config,
             worker_run_id=worker_run_id,
             changed_files=changed_files,
+            diff=change_diff,
             tool_request_ids=tool_request_ids,
             tests_run=tests_run,
             test_status=test_status,
             failures=all_failures,
+            failure_records=failure_records,
             acceptance_criteria_coverage=reported_acceptance_coverage
             or acceptance_coverage(task, changed_files, all_failures),
             deliverables=deliverables,
@@ -436,7 +489,7 @@ def execute_worker_task(
 
 
 async def execute_worker_task_async(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -495,6 +548,8 @@ async def execute_worker_task_async(
                 worktree_setup_error = exc
 
     owned_paths = task["owned_paths"]
+    initial_workspace = snapshot_workspace(execution_root, capture_paths=owned_paths)
+    change_diff: str | None = None
     concurrent_paths = concurrent_owned_paths or []
     path_expansion_state = path_expansion_prompt_payload(conn, task_id)
     observed_changes: list[str] = []
@@ -521,6 +576,7 @@ async def execute_worker_task_async(
                 model_round = 0
                 edit_attempts = 0
                 read_file_requests_used = 0
+                code_intelligence_used = False
                 max_model_rounds = max(max_tool_rounds * 6, 12)
                 while model_round < max_model_rounds:
                     model_round += 1
@@ -537,6 +593,7 @@ async def execute_worker_task_async(
                         edit_attempts_used=edit_attempts,
                         read_file_requests_used=read_file_requests_used,
                         max_read_file_requests=max_read_file_requests,
+                        model_timeout_seconds=_model_timeout_seconds(metadata),
                     )
                     before = snapshot_workspace(execution_root)
                     before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -548,6 +605,7 @@ async def execute_worker_task_async(
                         worker_run_id=worker_run_id,
                         isolate_worktree=isolate_worktree,
                         tool_round=model_round,
+                        model_timeout_seconds=_model_timeout_seconds(metadata),
                     )
                     response, invocation_id, invocation_context = await complete_worker_model_with_trace_async(
                         conn,
@@ -598,6 +656,8 @@ async def execute_worker_task_async(
 
                     requests = reported_tool_requests(response.content)
                     if not requests:
+                        tool_failures.extend(pending_tool_failures)
+                        pending_tool_failures = []
                         empty_request_result = worker_result_from_response(response.content)
                         if (
                             not tool_request_ids
@@ -606,14 +666,18 @@ async def execute_worker_task_async(
                         ):
                             tool_failures.append("worker output did not include supervised tool requests")
                         break
-                    batch_edit_attempts = count_edit_attempts(requests)
-                    batch_read_file_requests = count_read_file_requests(requests)
-                    if edit_attempts + batch_edit_attempts > max_tool_rounds:
+                    executable_requests, deferred_count = bound_requests_to_edit_budget(
+                        requests,
+                        remaining_edit_attempts=max_tool_rounds - edit_attempts,
+                    )
+                    if not executable_requests:
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         tool_failures.append("worker edit attempt limit reached before completion")
                         break
-                    if read_file_requests_used + batch_read_file_requests > max_read_file_requests:
+                    executable_edit_attempts = count_edit_attempts(executable_requests)
+                    executable_read_file_requests = count_read_file_requests(executable_requests)
+                    if read_file_requests_used + executable_read_file_requests > max_read_file_requests:
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         tool_failures.append(
@@ -627,17 +691,34 @@ async def execute_worker_task_async(
                         config,
                         workspace_config=workspace_config,
                         task=tool_policy_task,
-                        requests=requests,
+                        requests=executable_requests,
                         actor=actor,
+                        code_intelligence_used=code_intelligence_used,
                     )
-                    edit_attempts += batch_edit_attempts
-                    read_file_requests_used += batch_read_file_requests
+                    edit_attempts += executable_edit_attempts
+                    read_file_requests_used += executable_read_file_requests
                     tool_request_ids.extend(batch_ids)
                     if batch_failures:
                         pending_tool_failures = batch_failures
                     else:
                         pending_tool_failures = []
                     tool_traces.extend(batch_traces)
+                    code_intelligence_used = code_intelligence_used or any(
+                        trace.tool_name == "code_intelligence_query"
+                        and trace.status == "succeeded"
+                        and trace.exit_code == 0
+                        for trace in batch_traces
+                    )
+                    if deferred_count:
+                        tool_traces.append(
+                            deferred_edit_budget_trace(
+                                deferred_count,
+                                remaining_edit_attempts=max_tool_rounds - edit_attempts,
+                            )
+                        )
+                        pending_tool_failures.append(
+                            f"{deferred_count} supervised tool request(s) deferred after the edit budget was exhausted"
+                        )
                     after_tools = snapshot_workspace(workspace_config.root)
                     changed_file_set.update(
                         path for path in after_tools.changed_paths(before_tools) if path_in_scope(path, owned_paths)
@@ -659,6 +740,7 @@ async def execute_worker_task_async(
                     enforce_tool_loop=False,
                     repo_regression_benchmarks=get_project_regression_benchmarks(conn, task["project_id"], config=config),
                     path_expansion_state=path_expansion_state,
+                    model_timeout_seconds=_model_timeout_seconds(metadata),
                 )
                 before = snapshot_workspace(execution_root)
                 before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -670,6 +752,7 @@ async def execute_worker_task_async(
                     worker_run_id=worker_run_id,
                     isolate_worktree=isolate_worktree,
                     tool_round=None,
+                    model_timeout_seconds=_model_timeout_seconds(metadata),
                 )
                 response, invocation_id, invocation_context = await complete_worker_model_with_trace_async(
                     conn,
@@ -710,6 +793,7 @@ async def execute_worker_task_async(
                         changed_files=changed_files,
                     )
         finally:
+            change_diff = workspace_diff(initial_workspace, snapshot_workspace(execution_root, capture_paths=owned_paths))
             if worktree is not None:
                 worktree.remove(workspace_config)
 
@@ -736,6 +820,15 @@ async def execute_worker_task_async(
     path_expansion_requests = reported_path_expansion_requests(reported_result)
     reported_failures = reported_list(reported_result, "failures")
     all_failures = failures + reported_failures
+    failure_records = execution_failure_records(
+        response.exit_code,
+        out_of_scope_changes,
+        direct_edit_failures=direct_edit_failures,
+        tool_traces=tool_traces,
+        result_control_failures=controlled_result.failures,
+        reported_failures=reported_failures,
+    )
+    failure_records.extend(reported_failure_records(reported_result))
 
     invocation_broker = broker or LocalEventBroker()
     subscriber = ModelInvocationStorageSubscriber(conn, config, actor="worker_executor")
@@ -792,10 +885,12 @@ async def execute_worker_task_async(
             config,
             worker_run_id=worker_run_id,
             changed_files=changed_files,
+            diff=change_diff,
             tool_request_ids=tool_request_ids,
             tests_run=tests_run,
             test_status=test_status,
             failures=all_failures,
+            failure_records=failure_records,
             acceptance_criteria_coverage=reported_acceptance_coverage
             or acceptance_coverage(task, changed_files, all_failures),
             deliverables=deliverables,
@@ -819,7 +914,7 @@ async def execute_worker_task_async(
 
 
 def _ensure_task_context_bundle_available(
-    conn: sqlite3.Connection,
+    conn: DatabaseConnection,
     config: Config,
     *,
     task_id: str,
@@ -860,3 +955,11 @@ def _max_read_file_requests_for_plan(plan: str | dict[str, Any] | list[Any] | No
     if budget.get("estimated_writes") == 0:
         return MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS
     return MAX_WORKER_READ_FILE_REQUESTS
+
+
+def _model_timeout_seconds(metadata: dict[str, Any] | None) -> float:
+    if isinstance(metadata, dict):
+        value = metadata.get("model_timeout_seconds")
+        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return 300.0
