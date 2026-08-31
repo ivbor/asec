@@ -245,3 +245,16 @@ POST_MERGE_VALIDATION_STATUSES = {
     "failed",
     "blocked",
 }
+
+WORKFLOW_GATE_TYPES = {
+    "requirements_approval",
+    "architecture_review",
+    "architecture_clarification",
+    "sprint_approval",
+    "sprint_clarification",
+    "worker_review",
+    "worker_team_review",
+    "tool_approval",
+}
+
+WORKFLOW_GATE_STATUSES = {"open", "resolved", "cancelled"}

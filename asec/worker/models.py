@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from asec.model_validation import require_text
+from asec.model_validation import require_choice, require_string_list, require_text
+from asec.runtime.constants import REVIEW_VERDICTS
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,12 @@ class WorkerResultCreate:
 
     def validate(self) -> "WorkerResultCreate":
         require_text(self.worker_run_id, "worker_run_id")
-        if self.test_status not in {"not_run", "not_applicable", "passed", "failed", "blocked"}:
-            raise ValueError("test_status must be not_run, not_applicable, passed, failed, or blocked")
+        require_choice(self.test_status, "test_status", {"not_run", "not_applicable", "passed", "failed", "blocked"})
+        require_string_list(self.changed_files, "changed_files", allow_empty=True)
+        require_string_list(self.tool_request_ids, "tool_request_ids", allow_empty=True)
+        require_string_list(self.tests_run, "tests_run", allow_empty=True)
+        require_string_list(self.failures, "failures", allow_empty=True)
+        require_string_list(self.acceptance_criteria_coverage, "acceptance_criteria_coverage", allow_empty=True)
         for index, failure in enumerate(self.failure_records):
             if not isinstance(failure, dict):
                 raise ValueError(f"failure_records[{index}] must be an object")
@@ -70,7 +75,10 @@ class WorkerReviewCreate:
     def validate(self) -> "WorkerReviewCreate":
         require_text(self.worker_run_id, "worker_run_id")
         require_text(self.reviewer_role, "reviewer_role")
-        require_text(self.verdict, "verdict")
+        require_choice(self.verdict, "verdict", REVIEW_VERDICTS)
+        require_string_list(self.findings, "findings", allow_empty=True)
+        require_string_list(self.required_changes, "required_changes", allow_empty=True)
+        require_string_list(self.tests_reviewed, "tests_reviewed", allow_empty=True)
         if self.policy_outcome is not None and not isinstance(self.policy_outcome, dict):
             raise ValueError("policy_outcome must be an object")
         return self

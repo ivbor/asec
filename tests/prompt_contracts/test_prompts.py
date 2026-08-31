@@ -1,5 +1,7 @@
+import json
 from pathlib import Path
 
+from asec.monitoring.artifacts import read_artifact
 from asec.runtime.config import Config
 from asec.storage.db import connect, init_db
 from asec.prompt_contracts.registry import list_prompts, register_prompt_seeds
@@ -13,6 +15,22 @@ def test_prompt_seeds_register_as_seed(conn, config):
     assert rows[0]["role"] == "project_manager"
     assert rows[0]["version"] == "current"
     assert "evaluation_status" not in rows[0].keys()
+
+
+def test_prompt_registration_persists_schema_refs(conn, config):
+    register_prompt_seeds(conn, config)
+    row = list_prompts(conn)[0]
+
+    assert row["input_schema_ref"]
+    assert row["output_schema_ref"]
+    input_artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (row["input_schema_ref"],)).fetchone()
+    output_artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (row["output_schema_ref"],)).fetchone()
+    input_schema = json.loads(read_artifact(config, input_artifact["content_ref"]))
+    output_schema = json.loads(read_artifact(config, output_artifact["content_ref"]))
+    assert input_schema["role"] == row["role"]
+    assert "context" in input_schema["required"]
+    assert output_schema["role"] == row["role"]
+    assert output_schema["required"]
 
 
 def test_architecture_prompts_register_as_static_checked_drafts(tmp_path):

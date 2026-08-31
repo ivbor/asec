@@ -39,8 +39,11 @@ class GraphEdge:
     source: str
     target: str
     condition: EdgeCondition | None = None
+    stop_statuses: set[str] = field(default_factory=lambda: {"blocked", "failed"})
 
     def matches(self, result: NodeResult, state: GraphState) -> bool:
+        if result.status in self.stop_statuses:
+            return False
         if self.condition is None:
             return True
         return self.condition(result, state)

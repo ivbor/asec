@@ -1,7 +1,8 @@
 import pytest
 
-from asec.control.models import ProjectCreate
+from asec.control.models import ProjectCreate, WorkflowGateCreate
 from asec.control.projects import create_project
+from asec.control.workflow_gates import ensure_workflow_gate
 from asec.control.tasks import get_task
 from asec.control_plane.autonomy import apply_safe_review_decision
 from asec.control_plane.reviews import apply_worker_run_decision
@@ -144,6 +145,31 @@ def test_control_plane_work_queue_summarizes_tasks_reviews_and_failed_jobs(conn,
     job_items = {item["id"]: item for item in queue["async_dispatch_jobs"]}
     assert job_items[job_id]["status"] == "failed"
     assert job_items[job_id]["error"] == "RuntimeError: failed"
+
+
+def test_control_plane_work_queue_includes_open_workflow_gates(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Gate Queue", "Desc", "."))
+    gate_id = ensure_workflow_gate(
+        conn,
+        config,
+        WorkflowGateCreate(
+            project_id=project_id,
+            gate_type="architecture_review",
+            source="test",
+            target_type="architecture_package",
+            target_id="package-1",
+            owner="operator",
+            reason="Review architecture package.",
+            allowed_actions=["approve_package", "request_architecture_revision"],
+            recommended_action="approve_package",
+        ),
+    )
+
+    queue = get_work_queue(conn, project_id=project_id)
+
+    assert queue["workflow_gates"][0]["id"] == gate_id
+    assert queue["workflow_gates"][0]["gate_type"] == "architecture_review"
+    assert queue["workflow_gates"][0]["allowed_actions"] == ["approve_package", "request_architecture_revision"]
 
 
 def test_control_plane_unblock_retries_failed_async_dispatch_job(conn, config):

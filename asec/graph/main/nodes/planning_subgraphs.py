@@ -7,6 +7,8 @@ import json
 from typing import Any
 
 from asec.control.projects import list_projects
+from asec.control.models import WorkflowGateCreate
+from asec.control.workflow_gates import ensure_workflow_gate
 from asec.graph import GraphRunResult, GraphState, NodeResult, run_graph
 from asec.graph.main.results import MainTickActionResult
 from asec.graph.subgraphs.architecture_council import build_architecture_council_graph
@@ -87,6 +89,25 @@ def _run_ready_project_subgraphs(
     if not approved_packages and not _has_architecture_revision(conn, project_id):
         review_metadata = _latest_architecture_review_metadata(conn, architecture_decision.package_id)
         recommendation = _architecture_review_recommendation(review_metadata)
+        if architecture_decision.package_id:
+            ensure_workflow_gate(
+                conn,
+                state_config(state),
+                WorkflowGateCreate(
+                    project_id=project_id,
+                    gate_type="architecture_review",
+                    source="main_tick.planning_subgraphs",
+                    source_id=architecture_decision.package_id,
+                    target_type="architecture_package",
+                    target_id=architecture_decision.package_id,
+                    owner="operator",
+                    reason="Architecture package requires operator review before sprint planning can proceed.",
+                    allowed_actions=["approve_package", "request_architecture_revision"],
+                    recommended_action=recommendation["recommended_action"],
+                    metadata={**architecture_decision.to_metadata(), **review_metadata, **recommendation},
+                ),
+                actor=state_actor(state),
+            )
         return [
             MainTickActionResult(
                 action_type="architecture_council.review_required",

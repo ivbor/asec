@@ -8,6 +8,8 @@ from asec.monitoring.artifacts import read_artifact
 from asec.control.models import ProjectCreate
 from asec.planning.models import InterviewTurnCreate, RequirementsUpdate
 from asec.planning.pm import answer_interview_turn, ask_next_questions, create_interview_turn, list_interview_turns
+from asec.planning.pm_clarifications import create_pm_clarification_turn
+from asec.control.workflow_gates import list_workflow_gates
 from asec.control.projects import create_project
 from asec.planning.requirements import (
     approve_requirements,
@@ -184,3 +186,32 @@ def test_pm_questions_and_answers_are_persisted_and_audited(conn, config):
     event_types = [event["event_type"] for event in list_events(conn, limit=10)]
     assert "pm_interview.turn_created" in event_types
     assert "pm_interview.answered" in event_types
+
+
+def test_pm_clarification_turns_open_and_resolve_workflow_gates(conn, config):
+    project_id = make_project(conn, config)
+    turn_id = create_pm_clarification_turn(
+        conn,
+        config,
+        project_id=project_id,
+        question="Which retention policy should architecture assume?",
+        source=f"architecture_council:{project_id}:1",
+        metadata={"origin": "architecture_council", "question_index": 1},
+    )
+
+    turn = list_interview_turns(conn, project_id)[0]
+    assert turn["id"] == turn_id
+    assert turn["origin"] == "architecture_council"
+    assert turn["purpose"] == "clarification"
+    assert json.loads(turn["metadata"])["question_index"] == 1
+    gates = list_workflow_gates(conn, project_id=project_id)
+    assert len(gates) == 1
+    assert gates[0]["gate_type"] == "architecture_clarification"
+    assert gates[0]["target_id"] == turn_id
+    assert gates[0]["allowed_actions"] == ["answer_pm_turn"]
+
+    answer_interview_turn(conn, config, turn_id, "Use compact normalized records.")
+
+    assert list_workflow_gates(conn, project_id=project_id) == []
+    resolved = list_workflow_gates(conn, project_id=project_id, status="resolved")
+    assert resolved[0]["resolution"] == "answered"

@@ -13,6 +13,7 @@ Current responsibilities:
 - task lifecycle decisions;
 - worker-run review decisions;
 - worker-team parent review decisions;
+- durable workflow gates for operator-owned waits;
 - operator work queue and stuck-work summaries;
 - conservative autonomy helpers for safe local decisions.
 

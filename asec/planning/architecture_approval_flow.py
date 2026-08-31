@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from asec.runtime.config import Config
+from asec.control.workflow_gates import resolve_workflow_gates_for_target
 
 from .architecture import approve_architecture_package
 from .architecture_versions import create_architecture_package_revision, list_architecture_package_revisions
@@ -42,6 +43,14 @@ def approve_architecture_for_sprint_planning(
         package_id,
         actor=actor,
         reason=reason,
+    )
+    resolve_workflow_gates_for_target(
+        conn,
+        config,
+        target_type="architecture_package",
+        target_id=package_id,
+        resolved_by=actor,
+        resolution="approved_for_sprint_planning",
     )
     existing_revision_id = _latest_revision_id(conn, package_id)
     if existing_revision_id is not None:

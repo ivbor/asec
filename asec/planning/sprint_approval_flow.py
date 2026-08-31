@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from asec.runtime.config import Config
+from asec.control.workflow_gates import resolve_workflow_gates_for_target
 
 from .sprint_plans import approve_sprint_plan
 from .sprint_tasks import promote_sprint_task_candidates
@@ -45,6 +46,14 @@ def approve_sprint_for_execution(
         config,
         sprint_plan_id,
         actor=actor,
+    )
+    resolve_workflow_gates_for_target(
+        conn,
+        config,
+        target_type="sprint_plan",
+        target_id=sprint_plan_id,
+        resolved_by=actor,
+        resolution="approved_for_execution",
     )
     return SprintApprovalFlowResult(
         sprint_plan_id=sprint_plan_id,

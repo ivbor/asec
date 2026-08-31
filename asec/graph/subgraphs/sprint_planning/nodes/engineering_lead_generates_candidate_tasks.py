@@ -5,6 +5,8 @@ from asec.storage.types import DatabaseConnection
 import sqlite3
 
 from asec.graph import GraphState, NodeResult
+from asec.control.models import WorkflowGateCreate
+from asec.control.workflow_gates import ensure_workflow_gate
 from asec.model_clients.base import ModelClient
 from asec.planning.sprint_generation import generate_sprint_plan_from_model
 from asec.runtime.config import Config
@@ -28,6 +30,29 @@ def engineering_lead_generates_candidate_tasks_node(
         client=sprint_client,
     )
     state["sprint_generation_result"] = result
+    if result.sprint_plan_id:
+        ensure_workflow_gate(
+            conn,
+            _config_from_state(state),
+            WorkflowGateCreate(
+                project_id=_project_id_from_state(state),
+                gate_type="sprint_approval",
+                source="sprint_planning.engineering_lead_generates_candidate_tasks",
+                source_id=result.capability_report_id,
+                target_type="sprint_plan",
+                target_id=result.sprint_plan_id,
+                owner="operator",
+                reason="Sprint plan requires operator approval before task execution.",
+                allowed_actions=["approve_sprint_plan"],
+                recommended_action="approve_sprint_plan",
+                metadata={
+                    "task_candidate_ids": result.task_candidate_ids,
+                    "capability_report_id": result.capability_report_id,
+                    "model_invocation_ids": result.model_invocation_ids,
+                },
+            ),
+            actor=str(state.get("actor") or "orchestrator"),
+        )
     return NodeResult(
         status="blocked" if result.status == "blocked" else "succeeded",
         summary=result.summary,

@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS pm_interview_turns (
     question TEXT NOT NULL,
     answer TEXT,
     source TEXT NOT NULL,
+    origin TEXT,
+    origin_id TEXT,
+    purpose TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     answered_at TEXT,
     FOREIGN KEY(project_id) REFERENCES projects(id)
@@ -243,6 +247,31 @@ CREATE TABLE IF NOT EXISTS tasks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+
+CREATE TABLE IF NOT EXISTS workflow_gates (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    task_id TEXT,
+    gate_type TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_id TEXT,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    allowed_actions TEXT NOT NULL DEFAULT '[]',
+    recommended_action TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolved_by TEXT,
+    resolution TEXT,
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    FOREIGN KEY(task_id) REFERENCES tasks(id),
+    UNIQUE(project_id, gate_type, target_type, target_id, source)
 );
 
 CREATE TABLE IF NOT EXISTS sprint_worker_runs (
@@ -912,6 +941,19 @@ CREATE TABLE IF NOT EXISTS prompt_definitions (
     notes TEXT,
     created_at TEXT NOT NULL,
     UNIQUE(source_path, version)
+);
+
+CREATE TABLE IF NOT EXISTS api_run_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    status TEXT NOT NULL,
+    request TEXT NOT NULL DEFAULT '{}',
+    results TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    cancelled_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS artifacts (

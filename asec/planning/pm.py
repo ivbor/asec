@@ -3,6 +3,7 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import sqlite3
+import json
 import uuid
 
 from ..monitoring.artifacts import now
@@ -87,6 +88,10 @@ def create_interview_turn(
         question=turn.question,
         answer=turn.answer,
         source=turn.source,
+        origin=turn.origin,
+        origin_id=turn.origin_id,
+        purpose=turn.purpose,
+        metadata_json=json.dumps(turn.metadata),
         created_at=created_at,
         answered_at=answered_at,
     )
@@ -133,6 +138,16 @@ def answer_interview_turn(
         target_type="pm_interview_turn",
         target_id=turn_id,
         metadata={"requirements_field": requirements_field},
+    )
+    from asec.control.workflow_gates import resolve_workflow_gates_for_target
+
+    resolve_workflow_gates_for_target(
+        conn,
+        config,
+        target_type="pm_interview_turn",
+        target_id=turn_id,
+        resolved_by=actor,
+        resolution="answered",
     )
 
 

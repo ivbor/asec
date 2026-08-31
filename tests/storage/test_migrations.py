@@ -57,6 +57,14 @@ def test_async_dispatch_jobs_schema_is_loaded_from_canonical_schema() -> None:
     assert "sprint_worker_run_id TEXT" in statement
 
 
+def test_api_run_jobs_schema_is_loaded_from_canonical_schema() -> None:
+    statement = schema_table_statement("api_run_jobs")
+
+    assert statement.startswith("CREATE TABLE IF NOT EXISTS api_run_jobs")
+    assert "request TEXT NOT NULL DEFAULT '{}'" in statement
+    assert "results TEXT NOT NULL DEFAULT '[]'" in statement
+
+
 def test_schema_statement_execution_uses_backend_client_hook() -> None:
     calls = []
 

@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any
 
 from asec.graph.main.status import get_main_tick_status
+from asec.control.workflow_gates import list_workflow_gates
 from asec.runtime.constants import TASK_STATUSES, WORKER_RUN_STATUSES, WORKER_TEAM_STATUSES
 
 
@@ -28,6 +29,7 @@ def get_work_queue(
         "worker_runs": _list_worker_runs(conn, project_id=project_id, status=worker_run_status, limit=limit, offset=offset),
         "worker_team_reviews": _list_worker_team_reviews(conn, project_id=project_id, status=worker_team_status, limit=limit, offset=offset),
         "async_dispatch_jobs": _list_async_dispatch_jobs(conn, project_id=project_id, status=async_job_status, limit=limit, offset=offset),
+        "workflow_gates": list_workflow_gates(conn, project_id=project_id, status="open", limit=limit, offset=offset),
         "pagination": {"limit": limit, "offset": offset},
     }
 

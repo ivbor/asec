@@ -1,5 +1,5 @@
 SELECT_PROMPT_DEFINITION_BY_SOURCE_VERSION = """
-SELECT id FROM prompt_definitions WHERE source_path = ? AND version = ?
+SELECT * FROM prompt_definitions WHERE source_path = ? AND version = ?
 """
 
 INSERT_PROMPT_DEFINITION = """
@@ -10,3 +10,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 LIST_PROMPT_DEFINITIONS = "SELECT * FROM prompt_definitions ORDER BY role"
+
+UPDATE_PROMPT_SCHEMA_REFS = """
+UPDATE prompt_definitions
+SET input_schema_ref = ?,
+    output_schema_ref = ?
+WHERE id = ?
+"""

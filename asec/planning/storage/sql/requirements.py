@@ -82,8 +82,8 @@ ORDER BY created_at
 
 INSERT_PM_INTERVIEW_TURN = """
 INSERT INTO pm_interview_turns
-    (id, project_id, question, answer, source, created_at, answered_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, question, answer, source, origin, origin_id, purpose, metadata, created_at, answered_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 SELECT_PM_INTERVIEW_TURN_BY_ID = """

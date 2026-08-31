@@ -18,7 +18,7 @@ def build_worker_team_task_graph() -> GraphDefinition:
         },
         edges=(
             GraphEdge("prepare_to_execute", "prepare_team_task", "execute_worker_subloop"),
-            GraphEdge("execute_to_record", "execute_worker_subloop", "record_team_result"),
+            GraphEdge("execute_to_record", "execute_worker_subloop", "record_team_result", stop_statuses=set()),
         ),
     )
 
@@ -32,6 +32,6 @@ def build_prepared_worker_team_task_graph() -> GraphDefinition:
             "record_team_result": record_team_result_node,
         },
         edges=(
-            GraphEdge("execute_to_record", "execute_worker_subloop", "record_team_result"),
+            GraphEdge("execute_to_record", "execute_worker_subloop", "record_team_result", stop_statuses=set()),
         ),
     )

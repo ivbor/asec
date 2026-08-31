@@ -218,6 +218,16 @@ def request_architecture_revision(
         target_id=package_id,
         metadata={"project_id": package["project_id"], "reason": reason},
     )
+    from asec.control.workflow_gates import resolve_workflow_gates_for_target
+
+    resolve_workflow_gates_for_target(
+        conn,
+        config,
+        target_type="architecture_package",
+        target_id=package_id,
+        resolved_by=actor,
+        resolution="revision_requested",
+    )
     return True
 
 

@@ -7,6 +7,8 @@ from typing import Any
 
 from asec.control.projects import list_projects
 from asec.control.storage.repositories.tasks import count_tasks_for_main_tick
+from asec.control.workflow_gates import list_workflow_gates
+from asec.runtime.constants import TASK_STATUSES
 from asec.graph import GraphState, NodeResult, run_graph
 from asec.graph.main.results import MainTickActionResult
 from asec.graph.subgraphs.pm_interview import build_pm_interview_graph
@@ -18,7 +20,7 @@ from .common import append_actions, node_result, state_actor, state_config, stat
 def pm_interview_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     actions: list[MainTickActionResult] = []
     for project_id in _target_project_ids(conn, state_project_id(state)):
-        if _has_existing_task_work(conn, project_id):
+        if _has_existing_task_work(conn, project_id) and not _has_open_pm_gate(conn, project_id):
             continue
         graph_result = run_graph(
             conn,
@@ -41,7 +43,15 @@ def _target_project_ids(conn: DatabaseConnection, project_id: str | None) -> lis
 def _has_existing_task_work(conn: DatabaseConnection, project_id: str) -> bool:
     return any(
         count_tasks_for_main_tick(conn, project_id=project_id, status=status) > 0
-        for status in ["planned", "ready"]
+        for status in TASK_STATUSES
+    )
+
+
+def _has_open_pm_gate(conn: DatabaseConnection, project_id: str) -> bool:
+    return any(
+        gate["target_type"] == "pm_interview_turn"
+        and gate["gate_type"] in {"architecture_clarification", "sprint_clarification", "requirements_approval"}
+        for gate in list_workflow_gates(conn, project_id=project_id, status="open")
     )
 
 

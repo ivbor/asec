@@ -5,7 +5,8 @@ from asec.storage.types import DatabaseConnection
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .migration_steps import async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
+from .migration_steps import api_run_jobs, async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
+from .migration_steps import workflow_gates
 from .migration_steps import model_observability, project_context, quality_review
 from .migration_steps import allowlist_paths, tools_policy
 from .migration_steps import worker_runtime
@@ -135,5 +136,15 @@ MIGRATION_STEPS = (
         id="0016_model_observability",
         description="Add durable model invocation duration for execution-cost reporting.",
         apply=model_observability.apply,
+    ),
+    MigrationStep(
+        id="0017_workflow_gates",
+        description="Add durable workflow gates and structured PM clarification metadata.",
+        apply=workflow_gates.apply,
+    ),
+    MigrationStep(
+        id="0018_api_run_jobs",
+        description="Add persisted API run job table.",
+        apply=api_run_jobs.apply,
     ),
 )

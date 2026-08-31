@@ -3,7 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from asec.model_validation import require_list, require_text
+from asec.model_validation import require_choice, require_string_list, require_text
+from asec.runtime.constants import (
+    CODE_AUDIT_VERDICTS,
+    MERGE_READINESS_STATUSES,
+    PHASE7_FAILURE_CLASSES,
+    PHASE7_FAILURE_SEVERITIES,
+    PHASE7_FAILURE_SOURCE_TYPES,
+    PHASE7_RECOMMENDED_ACTIONS,
+    POST_MERGE_VALIDATION_STATUSES,
+    REVIEW_VERDICTS,
+)
 
 
 @dataclass(frozen=True)
@@ -19,7 +29,10 @@ class ReviewCreate:
     def validate(self) -> "ReviewCreate":
         require_text(self.task_id, "task_id")
         require_text(self.reviewer_role, "reviewer_role")
-        require_text(self.verdict, "verdict")
+        require_choice(self.verdict, "verdict", REVIEW_VERDICTS)
+        require_string_list(self.findings, "findings", allow_empty=True)
+        require_string_list(self.required_changes, "required_changes", allow_empty=True)
+        require_string_list(self.tests_reviewed, "tests_reviewed", allow_empty=True)
         return self
 
 
@@ -39,6 +52,7 @@ class FailureCreate:
         require_text(self.category, "category")
         require_text(self.summary, "summary")
         require_text(self.resolution_strategy, "resolution_strategy")
+        require_string_list(self.created_followup_tasks, "created_followup_tasks", allow_empty=True)
         return self
 
 
@@ -59,7 +73,13 @@ class MergeReadinessCreate:
         require_text(self.worker_run_id, "worker_run_id")
         require_text(self.engineering_review_id, "engineering_review_id")
         require_text(self.operator_decision_id, "operator_decision_id")
-        require_text(self.status, "status")
+        require_choice(
+            self.status,
+            "status",
+            MERGE_READINESS_STATUSES,
+            message=f"invalid merge readiness status: {self.status}",
+        )
+        require_string_list(self.blocking_reasons, "blocking_reasons", allow_empty=True)
         return self
 
 
@@ -83,12 +103,24 @@ class FailureReportCreate:
     def validate(self) -> "FailureReportCreate":
         require_text(self.project_id, "project_id")
         require_text(self.task_id, "task_id")
-        require_text(self.source_type, "source_type")
-        require_text(self.failure_class, "failure_class")
-        require_text(self.severity, "severity")
+        require_choice(self.source_type, "source_type", PHASE7_FAILURE_SOURCE_TYPES)
+        require_choice(
+            self.failure_class,
+            "failure_class",
+            PHASE7_FAILURE_CLASSES,
+            message=f"invalid failure class: {self.failure_class}",
+        )
+        require_choice(self.severity, "severity", PHASE7_FAILURE_SEVERITIES)
         require_text(self.summary, "summary")
-        require_text(self.recommended_action, "recommended_action")
+        require_choice(
+            self.recommended_action,
+            "recommended_action",
+            PHASE7_RECOMMENDED_ACTIONS,
+            message=f"invalid recommended action: {self.recommended_action}",
+        )
         require_text(self.status, "status")
+        require_string_list(self.evidence_refs, "evidence_refs", allow_empty=True)
+        require_string_list(self.operator_attention_required, "operator_attention_required", allow_empty=True)
         if self.worker_run_id is not None:
             require_text(self.worker_run_id, "worker_run_id")
         if self.merge_readiness_check_id is not None:
@@ -109,11 +141,17 @@ class PostMergeValidationCreate:
 
     def validate(self) -> "PostMergeValidationCreate":
         require_text(self.merge_readiness_check_id, "merge_readiness_check_id")
-        require_text(self.status, "status")
+        require_choice(
+            self.status,
+            "status",
+            POST_MERGE_VALIDATION_STATUSES,
+            message=f"invalid post-merge validation status: {self.status}",
+        )
         if self.status == "passed":
-            require_list(self.commands_run, "commands_run")
+            require_string_list(self.commands_run, "commands_run")
         if self.status in {"failed", "blocked"}:
-            require_list(self.failures, "failures")
+            require_string_list(self.failures, "failures")
+        require_string_list(self.artifact_refs, "artifact_refs", allow_empty=True)
         return self
 
 
@@ -134,9 +172,7 @@ class CodeAuditCreate:
     def validate(self) -> "CodeAuditCreate":
         require_text(self.project_id, "project_id")
         require_text(self.reviewer_role, "reviewer_role")
-        require_text(self.verdict, "verdict")
-        if self.verdict not in {"no_action_needed", "findings", "follow_up_recommended", "blocked"}:
-            raise ValueError("verdict must be no_action_needed, findings, follow_up_recommended, or blocked")
+        require_choice(self.verdict, "verdict", CODE_AUDIT_VERDICTS)
         if self.trigger_id is not None:
             require_text(self.trigger_id, "trigger_id")
         if self.verdict != "no_action_needed" and not self.findings and not self.recommendations:

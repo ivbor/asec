@@ -81,6 +81,27 @@ def test_run_graph_uses_first_matching_edge(conn):
     assert result.selected_edges == ["start_to_retry"]
 
 
+def test_run_graph_stops_after_blocked_node(conn):
+    def start(_conn, _context, _state):
+        return NodeResult(status="blocked", summary="Waiting for operator")
+
+    def next_node(_conn, _context, _state):
+        return NodeResult(summary="Should not run")
+
+    graph = GraphDefinition(
+        name="blocked_graph",
+        start_node="start",
+        nodes={"start": start, "next": next_node},
+        edges=(GraphEdge(name="start_to_next", source="start", target="next"),),
+    )
+
+    result = run_graph(conn, graph)
+
+    assert result.visited_nodes == ["start"]
+    assert result.selected_edges == []
+    assert result.final_result.status == "blocked"
+
+
 def test_run_graph_records_failed_node_and_reraises(conn):
     def explode(_conn, _context, _state):
         raise RuntimeError("boom")

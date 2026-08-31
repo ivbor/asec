@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
-from asec.model_validation import require_list, require_text
+from asec.model_validation import require_choice, require_list, require_string_list, require_text
+from asec.runtime.constants import ARCHITECTURE_DECISION_STATUSES, ARCHITECTURE_REVIEW_VERDICTS
 
 
 @dataclass(frozen=True)
@@ -30,11 +32,23 @@ class InterviewTurnCreate:
     question: str
     answer: str | None = None
     source: str = "pm"
+    origin: str | None = None
+    origin_id: str | None = None
+    purpose: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def validate(self) -> "InterviewTurnCreate":
         require_text(self.project_id, "project_id")
         require_text(self.question, "question")
         require_text(self.source, "source")
+        if self.origin is not None:
+            require_text(self.origin, "origin")
+        if self.origin_id is not None:
+            require_text(self.origin_id, "origin_id")
+        if self.purpose is not None:
+            require_text(self.purpose, "purpose")
+        if not isinstance(self.metadata, dict):
+            raise ValueError("metadata must be an object")
         return self
 
 
@@ -57,9 +71,9 @@ class ArchitecturePackageCreate:
         require_text(self.summary, "summary")
         require_text(self.stack_direction, "stack_direction")
         require_text(self.data_model_direction, "data_model_direction")
-        require_list(self.api_boundaries, "api_boundaries")
+        require_string_list(self.api_boundaries, "api_boundaries")
         require_text(self.testing_strategy, "testing_strategy")
-        require_list(self.security_assumptions, "security_assumptions")
+        require_string_list(self.security_assumptions, "security_assumptions")
         return self
 
 
@@ -90,7 +104,7 @@ class ArchitecturePackageUpdate:
         for field_name in ["api_boundaries", "security_assumptions"]:
             value = getattr(self, field_name)
             if value is not None:
-                require_list(value, field_name)
+                require_string_list(value, field_name)
         return self
 
 
@@ -151,8 +165,8 @@ class SprintTaskCandidateCreate:
         require_text(self.goal, "goal")
         require_text(self.owner_role, "owner_role")
         require_list(self.owned_paths, "owned_paths")
-        require_list(self.acceptance_criteria, "acceptance_criteria")
-        require_list(self.test_expectations, "test_expectations")
+        require_string_list(self.acceptance_criteria, "acceptance_criteria")
+        require_string_list(self.test_expectations, "test_expectations")
         return self
 
 
@@ -174,9 +188,14 @@ class ArchitectureDecisionCreate:
         require_text(self.context, "context")
         require_text(self.decision, "decision")
         require_text(self.consequences, "consequences")
-        require_list(self.alternatives_considered, "alternatives_considered")
+        require_string_list(self.alternatives_considered, "alternatives_considered")
         require_text(self.owner, "owner")
-        require_text(self.status, "status")
+        require_choice(
+            self.status,
+            "status",
+            ARCHITECTURE_DECISION_STATUSES,
+            message=f"invalid architecture decision status: {self.status}",
+        )
         return self
 
 
@@ -192,7 +211,12 @@ class ArchitectureReviewCreate:
     def validate(self) -> "ArchitectureReviewCreate":
         require_text(self.architecture_package_id, "architecture_package_id")
         require_text(self.reviewer_role, "reviewer_role")
-        require_text(self.verdict, "verdict")
+        require_choice(
+            self.verdict,
+            "verdict",
+            ARCHITECTURE_REVIEW_VERDICTS,
+            message=f"invalid architecture review verdict: {self.verdict}",
+        )
         return self
 
 
@@ -209,7 +233,7 @@ class TeamBoundaryCreate:
     def validate(self) -> "TeamBoundaryCreate":
         require_text(self.architecture_package_id, "architecture_package_id")
         require_text(self.name, "name")
-        require_list(self.responsibilities, "responsibilities")
+        require_string_list(self.responsibilities, "responsibilities")
         require_list(self.owned_paths, "owned_paths")
-        require_list(self.interfaces, "interfaces")
+        require_string_list(self.interfaces, "interfaces")
         return self

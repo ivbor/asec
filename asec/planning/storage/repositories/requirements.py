@@ -146,8 +146,15 @@ def insert_pm_interview_turn(
     source: str,
     created_at: str,
     answered_at: str | None,
+    origin: str | None = None,
+    origin_id: str | None = None,
+    purpose: str | None = None,
+    metadata_json: str = "{}",
 ) -> None:
-    conn.execute(INSERT_PM_INTERVIEW_TURN, (turn_id, project_id, question, answer, source, created_at, answered_at))
+    conn.execute(
+        INSERT_PM_INTERVIEW_TURN,
+        (turn_id, project_id, question, answer, source, origin, origin_id, purpose, metadata_json, created_at, answered_at),
+    )
 
 
 def get_pm_interview_turn(conn: DatabaseConnection, turn_id: str) -> sqlite3.Row | None:
