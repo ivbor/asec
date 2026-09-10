@@ -40,8 +40,24 @@ def async_jobs(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
 
 def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     request = ExecutionRequest.from_body(body, mode="tick")
-    worker_client_factory = _codex_client_factory(request.model_sandbox, request.model_timeout_seconds) if request.dispatch_workers else None
-    planning_client_factory = _codex_client_factory(request.model_sandbox, request.model_timeout_seconds) if request.execute_planning_models else None
+    worker_client_factory = (
+        _codex_client_factory(
+            request.model_sandbox,
+            request.model_timeout_seconds,
+            request.model,
+        )
+        if request.dispatch_workers
+        else None
+    )
+    planning_client_factory = (
+        _codex_client_factory(
+            request.model_sandbox,
+            request.model_timeout_seconds,
+            request.model,
+        )
+        if request.execute_planning_models
+        else None
+    )
     result = tick(
         app,
         project_id=request.project_id,
@@ -58,7 +74,7 @@ def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
         isolate_worktrees=request.isolate_worktrees,
         async_worker_dispatch=request.async_worker_dispatch,
         background_async_worker_dispatch=request.background_async_worker_dispatch,
-        execute_metadata={"mode": "api_tick", "model_timeout_seconds": request.model_timeout_seconds},
+        execute_metadata=_execution_metadata("api_tick", request),
     )
     return ApiResponse(200, {"result": result.to_dict()})
 
@@ -161,5 +177,20 @@ def worker_team_unblock(app: AppContext, worker_team_id: str, action: str, body:
         )
 
 
-def _codex_client_factory(model_sandbox: str, timeout_seconds: float):
-    return lambda: CodexCliClient(sandbox=model_sandbox, timeout_seconds=timeout_seconds)
+def _codex_client_factory(
+    model_sandbox: str,
+    timeout_seconds: float,
+    model: str | None,
+):
+    return lambda: CodexCliClient(
+        model=model,
+        sandbox=model_sandbox,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _execution_metadata(mode: str, request: ExecutionRequest) -> dict[str, object]:
+    metadata: dict[str, object] = {"mode": mode, "model_timeout_seconds": request.model_timeout_seconds}
+    if request.model:
+        metadata["model"] = request.model
+    return metadata

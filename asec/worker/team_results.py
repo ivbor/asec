@@ -411,6 +411,8 @@ def _task_retry_policy(task: dict[str, object]):
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     blocker_type = metadata.get("blocker_type") if isinstance(metadata, dict) else None
     blocker = str(task.get("blocker") or "")
+    if _is_parent_validation_test_failure(metadata, blocker):
+        return retry_policy_for_blocker("implementation_repair", blocker)
     blocker_type = str(blocker_type) if blocker_type else blocker_type_from_text(blocker)
     prior_changes = bool(metadata.get("prior_changed_files")) if isinstance(metadata, dict) else False
     return retry_policy_for_blocker(blocker_type, blocker, prior_changes=prior_changes)
@@ -440,11 +442,26 @@ def _task_retry_policy_with_model(
         actor=actor,
     )
     prior_changes = bool(metadata.get("prior_changed_files")) if isinstance(metadata, dict) else False
+    if _is_parent_validation_test_failure(metadata, blocker):
+        return retry_policy_for_blocker("implementation_repair", blocker, prior_changes=prior_changes)
     return retry_policy_for_blocker(
         str(blocker_type) if blocker_type else blocker_type_from_text(blocker),
         blocker,
         prior_changes=prior_changes,
         failure_subtype=subtype,
+    )
+
+
+def _is_parent_validation_test_failure(metadata: dict[str, object], blocker: str) -> bool:
+    if metadata.get("validation_scope") != "parent":
+        return False
+    lowered = blocker.lower()
+    return "command_failed" in lowered and (
+        "assertionerror" in lowered
+        or "typeerror" in lowered
+        or "failed specs/" in lowered
+        or " failed," in lowered
+        or " failures " in lowered
     )
 
 

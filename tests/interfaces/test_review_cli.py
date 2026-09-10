@@ -596,6 +596,8 @@ def test_product_validation_cli_is_registered():
             "validator",
             "--model-sandbox",
             "read-only",
+            "--model",
+            "gpt-5-codex",
             "--model-timeout-seconds",
             "12",
             "--max-edits",
@@ -617,6 +619,7 @@ def test_product_validation_cli_is_registered():
     assert run_args.owned_path == ["src"]
     assert run_args.actor == "validator"
     assert run_args.model_sandbox == "read-only"
+    assert run_args.model == "gpt-5-codex"
     assert run_args.model_timeout_seconds == 12
     assert run_args.max_edits == 4
     assert run_args.allow_direct_edits is True

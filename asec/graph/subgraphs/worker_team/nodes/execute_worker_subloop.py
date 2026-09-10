@@ -6,6 +6,10 @@ import sqlite3
 
 from asec.graph import GraphState, NodeResult
 from asec.tracing import TraceContext
+from asec.worker.direct_validation import (
+    can_execute_direct_parent_validation,
+    run_direct_parent_validation_subloop,
+)
 from asec.worker.team_evidence import worker_team_memory_packet
 from asec.worker.worker_subloops import run_worker_subloop_until_terminal
 from asec.worker.worker_teams import worker_team_task_plan
@@ -29,30 +33,47 @@ def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext,
             current_team_task=team_task,
         ),
     )
-    result = run_worker_subloop_until_terminal(
-        conn,
-        config,
-        task_id=state_task_id(state),
-        worker_subloop_id=team_task.get("worker_subloop_id") if team_task.get("status") == "running" else None,
-        client=state_client(state, "worker_client"),
-        team_lead_client=state_client(state, "team_lead_client"),
-        plan=scoped_plan,
-        sprint_plan_id=state.get("sprint_plan_id"),
-        actor=state_actor(state),
-        started_by=state_actor(state),
-        review_actor="team_lead",
-        metadata={
-            **(state.get("execute_metadata") or {"mode": "worker_team_graph"}),
-            "worker_team_id": worker_team_id,
-            "worker_team_task_id": str(team_task["id"]),
-        },
-        concurrent_owned_paths=state.get("concurrent_owned_paths") or [],
-        isolate_worktree=state_bool(state, "isolate_worktree", False),
-        worktree_base_ref=str(state.get("worktree_base_ref") or "HEAD"),
-        enforce_tool_loop=state_bool(state, "enforce_tool_loop", True),
-        max_tool_rounds=state_int(state, "max_tool_rounds", 3),
-        trace_context=context,
-    )
+    if can_execute_direct_parent_validation(team_task):
+        result = run_direct_parent_validation_subloop(
+            conn,
+            config,
+            task_id=state_task_id(state),
+            team_task=team_task,
+            plan=scoped_plan,
+            sprint_plan_id=state.get("sprint_plan_id"),
+            actor=state_actor(state),
+            started_by=state_actor(state),
+            review_actor="team_lead",
+        )
+    else:
+        result = run_worker_subloop_until_terminal(
+            conn,
+            config,
+            task_id=state_task_id(state),
+            worker_subloop_id=team_task.get("worker_subloop_id") if team_task.get("status") == "running" else None,
+            client=state_client(state, "worker_client"),
+            team_lead_client=state_client(state, "team_lead_client"),
+            plan=scoped_plan,
+            sprint_plan_id=state.get("sprint_plan_id"),
+            actor=state_actor(state),
+            started_by=state_actor(state),
+            review_actor="team_lead",
+            metadata={
+                **(state.get("execute_metadata") or {"mode": "worker_team_graph"}),
+                "worker_team_id": worker_team_id,
+                "worker_team_task_id": str(team_task["id"]),
+                "worker_team_task_metadata": team_task.get("metadata") if isinstance(team_task.get("metadata"), dict) else {},
+                "validation_scope": (team_task.get("metadata") if isinstance(team_task.get("metadata"), dict) else {}).get(
+                    "validation_scope", "slice"
+                ),
+            },
+            concurrent_owned_paths=state.get("concurrent_owned_paths") or [],
+            isolate_worktree=state_bool(state, "isolate_worktree", False),
+            worktree_base_ref=str(state.get("worktree_base_ref") or "HEAD"),
+            enforce_tool_loop=state_bool(state, "enforce_tool_loop", True),
+            max_tool_rounds=state_int(state, "max_tool_rounds", 3),
+            trace_context=context,
+        )
     state["worker_subloop_result"] = result
     return NodeResult(
         status=result.status,

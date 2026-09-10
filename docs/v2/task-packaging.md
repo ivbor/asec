@@ -40,6 +40,56 @@ Task packaging should avoid making top-level tasks tiny only to satisfy exact `o
 
 Denied expansion requests should produce useful feedback: what conflict exists, what argument is missing, which narrower path would be acceptable, or why operator escalation is required.
 
+## Compact Execution Policy
+
+Some coherent tasks should skip model-led team decomposition entirely. A compact
+task can run as one supervised worker-team task when it has one owner, small
+owned paths, a modest acceptance list, one focused validation command set, and
+no clear subsystem boundary that benefits from internal parallelism.
+
+Use compact direct execution for:
+
+1. Small bugfixes.
+2. Small greenfield library or CLI programs with cohesive owned paths.
+3. Medium feature work only when it is not marked substantial, broad, migration,
+   refactor, distributed, or multi-service.
+
+Do not use compact direct execution when:
+
+1. The task explicitly asks for a substantial upgrade or broad refactor.
+2. Acceptance criteria exceed the compact threshold.
+3. Dependencies require ordered internal slices.
+4. Multiple subsystem boundaries are visible before execution starts.
+
+Compact execution still keeps deterministic gates: ownership, supervised tool
+requests, local review, parent acceptance tests, and operator acceptance. The
+goal is to avoid paying team-lead decomposition and repeated slice-local model
+rounds when one worker can reasonably handle the whole package.
+
+## Post-Review Recommendations
+
+When a worker-team parent review accepts a task and moves the parent task to
+`needs_review`, the graph now writes a deterministic `review_report` artifact
+named by worker-team metadata under `post_review_recommendations`.
+
+The report records:
+
+1. What task-level work was accepted.
+2. Whether the result is a complete product or one iteration. The default is
+   `iteration`; full-product completion requires a separate product acceptance
+   gate.
+3. Parent validation commands and tool request IDs when validation reconciled a
+   stale retry.
+4. Remaining README/MVP gaps that still need product-level review.
+5. Stale or incomplete internal retry slices marked inactive after task-level
+   acceptance.
+6. Three to five next suggested tasks with owned paths, acceptance criteria,
+   and test expectations.
+
+The artifact is idempotent. If an accepted worker team already has a current
+post-review recommendation artifact, later graph ticks reuse it instead of
+creating duplicate reports.
+
 ## Implementation Status
 
 Implemented:
@@ -57,6 +107,11 @@ Implemented:
 11. Approved dynamic path expansions expire when the worker subloop succeeds after team-lead approval.
 12. Approved dynamic path expansions can be manually revoked through `asec worker path-expansion revoke`.
 13. Team-lead path-expansion review can use the model for terse or nuanced argument-quality decisions after deterministic safety checks pass.
+14. Compact cohesive implementation tasks can bypass model-led team
+    decomposition through `direct_compact_task` while preserving worker-team
+    records and parent validation gates.
+15. Accepted worker-team parent reviews now create an idempotent post-review
+    recommendations artifact for operator follow-up after `needs_review`.
 
 Not implemented:
 
@@ -73,3 +128,5 @@ Not implemented:
 7. Sprint readiness exposes consolidation issues before approval or promotion.
 8. Sprint-planning model-call tests fail when related work is split incorrectly or unrelated work is collapsed incorrectly.
 9. Future path expansion allows coherent tasks to remain coherent without requiring exact up-front path enumeration.
+10. Compact greenfield benchmarks verify package quality expectations, not only
+    acceptance-test behavior.

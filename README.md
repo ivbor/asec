@@ -47,6 +47,15 @@ The tool checks for PostgreSQL at the known dev address `postgres:5432` and fall
 
 ## Local Usage
 
+Run a task against a repository through the main graph:
+
+```bash
+python -m asec execute --repo-path /path/to/repo --task "Implement the requested change"
+```
+
+Use `--prepare-only` to stop after project/task creation, code-map scanning, context assembly, and readiness promotion without dispatching live worker models.
+Use `--model <model-id>` to pin every live Codex CLI invocation launched by the command to a specific model, for example `--model gpt-5-codex`.
+
 ```bash
 python -m asec init
 python -m asec database status
@@ -67,6 +76,12 @@ python -m asec server status --project-id <project-id>
 python -m asec server tick --project-id <project-id>
 python -m asec runtime-log list --project-id <project-id>
 .venv/bin/pytest tests/model_calls/test_*_model_calls.py
+```
+
+The deterministic product benchmark suite exercises three real coding task fixtures: a simple bug fix, a substantial upgrade, and a greenfield client build. It records task pass/fail status, durations, model invocations, tool requests, and changed-file counts:
+
+```bash
+.venv/bin/python -m pytest tests/product/test_e2e_task_execution.py tests/benchmarking/test_metrics.py
 ```
 
 ## Test Modes
@@ -133,7 +148,7 @@ Runtime server/node/tool activity is recorded in `runtime_logs` with compact que
 
 In the Docker compose stack, the logging sidecar writes broker-delivered log records to stdout and to `/var/log/asec/runtime.log` in the `runtime-logs` volume. The in-process runtime logger remains the authoritative local path. Redis publishing is explicitly deferred until runtime logs have a real live consumer or task volume is high enough to require cross-process event collection.
 
-Live Codex CLI worker calls run with `codex exec --ephemeral` and writable transient paths under `.asec/codex-cli/`. The Codex CLI client is live by construction; worker and server dispatch commands no longer use a fake Codex dry-run mode, while model-facing live test commands use a separate explicit dry-run model client unless `--execute` is passed. Each Codex model invocation has its own timeout, configured by `--model-timeout-seconds` for worker and server commands; this is separate from server tick duration, tool-loop rounds, and individual tool/test-command timeouts. The client strips outer-session runtime flags before spawning Codex and declares the transient runtime directory with `--add-dir`. Server-dispatched live workers default to `--model-sandbox danger-full-access` so Codex can initialize in normal host environments. Permissive model sandboxes require git worktree isolation when Phase 4 tool-loop enforcement is active. Repository writes are still accepted only through ASEC Phase 4 tool requests and owned-path checks. In managed environments where nested Codex initialization itself is blocked by the outer filesystem sandbox, run the ASEC command with the necessary host permission.
+Live Codex CLI worker calls run with `codex exec --ephemeral` and writable transient paths under `.asec/codex-cli/`. The Codex CLI client is live by construction; worker and server dispatch commands no longer use a fake Codex dry-run mode, while model-facing live test commands use a separate explicit dry-run model client unless `--execute` is passed. Use `--model <model-id>` to freeze live Codex invocations to a specific model, and use `--model-timeout-seconds` to configure each invocation timeout; this is separate from server tick duration, tool-loop rounds, and individual tool/test-command timeouts. The client strips outer-session runtime flags before spawning Codex and declares the transient runtime directory with `--add-dir`. Server-dispatched live workers default to `--model-sandbox danger-full-access` so Codex can initialize in normal host environments. Permissive model sandboxes require git worktree isolation when Phase 4 tool-loop enforcement is active. Repository writes are still accepted only through ASEC Phase 4 tool requests and owned-path checks. In managed environments where nested Codex initialization itself is blocked by the outer filesystem sandbox, run the ASEC command with the necessary host permission.
 
 The server currently advances preparation, worker dispatch, deterministic engineering-lead implementation/triage review, and linked draft follow-up creation for structured worker blockers. Operator worker-run decisions and task promotion remain separate gates.
 

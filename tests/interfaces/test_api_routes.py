@@ -892,6 +892,7 @@ def test_api_tick_forwards_public_execution_options(monkeypatch, conn, config):
                 "dispatch_workers": True,
                 "execute_planning_models": True,
                 "model_sandbox": "read-only",
+                "model": "gpt-5-codex",
                 "model_timeout_seconds": 12.5,
                 "no_worktree_isolation": True,
                 "max_workers": 2,
@@ -907,13 +908,19 @@ def test_api_tick_forwards_public_execution_options(monkeypatch, conn, config):
     assert captured["dispatch_workers"] is True
     assert captured["client_factory"] is not None
     assert captured["architecture_client_factory"] is not None
+    assert captured["client_factory"]().model == "gpt-5-codex"
+    assert captured["architecture_client_factory"]().model == "gpt-5-codex"
     assert captured["max_workers"] == 2
     assert captured["max_tool_rounds"] == 4
     assert captured["enforce_tool_loop"] is False
     assert captured["isolate_worktrees"] is False
     assert captured["async_worker_dispatch"] is True
     assert captured["background_async_worker_dispatch"] is True
-    assert captured["execute_metadata"] == {"mode": "api_tick", "model_timeout_seconds": 12.5}
+    assert captured["execute_metadata"] == {
+        "mode": "api_tick",
+        "model_timeout_seconds": 12.5,
+        "model": "gpt-5-codex",
+    }
 
 
 def test_api_run_executes_bounded_loop(monkeypatch, conn, config):

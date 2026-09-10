@@ -1,0 +1,17 @@
+{
+  "id": "simple_bug_discount_math",
+  "kind": "simple_bugfix",
+  "title": "Fix percent discount calculation",
+  "task": "Fix the discount calculation bug in the invoice math module. Percentage discounts must reduce the subtotal by the given percentage, while fixed discounts must continue to subtract the given amount. Keep the public function names unchanged and preserve validation behavior.",
+  "owned_paths": [
+    "invoice_math"
+  ],
+  "acceptance_criteria": [
+    "percentage discounts use percent-of-subtotal math",
+    "fixed amount discounts still work",
+    "negative subtotals, negative discounts, and unknown discount kinds are rejected"
+  ],
+  "test_expectations": [
+    "python -m pytest specs"
+  ]
+}

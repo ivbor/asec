@@ -58,6 +58,10 @@ def add_worker_model_execution_arguments(
         help="Timeout for each Codex CLI model invocation, separate from tool execution timeouts",
     )
     parser.add_argument(
+        "--model",
+        help="Codex model ID to use for this worker Codex CLI invocation",
+    )
+    parser.add_argument(
         "--allow-direct-edits",
         action="store_true",
         help="Allow model filesystem edits instead of requiring supervised tool requests",

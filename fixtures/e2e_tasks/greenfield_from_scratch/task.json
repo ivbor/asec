@@ -1,0 +1,21 @@
+{
+  "id": "greenfield_expense_splitter",
+  "kind": "greenfield_from_client_description",
+  "title": "Build expense splitter from scratch",
+  "task": "Create the entire working Expense Splitter program from the client's description. Implement a Python package named expense_splitter with a library API and CLI. The program must parse participants and expenses, split costs equally, round settlements to cents, minimize pairwise settlement transfers, validate bad inputs, and expose a JSON-output CLI.",
+  "owned_paths": [
+    "expense_splitter",
+    "README.md"
+  ],
+  "acceptance_criteria": [
+    "library API computes per-person balances and settlement transfers",
+    "settlements are rounded to cents and minimize payer/payee transfers",
+    "invalid participants, duplicate participants, and unknown payers are rejected",
+    "CLI reads JSON input and prints JSON balances and settlements",
+    "README documents library and CLI usage",
+    "domain logic lives in expense_splitter/core.py while expense_splitter/__init__.py only exposes the public API"
+  ],
+  "test_expectations": [
+    "python -m pytest specs"
+  ]
+}

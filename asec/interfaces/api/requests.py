@@ -196,6 +196,7 @@ class ExecutionRequest:
     dispatch_workers: bool
     execute_planning_models: bool
     model_sandbox: str
+    model: str | None
     model_timeout_seconds: float
     isolate_worktrees: bool
     max_workers: int
@@ -247,6 +248,7 @@ class ExecutionRequest:
             dispatch_workers=dispatch_workers,
             execute_planning_models=parsing.body_bool(body, "execute_planning_models"),
             model_sandbox=model_sandbox,
+            model=parsing.body_string(body, "model"),
             model_timeout_seconds=parsing.body_float(body, "model_timeout_seconds") or 300,
             isolate_worktrees=isolate_worktrees,
             max_workers=parsing.body_int(body, "max_workers") or 1,

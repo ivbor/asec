@@ -33,6 +33,8 @@ def test_worker_subloop_cli_is_registered():
             "--execute",
             "--sandbox",
             "workspace-write",
+            "--model",
+            "gpt-5-codex",
             "--worktree-isolation",
             "--worktree-base-ref",
             "HEAD",
@@ -77,6 +79,8 @@ def test_worker_subloop_cli_is_registered():
             "--execute",
             "--sandbox",
             "workspace-write",
+            "--model",
+            "codex-mini-latest",
             "--worktree-isolation",
             "--worktree-base-ref",
             "HEAD",
@@ -112,6 +116,8 @@ def test_worker_subloop_cli_is_registered():
             "--execute",
             "--sandbox",
             "workspace-write",
+            "--model",
+            "gpt-5-codex",
             "--worktree-isolation",
             "--worktree-base-ref",
             "HEAD",
@@ -138,6 +144,7 @@ def test_worker_subloop_cli_is_registered():
     assert execute_args.actor == "worker"
     assert execute_args.execute is True
     assert execute_args.sandbox == "workspace-write"
+    assert execute_args.model == "gpt-5-codex"
     assert execute_args.worktree_isolation is True
     assert execute_args.worktree_base_ref == "HEAD"
     assert execute_args.max_tool_rounds == 4
@@ -158,6 +165,7 @@ def test_worker_subloop_cli_is_registered():
     assert retry_args.actor == "worker"
     assert retry_args.execute is True
     assert retry_args.sandbox == "workspace-write"
+    assert retry_args.model == "codex-mini-latest"
     assert retry_args.worktree_isolation is True
     assert retry_args.worktree_base_ref == "HEAD"
     assert retry_args.max_tool_rounds == 4
@@ -174,6 +182,7 @@ def test_worker_subloop_cli_is_registered():
     assert run_local_args.review_actor == "lead"
     assert run_local_args.execute is True
     assert run_local_args.sandbox == "workspace-write"
+    assert run_local_args.model == "gpt-5-codex"
     assert run_local_args.worktree_isolation is True
     assert run_local_args.worktree_base_ref == "HEAD"
     assert run_local_args.max_tool_rounds == 4

@@ -11,6 +11,7 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import sqlite3
+import json
 
 from ..model_clients.base import ModelClient
 from ..planning.team_plans import (
@@ -38,6 +39,7 @@ from .worker_teams import (
     start_worker_team_task,
 )
 from .team_decomposition import decompose_worker_team_package_with_model, decompose_worker_team_task_with_model
+from .team_specs import DEFAULT_MAX_INTERNAL_WORKER_TEAM_TASKS, WorkerTeamTaskSpec
 
 
 def prepare_worker_team_slice(
@@ -86,7 +88,7 @@ def prepare_engineering_team_assignments(
                 team_lead_client=engineering_lead_client,
                 actor="team_lead",
             )
-            ready_tasks = select_parallel_ready_team_tasks(conn, team["id"], limit=remaining_capacity)
+            ready_tasks = select_parallel_ready_team_tasks(conn, team["id"], limit=remaining_capacity, config=config)
             if not ready_tasks:
                 resumable = select_resumable_running_team_tasks(conn, team["id"], limit=remaining_capacity)
                 if resumable:
@@ -165,6 +167,7 @@ def prepare_engineering_team_assignments(
             conn,
             worker_team_id,
             limit=max_parallel_teams - len(assignments),
+            config=config,
         )
         for team_task in ready_tasks:
             start_worker_team_task(conn, config, worker_team_task_id=team_task["id"], actor="team_lead")
@@ -204,7 +207,7 @@ def prepare_worker_team_slices(
             team_lead_client=team_lead_client,
             actor=actor,
         )
-    ready_team_tasks = select_parallel_ready_team_tasks(conn, worker_team_id, limit=max_slices)
+    ready_team_tasks = select_parallel_ready_team_tasks(conn, worker_team_id, limit=max_slices, config=config)
     if not ready_team_tasks:
         resumable = select_resumable_running_team_tasks(conn, worker_team_id, limit=max_slices)
         if resumable:
@@ -218,7 +221,7 @@ def prepare_worker_team_slices(
                 team_lead_client=team_lead_client,
                 actor=actor,
             )
-            ready_team_tasks = select_parallel_ready_team_tasks(conn, worker_team_id, limit=max_slices)
+            ready_team_tasks = select_parallel_ready_team_tasks(conn, worker_team_id, limit=max_slices, config=config)
         if not ready_team_tasks:
             raise ValueError("worker team has no pending internal task")
     for team_task in ready_team_tasks:
@@ -235,19 +238,38 @@ def create_decomposed_worker_team(
     team_lead_client: ModelClient,
     actor: str,
 ) -> str:
+    task = _task_row(conn, task_id)
+    max_internal_tasks = _max_internal_tasks_for_task(task)
     worker_team_id = create_worker_team(
         conn,
         config,
         task_id=task_id,
+        max_internal_tasks=max_internal_tasks,
         started_by=actor,
-        metadata={"mode": "dispatcher_worker_team", "parent_plan": plan},
+        metadata={
+            "mode": "dispatcher_worker_team",
+            "parent_plan": plan,
+            "decomposition_limit": max_internal_tasks,
+        },
         actor=actor,
     )
+    direct_spec = _direct_task_spec(task)
+    if direct_spec is not None:
+        decomposition_source = str(direct_spec.metadata.get("decomposition_source") or "direct_compact_task")
+        attach_worker_team_decomposition_metadata(
+            conn,
+            worker_team_id=worker_team_id,
+            decomposition_source=decomposition_source,
+            model_invocation_id=None,
+        )
+        create_worker_team_tasks(conn, config, worker_team_id=worker_team_id, specs=[direct_spec], actor="team_lead")
+        return worker_team_id
     specs, invocation_id = decompose_worker_team_task_with_model(
         conn,
         config,
         task_id=task_id,
         client=team_lead_client,
+        max_internal_tasks=max_internal_tasks,
     )
     attach_worker_team_decomposition_metadata(
         conn,
@@ -257,3 +279,86 @@ def create_decomposed_worker_team(
     )
     create_worker_team_tasks(conn, config, worker_team_id=worker_team_id, specs=specs, actor="team_lead")
     return worker_team_id
+
+
+def _task_row(conn: DatabaseConnection, task_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"task not found: {task_id}")
+    return row
+
+
+def _direct_task_spec(task: sqlite3.Row) -> WorkerTeamTaskSpec | None:
+    if _is_small_bugfix_task(task):
+        decomposition_source = "direct_small_task"
+        split_reason = "small bugfix single-worker fast path"
+    elif _is_compact_single_worker_task(task):
+        decomposition_source = "direct_compact_task"
+        split_reason = "compact cohesive task single-worker fast path"
+    else:
+        return None
+    owned_paths = json.loads(task["owned_paths"])
+    return WorkerTeamTaskSpec(
+        title=str(task["title"]),
+        goal=str(task["goal"]),
+        owned_paths=owned_paths,
+        acceptance_criteria=json.loads(task["acceptance_criteria"]),
+        test_expectations=json.loads(task["test_expectations"]),
+        assigned_role=str(task["owner_role"]),
+        metadata={
+            "decomposition_source": decomposition_source,
+            "validation_scope": "parent",
+            "estimated_reads": min(max(len(owned_paths), 1), 4),
+            "estimated_writes": min(max(len(owned_paths), 1), 2),
+            "split_reason": split_reason,
+        },
+    )
+
+
+def _is_small_bugfix_task(task: sqlite3.Row) -> bool:
+    text = f"{task['title']} {task['goal']}".lower()
+    owned_paths = json.loads(task["owned_paths"])
+    acceptance = json.loads(task["acceptance_criteria"])
+    tests = json.loads(task["test_expectations"])
+    return (
+        any(term in text for term in ("bug", "fix", "regression"))
+        and not any(term in text for term in ("upgrade", "greenfield", "from scratch", "build entire", "new program"))
+        and len(owned_paths) <= 2
+        and len(acceptance) <= 3
+        and len(tests) <= 2
+    )
+
+
+def _is_compact_single_worker_task(task: sqlite3.Row) -> bool:
+    text = f"{task['title']} {task['goal']}".lower()
+    owned_paths = json.loads(task["owned_paths"])
+    acceptance = json.loads(task["acceptance_criteria"])
+    tests = json.loads(task["test_expectations"])
+    if any(term in text for term in ("refactor", "migration", "distributed", "multi-service", "platform", "service")):
+        return False
+    compact_greenfield = any(
+        term in text
+        for term in ("from scratch", "greenfield", "new program", "build entire", "create", "build")
+    )
+    compact_upgrade = any(term in text for term in ("upgrade", "extend", "feature"))
+    medium_single_package_upgrade = "substantial" in text and compact_upgrade and len(owned_paths) == 1
+    acceptance_limit = 7 if compact_greenfield else 8 if medium_single_package_upgrade else 6
+    return (
+        (compact_greenfield or compact_upgrade)
+        and len(owned_paths) <= 2
+        and len(acceptance) <= acceptance_limit
+        and len(tests) <= 2
+    )
+
+
+def _max_internal_tasks_for_task(task: sqlite3.Row) -> int:
+    text = f"{task['title']} {task['goal']}".lower()
+    acceptance_count = len(json.loads(task["acceptance_criteria"]))
+    owned_path_count = len(json.loads(task["owned_paths"]))
+    if _is_small_bugfix_task(task) or _is_compact_single_worker_task(task):
+        return 1
+    if any(term in text for term in ("from scratch", "greenfield", "new program", "build entire")):
+        return min(DEFAULT_MAX_INTERNAL_WORKER_TEAM_TASKS, max(4, min(5, acceptance_count + owned_path_count)))
+    if any(term in text for term in ("upgrade", "extend", "substantial", "feature")):
+        return min(DEFAULT_MAX_INTERNAL_WORKER_TEAM_TASKS, max(4, min(6, acceptance_count + 2)))
+    return min(DEFAULT_MAX_INTERNAL_WORKER_TEAM_TASKS, max(3, min(5, acceptance_count + owned_path_count)))

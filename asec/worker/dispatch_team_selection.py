@@ -6,6 +6,7 @@ from asec.storage.types import DatabaseConnection
 
 import sqlite3
 
+from ..runtime.config import Config
 from .dispatch_locks import paths_overlap
 from .worker_teams import list_ready_worker_team_tasks
 
@@ -35,8 +36,9 @@ def select_parallel_ready_team_tasks(
     worker_team_id: str,
     *,
     limit: int,
+    config: Config | None = None,
 ) -> list[dict[str, object]]:
-    ready_tasks = list_ready_worker_team_tasks(conn, worker_team_id)
+    ready_tasks = list_ready_worker_team_tasks(conn, worker_team_id, config=config)
     selected: list[dict[str, object]] = []
     selected_paths: list[str] = []
     for team_task in ready_tasks:

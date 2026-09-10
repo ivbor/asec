@@ -11,8 +11,24 @@ from .run_jobs import get_run_job, list_run_jobs, mark_run_job_completed, mark_r
 
 
 def execute_run_request(app: AppContext, request: ExecutionRequest) -> list[dict[str, Any]]:
-    worker_client_factory = _codex_client_factory(request.model_sandbox, request.model_timeout_seconds) if request.dispatch_workers else None
-    planning_client_factory = _codex_client_factory(request.model_sandbox, request.model_timeout_seconds) if request.execute_planning_models else None
+    worker_client_factory = (
+        _codex_client_factory(
+            request.model_sandbox,
+            request.model_timeout_seconds,
+            request.model,
+        )
+        if request.dispatch_workers
+        else None
+    )
+    planning_client_factory = (
+        _codex_client_factory(
+            request.model_sandbox,
+            request.model_timeout_seconds,
+            request.model,
+        )
+        if request.execute_planning_models
+        else None
+    )
     results = run_app(
         app,
         project_id=request.project_id,
@@ -76,5 +92,13 @@ def complete_started_run_job(app: AppContext, run_id: str, request: ExecutionReq
         return get_run_job(conn, run_id)
 
 
-def _codex_client_factory(model_sandbox: str, timeout_seconds: float):
-    return lambda: CodexCliClient(sandbox=model_sandbox, timeout_seconds=timeout_seconds)
+def _codex_client_factory(
+    model_sandbox: str,
+    timeout_seconds: float,
+    model: str | None,
+):
+    return lambda: CodexCliClient(
+        model=model,
+        sandbox=model_sandbox,
+        timeout_seconds=timeout_seconds,
+    )

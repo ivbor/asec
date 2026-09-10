@@ -47,6 +47,7 @@ EXECUTION_PROPERTIES = {
     "dispatch_workers": BOOLEAN,
     "execute_planning_models": BOOLEAN,
     "model_sandbox": {"type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"]},
+    "model": STRING,
     "model_timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
     "no_worktree_isolation": BOOLEAN,
     "max_workers": INTEGER,
@@ -666,6 +667,7 @@ def benchmark_response_schema() -> dict[str, Any]:
                     "tool_executions",
                     "diff_lines_added",
                     "diff_lines_deleted",
+                    "model_tokens_by_phase",
                 ],
                 {
                     "accepted_runs": INTEGER,
@@ -676,6 +678,7 @@ def benchmark_response_schema() -> dict[str, Any]:
                     "tool_executions": INTEGER,
                     "diff_lines_added": INTEGER,
                     "diff_lines_deleted": INTEGER,
+                    "model_tokens_by_phase": object_schema(),
                     "average_time_to_accept_ms": INTEGER,
                 },
             ),

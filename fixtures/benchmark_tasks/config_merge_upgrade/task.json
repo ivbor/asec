@@ -1,0 +1,21 @@
+{
+  "id": "benchmark_config_merge_upgrade",
+  "kind": "benchmark_intermediate_70k",
+  "title": "Upgrade Config Merge for nested overlays",
+  "task": "Upgrade the existing config_merge package into a small reliable library and CLI. This is a code-only benchmark; do not edit documentation. Preserve simple dictionary merge behavior. Add recursive dictionary overlay merging for nested dictionaries, support multiple overlay dictionaries applied in order, reject non-object JSON inputs with clear errors, emit deterministic sorted JSON from the CLI, and keep config_merge/__init__.py limited to public exports while domain logic lives in config_merge/core.py and CLI code lives in config_merge/__main__.py.",
+  "owned_paths": ["config_merge"],
+  "acceptance_criteria": [
+    "simple dictionary merge remains compatible",
+    "nested dictionaries merge recursively without mutating inputs",
+    "multiple overlays are applied in request order",
+    "non-object JSON inputs raise clear errors",
+    "CLI reads base and overlay JSON files and emits sorted deterministic JSON",
+    "domain logic lives in config_merge/core.py and CLI code lives in config_merge/__main__.py"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 45000, "target": 70000, "max": 100000},
+    "size_label": "intermediate_70k",
+    "purpose": "code-only package upgrade above compact search but below workflow engine"
+  }
+}

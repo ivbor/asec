@@ -25,6 +25,8 @@ def test_server_cli_is_registered():
             "--execute-planning-models",
             "--model-sandbox",
             "danger-full-access",
+            "--model",
+            "gpt-5-codex",
             "--max-workers",
             "2",
             "--max-tool-rounds",
@@ -49,6 +51,8 @@ def test_server_cli_is_registered():
             "--execute-planning-models",
             "--model-sandbox",
             "workspace-write",
+            "--model",
+            "codex-mini-latest",
             "--max-workers",
             "2",
             "--model-timeout-seconds",
@@ -72,6 +76,7 @@ def test_server_cli_is_registered():
     assert tick_args.execute_model is True
     assert tick_args.execute_planning_models is True
     assert tick_args.model_sandbox == "danger-full-access"
+    assert tick_args.model == "gpt-5-codex"
     assert tick_args.max_workers == 2
     assert tick_args.max_tool_rounds == 4
     assert tick_args.model_timeout_seconds == 17
@@ -86,6 +91,7 @@ def test_server_cli_is_registered():
     assert run_args.sync_worker_dispatch is False
     assert run_args.execute_planning_models is True
     assert run_args.model_sandbox == "workspace-write"
+    assert run_args.model == "codex-mini-latest"
     assert run_args.model_timeout_seconds == 18
     assert run_args.allow_direct_edits is False
     assert run_args.no_worktree_isolation is False
@@ -225,7 +231,17 @@ def test_server_run_rejects_sync_and_async_dispatch_combination():
 
 def test_server_tick_passes_planning_model_factories_when_enabled(monkeypatch):
     parser = build_parser()
-    args = parser.parse_args(["server", "tick", "--execute-planning-models", "--model-timeout-seconds", "11"])
+    args = parser.parse_args(
+        [
+            "server",
+            "tick",
+            "--execute-planning-models",
+            "--model",
+            "gpt-5-codex",
+            "--model-timeout-seconds",
+            "11",
+        ]
+    )
     captured = {}
 
     class FakeConnection:
@@ -254,6 +270,7 @@ def test_server_tick_passes_planning_model_factories_when_enabled(monkeypatch):
     assert isinstance(captured["engineering_lead_client_factory"](), CodexCliClient)
     assert isinstance(captured["sprint_planner_client_factory"](), CodexCliClient)
     assert captured["architecture_client_factory"]().timeout_seconds == 11
+    assert captured["architecture_client_factory"]().model == "gpt-5-codex"
 
 
 def test_server_tick_passes_async_worker_dispatch_and_tool_loop_policy(monkeypatch):

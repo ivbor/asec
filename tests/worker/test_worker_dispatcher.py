@@ -33,6 +33,8 @@ from asec.worker.worker_subloops import (
     record_worker_attempt,
     update_worker_attempt_review,
 )
+from asec.worker.execution_results import WorkerExecutionResult
+from asec.worker.subloop_results import WorkerSubloopAttemptExecutionResult, WorkerSubloopRunResult
 from asec.worker.team_specs import (
     DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
     DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
@@ -43,6 +45,7 @@ from asec.worker.tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS
 from asec.worker.team_evidence import worker_team_memory_packet
 from asec.worker.worker_teams import (
     _continue_worker_team_tasks,
+    append_worker_team_tasks,
     apply_worker_team_parent_review,
     complete_worker_team_task,
     complete_worker_team,
@@ -60,6 +63,7 @@ from asec.worker.worker_teams import replan_worker_team_if_requested
 from asec.worker.storage.repositories import worker_teams as worker_team_repo
 from asec.worker.worker_teams import list_ready_worker_team_tasks
 from asec.worker.dispatch_team_recovery import reconcile_terminal_running_team_tasks
+from asec.worker.dispatch_team_results import record_worker_team_slice_result
 from asec.worker.workers import create_worker_run, get_worker_run
 
 
@@ -111,6 +115,320 @@ def test_dispatch_with_no_candidate_tasks_is_a_clean_noop(conn, config):
     assert result.task_results == []
 
 
+def test_small_bugfix_dispatch_uses_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Fix simple bug",
+        acceptance_criteria=["bug is fixed"],
+    )
+    worker = PromptEditingClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: worker,
+        team_lead_client_factory=NoCallTeamLeadClient,
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert len(result.task_results) == 1
+    assert result.task_results[0].worker_subloop_status == "succeeded"
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "direct_small_task"
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert len(team_tasks) == 1
+    assert team_tasks[0]["metadata"]["validation_scope"] == "parent"
+
+
+def test_compact_greenfield_dispatch_uses_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    project_id = create_project(conn, config, ProjectCreate("Greenfield Project", "Desc", str(config.root)))
+    package_root = config.root / "expense_splitter"
+    package_root.mkdir(parents=True, exist_ok=True)
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Build expense splitter from scratch",
+            goal=(
+                "Create the entire working Expense Splitter program from the client's description. "
+                "Implement a Python package named expense_splitter with a library API and CLI."
+            ),
+            owner_role="software_engineer",
+            owned_paths=["expense_splitter", "README.md"],
+            acceptance_criteria=[
+                "library API computes balances",
+                "settlements are rounded to cents",
+                "invalid inputs are rejected",
+                "CLI reads JSON and prints JSON",
+                "README documents usage",
+            ],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    worker = PromptEditingClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: worker,
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert len(team_tasks) == 1
+    assert team_tasks[0]["metadata"]["validation_scope"] == "parent"
+    assert team_tasks[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+
+
+def test_medium_single_package_upgrade_uses_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    project_id = create_project(conn, config, ProjectCreate("Todo Project", "Desc", str(config.root)))
+    package_root = config.root / "todo_app"
+    package_root.mkdir(parents=True, exist_ok=True)
+    (package_root / "core.py").write_text("def add_task():\n    pass\n", encoding="utf-8")
+    (package_root / "__main__.py").write_text("from .core import add_task\n", encoding="utf-8")
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Upgrade Todo CLI with due dates and priority filtering",
+            goal=(
+                "Substantially upgrade the existing Todo CLI without breaking current add/list/done behavior. "
+                "Add optional due dates and priorities, persist them in the JSON store, show them in list output, "
+                "sort open tasks by due date then priority then creation order, and add filters for --priority and --overdue."
+            ),
+            owner_role="software_engineer",
+            owned_paths=["todo_app"],
+            acceptance_criteria=[
+                "existing add/list/done behavior remains compatible",
+                "tasks can be created with optional --due YYYY-MM-DD and --priority low|medium|high",
+                "list output includes due date and priority when present",
+                "open tasks are sorted by due date, priority, then creation order",
+                "--priority filters listed tasks",
+                "--overdue filters open tasks due before the supplied date",
+                "legacy JSON task records without due_date or priority still load",
+            ],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    worker = PromptEditingClient(config.root)
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: worker,
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert len(team_tasks) == 1
+    assert team_tasks[0]["metadata"]["validation_scope"] == "parent"
+    assert team_tasks[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+
+
+def test_six_criterion_single_package_upgrade_uses_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    project_id = create_project(conn, config, ProjectCreate("Notes Search", "Desc", str(config.root)))
+    package_root = config.root / "notes_search"
+    package_root.mkdir(parents=True, exist_ok=True)
+    (package_root / "core.py").write_text("def search_notes():\n    pass\n", encoding="utf-8")
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Upgrade Notes Search with tags, snippets, and ranking",
+            goal=(
+                "Upgrade the existing notes search package. Preserve plain text search. "
+                "Add front-matter tag parsing, tag filters, case-insensitive ranking by title match before body match, "
+                "snippet generation around the first match, and a CLI --tag option that can be repeated."
+            ),
+            owner_role="software_engineer",
+            owned_paths=["notes_search"],
+            acceptance_criteria=[
+                "plain text search still returns matching notes",
+                "YAML-like front matter tags are parsed",
+                "tag filters restrict results",
+                "title matches rank before body matches",
+                "snippets include nearby match context",
+                "CLI accepts repeated --tag filters and emits JSON",
+            ],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+    assert len(list_worker_team_tasks(conn, teams[0]["id"])) == 1
+
+
+def test_create_single_package_engine_uses_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    project_id = create_project(conn, config, ProjectCreate("Rules Engine", "Desc", str(config.root)))
+    package_root = config.root / "workflow_rules"
+    package_root.mkdir(parents=True, exist_ok=True)
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Build Workflow Rules Engine",
+            goal=(
+                "Create a workflow rules engine inside the existing package. Rules are JSON objects with conditions "
+                "and actions. Support all/any condition groups, comparison operators, deterministic action ordering, "
+                "validation errors for malformed rules, and a CLI that evaluates rules against an event JSON file."
+            ),
+            owner_role="software_engineer",
+            owned_paths=["workflow_rules", "README.md"],
+            acceptance_criteria=[
+                "rules with all and any condition groups evaluate correctly",
+                "comparison operators are implemented",
+                "matching actions are returned sorted by priority then rule id",
+                "malformed rules raise clear validation errors",
+                "CLI reads rules and event JSON and prints matching actions",
+                "domain logic lives in workflow_rules/core.py and CLI code lives in workflow_rules/__main__.py",
+                "README documents rule shape and CLI usage",
+            ],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "direct_compact_task"
+    assert len(list_worker_team_tasks(conn, teams[0]["id"])) == 1
+
+
+def test_service_style_greenfield_does_not_use_single_worker_fast_path(conn, config):
+    _copy_worker_prompt(config)
+    project_id = create_project(conn, config, ProjectCreate("Plugin Registry", "Desc", str(config.root)))
+    package_root = config.root / "plugin_registry"
+    package_root.mkdir(parents=True, exist_ok=True)
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Build Plugin Registry Service",
+            goal=(
+                "Build a local plugin registry service package from the client's description. Implement package upload, "
+                "semantic version resolution, dependency compatibility checks, enable/disable state, audit log records, "
+                "import/export JSON persistence, and a CLI."
+            ),
+            owner_role="software_engineer",
+            owned_paths=["plugin_registry", "README.md"],
+            acceptance_criteria=[
+                "plugin manifests are validated and published by name and version",
+                "semantic version resolution chooses the newest compatible version",
+                "dependencies are checked against available plugin versions",
+                "plugins can be enabled and disabled with audit log entries",
+                "registry state can be exported and imported as JSON",
+                "CLI supports publish, resolve, enable, disable, and export",
+                "README documents manifest format and commands",
+            ],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    team_lead = DecompositionClient(
+        {
+            "internal_tasks": [
+                {
+                    "title": "Implement plugin registry service core",
+                    "goal": "Implement the service package behind the plugin registry benchmark.",
+                    "owned_paths": ["plugin_registry", "README.md"],
+                    "acceptance_criteria": ["plugin registry service is implemented"],
+                    "test_expectations": ["python -m pytest specs"],
+                    "assigned_role": "software_engineer",
+                    "estimated_reads": 2,
+                    "estimated_writes": 2,
+                    "split_reason": "Service-style benchmark remains on the model decomposition path.",
+                }
+            ]
+        }
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=lambda: PromptEditingClient(config.root),
+        team_lead_client_factory=lambda: team_lead,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+        enforce_tool_loop=False,
+    )
+
+    assert result.task_results[0].error is None
+    assert team_lead.requests
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert teams[0]["metadata"]["decomposition_source"] == "model"
+
+
 def test_superseded_worker_dependency_is_ready_for_replacement(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Refactor package")
     team_id = create_worker_team(conn, config, task_id=task_id)
@@ -145,6 +463,267 @@ def test_superseded_worker_dependency_is_ready_for_replacement(conn, config):
     ready = list_ready_worker_team_tasks(conn, team_id)
 
     assert [task["title"] for task in ready] == ["Replacement slice"]
+
+
+def test_replanned_repair_runs_before_downstream_superseded_dependency(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Refactor package")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    finished_id, superseded_id, downstream_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Finished slice",
+                goal="Already completed.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["finished"],
+            ),
+            WorkerTeamTaskSpec(
+                title="Superseded slice",
+                goal="Old work that needs repair.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["old behavior works"],
+                dependencies=["Finished slice"],
+            ),
+            WorkerTeamTaskSpec(
+                title="Downstream slice",
+                goal="Build on the repaired behavior.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["downstream behavior works"],
+                dependencies=["Superseded slice"],
+            ),
+        ],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=finished_id, status="succeeded")
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=superseded_id,
+        status="skipped",
+        blocker="superseded by team-lead replan",
+    )
+    append_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Repair slice",
+                goal="Repair the superseded work before downstream slices continue.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["old behavior works"],
+                dependencies=["Finished slice"],
+                metadata={"replanned": True, "replan_retry_internal_task_ids": [superseded_id]},
+            )
+        ],
+    )
+
+    ready = list_ready_worker_team_tasks(conn, team_id, limit=2)
+
+    assert [task["title"] for task in ready] == ["Repair slice"]
+    assert downstream_id not in {task["id"] for task in ready}
+
+
+def test_ready_worker_team_tasks_prioritize_parent_validation_after_passing_parent_test_evidence(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Build feature")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    implementation = WorkerTeamTaskSpec(
+        title="Implementation slice",
+        goal="Implement enough of the feature to satisfy parent specs.",
+        owned_paths=["pkg"],
+        acceptance_criteria=["parent behavior works"],
+        test_expectations=["pytest specs"],
+        metadata={"validation_scope": "deferred_parent"},
+    )
+    docs = WorkerTeamTaskSpec(
+        title="Docs follow-up",
+        goal="Document the completed behavior.",
+        owned_paths=["README.md"],
+        acceptance_criteria=["docs are updated"],
+        metadata={"validation_scope": "deferred_parent"},
+    )
+    parent_validation = WorkerTeamTaskSpec(
+        title="Run Parent Acceptance Validation",
+        goal="Run the parent acceptance tests.",
+        owned_paths=["pkg"],
+        acceptance_criteria=["parent tests pass"],
+        test_expectations=["pytest specs"],
+        dependencies=["Docs follow-up"],
+        metadata={"validation_scope": "parent", "verification_only": True},
+    )
+    first_id, _, validation_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[implementation, docs, parent_validation],
+    )
+    result_ref = write_artifact(
+        conn,
+        config,
+        "worker_result",
+        {
+            "changed_files": ["pkg/module.py"],
+            "test_status": "passed",
+            "tests_run": ["pytest specs"],
+            "acceptance_criteria_coverage": ["parent behavior works"],
+        },
+        created_by="test",
+        project_id=get_task(conn, task_id)["project_id"],
+        task_id=task_id,
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=first_id,
+        status="succeeded",
+        result_ref=result_ref,
+    )
+
+    ready = list_ready_worker_team_tasks(conn, team_id, config=config)
+
+    assert ready[0]["id"] == validation_id
+
+
+def test_ready_worker_team_tasks_do_not_prioritize_parent_validation_with_incomplete_acceptance_coverage(conn, config):
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Build feature",
+        acceptance_criteria=["code works", "docs are updated"],
+    )
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    first_id, second_id, validation_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Implementation slice",
+                goal="Implement code.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["code works"],
+                test_expectations=["pytest specs"],
+                metadata={"validation_scope": "deferred_parent"},
+            ),
+            WorkerTeamTaskSpec(
+                title="Docs follow-up",
+                goal="Document the feature.",
+                owned_paths=["README.md"],
+                acceptance_criteria=["docs are updated"],
+                metadata={"validation_scope": "deferred_parent"},
+            ),
+            WorkerTeamTaskSpec(
+                title="Run Parent Acceptance Validation",
+                goal="Run the parent acceptance tests.",
+                owned_paths=["pkg", "README.md"],
+                acceptance_criteria=["parent tests pass"],
+                test_expectations=["pytest specs"],
+                dependencies=["Docs follow-up"],
+                metadata={"validation_scope": "parent", "verification_only": True},
+            ),
+        ],
+    )
+    result_ref = write_artifact(
+        conn,
+        config,
+        "worker_result",
+        {
+            "changed_files": ["pkg/module.py"],
+            "test_status": "passed",
+            "tests_run": ["pytest specs"],
+            "acceptance_criteria_coverage": ["code works"],
+        },
+        created_by="test",
+        project_id=get_task(conn, task_id)["project_id"],
+        task_id=task_id,
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=first_id, status="succeeded", result_ref=result_ref)
+
+    ready = list_ready_worker_team_tasks(conn, team_id, config=config)
+
+    assert [task["id"] for task in ready] == [second_id]
+    assert validation_id not in [task["id"] for task in ready]
+
+
+def test_passing_parent_validation_supersedes_pending_team_slices(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Build feature")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    impl, docs, validation = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Implementation slice",
+                goal="Implement the feature.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["feature works"],
+                metadata={"validation_scope": "deferred_parent"},
+            ),
+            WorkerTeamTaskSpec(
+                title="Docs follow-up",
+                goal="Document the feature.",
+                owned_paths=["README.md"],
+                acceptance_criteria=["docs are updated"],
+                metadata={"validation_scope": "deferred_parent"},
+            ),
+            WorkerTeamTaskSpec(
+                title="Run Parent Acceptance Validation",
+                goal="Validate parent acceptance.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["parent tests pass"],
+                metadata={"validation_scope": "parent", "verification_only": True},
+            ),
+        ],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=impl, status="succeeded")
+    result_ref = write_artifact(
+        conn,
+        config,
+        "worker_result",
+        {"changed_files": [], "test_status": "passed", "tests_run": ["pytest specs"]},
+        created_by="test",
+        project_id=get_task(conn, task_id)["project_id"],
+        task_id=task_id,
+    )
+
+    record_worker_team_slice_result(
+        conn,
+        config,
+        task_id=task_id,
+        worker_team_id=team_id,
+        worker_team_task_id=validation,
+        result=WorkerSubloopRunResult(
+            worker_subloop_id=None,
+            status="succeeded",
+            review_ids=[],
+            attempt_results=[
+                WorkerSubloopAttemptExecutionResult(
+                    worker_subloop_id="subloop-1",
+                    worker_attempt_id="attempt-1",
+                    attempt_status="succeeded",
+                    worker_execution=WorkerExecutionResult(
+                        worker_run_id="run-1",
+                        result_ref=result_ref,
+                        model_invocation_ids=[],
+                        changed_files=[],
+                        out_of_scope_changes=[],
+                        failures=[],
+                        exit_code=0,
+                        model="fake-worker",
+                    ),
+                )
+            ],
+        ),
+        actor="team_lead",
+    )
+
+    team_tasks = list_worker_team_tasks(conn, team_id)
+    assert [task["status"] for task in team_tasks] == ["succeeded", "skipped", "succeeded"]
+    assert team_tasks[1]["blocker"] == "superseded by passing parent validation"
+    assert list_worker_teams(conn, task_id=task_id)[0]["status"] == "succeeded"
 
 
 class PromptToolRequestClient:
@@ -367,6 +946,16 @@ class DecompositionClient:
         return ModelResponse(content=content, exit_code=0, model="fake-team-lead")
 
 
+class NoCallTeamLeadClient:
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        raise AssertionError("small bugfix fast path should not call team-lead decomposition")
+
+
+class NoCallWorkerClient:
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        raise AssertionError("direct validation should not call the worker model")
+
+
 class QueuedDecompositionClient:
     def __init__(self, contents: list[dict | str]) -> None:
         self.contents = list(contents)
@@ -488,7 +1077,7 @@ def test_verification_continuation_requires_prior_edit_and_verification_failure(
         {"metadata": {"verification_only": True}, "blocker": "verification evidence is incomplete"},
         ["docs/contract.md"],
         [],
-    ) is True
+    ) is False
 
 
 def test_prior_changed_files_follow_continuation_lineage(conn, config):
@@ -767,6 +1356,146 @@ def test_dispatch_parallel_workers_runs_child_retry_subloop(conn, config):
     assert sprint_run["task_results"][0]["review_ids"] == result.task_results[0].review_ids
 
 
+def test_dispatch_parallel_workers_runs_parent_validation_without_worker_model(conn, config):
+    _copy_worker_prompt(config)
+    (config.root / "pkg").mkdir(parents=True, exist_ok=True)
+    (config.root / "pkg" / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    specs = config.root / "specs"
+    specs.mkdir(parents=True, exist_ok=True)
+    (specs / "test_parent_validation.py").write_text(
+        "from pkg.module import VALUE\n\n"
+        "def test_value():\n"
+        "    assert VALUE == 1\n",
+        encoding="utf-8",
+    )
+    project_id = create_project(conn, config, ProjectCreate("Validation Project", "Desc", str(config.root)))
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Validate parent behavior",
+            goal="Run parent validation after implementation slices.",
+            owner_role="platform",
+            owned_paths=["pkg", "specs"],
+            acceptance_criteria=["parent behavior works"],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Parent validation",
+                goal="Run the parent validation suite.",
+                owned_paths=["pkg", "specs"],
+                acceptance_criteria=["parent behavior works"],
+                test_expectations=["python -m pytest specs"],
+                metadata={"validation_scope": "parent", "verification_only": True, "estimated_writes": 0},
+            )
+        ],
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=NoCallWorkerClient,
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+    )
+
+    assert result.task_results[0].error is None
+    assert result.task_results[0].worker_subloop_status == "succeeded"
+    assert result.task_results[0].model_invocation_ids == []
+    run = get_worker_run(conn, result.task_results[0].worker_run_id)
+    assert len(run["tool_request_ids"]) == 1
+    artifact = conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (run["result_ref"],)).fetchone()
+    assert artifact is not None
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["test_status"] == "passed"
+    assert payload["tests_run"] == ["python -m pytest specs"]
+    assert payload["changed_files"] == []
+    assert get_task(conn, task_id)["status"] == "needs_review"
+
+
+def test_direct_parent_validation_runs_in_project_repo_path(conn, config):
+    _copy_worker_prompt(config)
+    repo = config.root / "nested_repo"
+    (repo / "pkg").mkdir(parents=True, exist_ok=True)
+    (repo / "pkg" / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    specs = repo / "specs"
+    specs.mkdir(parents=True, exist_ok=True)
+    (specs / "test_parent_validation.py").write_text(
+        "from pkg.module import VALUE\n\n"
+        "def test_value():\n"
+        "    assert VALUE == 1\n",
+        encoding="utf-8",
+    )
+    (repo / "pytest.ini").write_text("[pytest]\npythonpath = .\n", encoding="utf-8")
+    project_id = create_project(conn, config, ProjectCreate("Nested Validation Project", "Desc", str(repo)))
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Validate nested repo behavior",
+            goal="Run parent validation inside the project repo path.",
+            owner_role="platform",
+            owned_paths=["pkg", "specs"],
+            acceptance_criteria=["parent behavior works"],
+            test_expectations=["python -m pytest specs"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Parent validation",
+                goal="Run the parent validation suite.",
+                owned_paths=["pkg", "specs"],
+                acceptance_criteria=["parent behavior works"],
+                test_expectations=["python -m pytest specs"],
+                metadata={"validation_scope": "parent", "verification_only": True, "estimated_writes": 0},
+            )
+        ],
+    )
+
+    result = dispatch_parallel_workers(
+        conn,
+        config,
+        client_factory=NoCallWorkerClient,
+        team_lead_client_factory=NoCallTeamLeadClient,
+        task_ids=[task_id],
+        max_workers=1,
+        isolate_worktrees=False,
+    )
+
+    assert result.task_results[0].error is None
+    assert result.task_results[0].worker_subloop_status == "succeeded"
+    run = get_worker_run(conn, result.task_results[0].worker_run_id)
+    artifact = conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (run["result_ref"],)).fetchone()
+    assert artifact is not None
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["test_status"] == "passed"
+    assert get_task(conn, task_id)["status"] == "needs_review"
+
+
 def test_dispatch_parallel_workers_runs_one_worker_team_slice_per_tick(conn, config):
     _copy_worker_prompt(config)
     task_id = _ready_task(
@@ -1023,6 +1752,52 @@ def test_worker_team_parent_review_recommends_continue_some_for_read_only_stall(
     assert "continue the same slices" in review["reason"]
 
 
+def test_worker_team_parent_review_replans_failed_parent_validation_tests(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Build feature")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    implementation_id, validation_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Implementation slice",
+                goal="Implement the feature.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["feature works"],
+                metadata={"validation_scope": "deferred_parent"},
+            ),
+            WorkerTeamTaskSpec(
+                title="Run Parent Acceptance Validation",
+                goal="Run parent specs.",
+                owned_paths=["pkg"],
+                acceptance_criteria=["parent specs pass"],
+                dependencies=["Implementation slice"],
+                metadata={"validation_scope": "parent", "verification_only": True},
+            ),
+        ],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=implementation_id, status="succeeded")
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=validation_id,
+        status="failed",
+        blocker=(
+            "tool request failed (command_failed): stdout=specs/spec_feature.py FF [100%]\n"
+            "E AssertionError: expected repaired behavior\n"
+            "FAILED specs/spec_feature.py::test_feature"
+        ),
+    )
+    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
+
+    review = create_worker_team_parent_review(conn, config, worker_team_id=team_id)
+
+    assert review["recommended_action"] == "retry_some"
+    assert review["retry_internal_task_ids"] == [validation_id]
+    assert review["retry_policies"][validation_id]["mode"] == "implementation_repair"
+
+
 def test_worker_team_parent_review_recommends_retry_all_when_every_slice_stalls(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Task one")
     team_id = create_worker_team(conn, config, task_id=task_id)
@@ -1242,6 +2017,64 @@ def test_implementation_repair_overrides_verification_continuation_heuristic(con
     )
     assert reused == [repair_task_id]
     assert len(list_worker_team_tasks(conn, team_id)) == 2
+
+
+def test_continue_some_reuses_existing_continuation_task(conn, config):
+    task_id = _ready_task(conn, config, "pkg", "Retry continued documentation")
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    task_ids = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec(
+                title="Document CLI contract",
+                goal="Document the CLI contract.",
+                owned_paths=["README.md"],
+                acceptance_criteria=["README documents the CLI contract"],
+                metadata={"estimated_writes": 1},
+            ),
+        ],
+    )
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=task_ids[0],
+        status="failed",
+        blocker="documentation still needs review evidence",
+    )
+    first_continuation_ids = _continue_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        retry_internal_task_ids=task_ids,
+        review={"reason": "continue documentation repair"},
+        actor="team_lead",
+    )
+    continuation_id = first_continuation_ids[0]
+    complete_worker_team_task(
+        conn,
+        config,
+        worker_team_task_id=continuation_id,
+        status="failed",
+        blocker="documentation still needs review evidence",
+    )
+
+    reused_ids = _continue_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        retry_internal_task_ids=[continuation_id],
+        review={"reason": "continue documentation repair again"},
+        actor="team_lead",
+    )
+
+    tasks = list_worker_team_tasks(conn, team_id)
+    assert reused_ids == [continuation_id]
+    assert len(tasks) == 2
+    assert tasks[1]["status"] == "pending"
+    assert tasks[1]["worker_subloop_id"] is None
+    assert not any("continuation continuation" in task["title"] for task in tasks)
     assert list_worker_team_tasks(conn, team_id)[1]["status"] == "pending"
 
 
@@ -1871,7 +2704,13 @@ def test_dispatch_parallel_workers_fails_when_team_decomposition_is_invalid(conn
     assert result.task_results[0].worker_run_id is None
     assert result.task_results[0].error is not None
     assert "team lead decomposition failed validation" in result.task_results[0].error
+    assert get_task(conn, task_id)["status"] == "blocked"
     assert list_worker_teams(conn, task_id=task_id) == []
+    assert any(
+        event["event_type"] == "task.blocked_by_decomposition_validation"
+        and event["target_id"] == task_id
+        for event in list_events(conn, limit=20)
+    )
 
 
 def test_team_decomposition_rejects_file_location_only_worker_tasks(conn, config):
@@ -1909,6 +2748,58 @@ def test_team_decomposition_rejects_file_location_only_worker_tasks(conn, config
     assert error is not None
     assert "file-location-only" in error
     assert "task intent metadata" in error
+
+
+def test_team_decomposition_allows_discovery_only_slice_for_analysis_parent(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Analysis Dispatch Project", "Desc", str(config.root)))
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Run README/MVP Gap Audit",
+            goal=(
+                "Audit the current implementation as an analysis-only worker result. "
+                "Do not modify repository files. Submit an analysis_report/no_change_decision."
+            ),
+            owner_role="platform",
+            owned_paths=["."],
+            acceptance_criteria=["analysis result references concrete files"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps({
+            "internal_tasks": [
+                {
+                    "title": "Audit current implementation",
+                    "goal": "Read docs and code and submit an analysis report.",
+                    "owned_paths": ["."],
+                    "acceptance_criteria": ["report lists satisfied and missing requirements"],
+                    "test_expectations": ["npm test"],
+                    "task_kind": "audit",
+                    "deliverable_types": ["analysis_report", "no_change_decision"],
+                    "estimated_reads": 4,
+                    "estimated_writes": 0,
+                    "requires_code_change": False,
+                    "requires_discovery": True,
+                    "scope_kind": "analysis_slice",
+                }
+            ]
+        }),
+        parent_task=task,
+        max_internal_tasks=4,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert specs[0].metadata["task_intent"]["audit_or_report"] is True
+    assert specs[0].metadata["task_intent"]["requires_implementation"] is False
 
 
 def test_dispatch_parallel_workers_rejects_oversized_team_decomposition_slice(conn, config):
@@ -2014,7 +2905,318 @@ def test_dispatch_parallel_workers_retries_discovery_only_slice_for_refactor_par
     assert [task["title"] for task in team_tasks] == ["Extract parser wiring"]
 
 
-def test_dispatch_parallel_workers_fails_when_team_decomposition_has_forward_dependency(conn, config):
+def test_team_decomposition_allows_dependent_read_only_validation_slice(conn, config):
+    task_id = _ready_task(
+        conn,
+        config,
+        "pkg",
+        "Refactor package",
+        acceptance_criteria=["extract parser wiring into a focused module"],
+    )
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Extract parser wiring",
+                        "goal": "Inspect the parser wiring, decide the extraction, and implement it or report a blocker.",
+                        "owned_paths": ["pkg"],
+                        "acceptance_criteria": ["extract parser wiring into a focused module"],
+                        "test_expectations": [regression_coverage_command_text()],
+                        "estimated_reads": 4,
+                        "estimated_writes": 1,
+                    },
+                    {
+                        "title": "Run final specs validation",
+                        "goal": "Validate the implementation against the parent acceptance criteria.",
+                        "owned_paths": ["pkg"],
+                        "acceptance_criteria": ["full specs pass"],
+                        "test_expectations": [regression_coverage_command_text()],
+                        "dependencies": ["Extract parser wiring"],
+                        "estimated_reads": 2,
+                        "estimated_writes": 0,
+                    },
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=4,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert [spec.title for spec in specs] == ["Extract parser wiring", "Run final specs validation"]
+
+
+def test_team_decomposition_moves_regression_specs_after_implementation(conn, config):
+    _copy_worker_prompt(config)
+    (config.root / "invoice_math").mkdir(parents=True, exist_ok=True)
+    (config.root / "specs").mkdir(parents=True, exist_ok=True)
+    project = conn.execute("SELECT id FROM projects LIMIT 1").fetchone()
+    project_id = (
+        project["id"]
+        if project is not None
+        else create_project(conn, config, ProjectCreate("Dispatch Project", "Desc", str(config.root)))
+    )
+    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
+    scan_codebase_map(conn, config, map_id)
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Fix invoice discount bug",
+            goal="Fix invoice discount behavior.",
+            owner_role="platform",
+            owned_paths=["invoice_math", "specs"],
+            acceptance_criteria=["percentage discounts use percent-of-subtotal math"],
+        ),
+    )
+    assemble_task_context(conn, config, task_id)
+    transition_task(conn, config, task_id=task_id, new_status="ready")
+    conn.commit()
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Add Discount Regression Specs",
+                        "goal": "Add or update focused pytest coverage for invoice discount behavior.",
+                        "owned_paths": ["specs"],
+                        "acceptance_criteria": ["percentage discount tests assert percent-of-subtotal math"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "estimated_reads": 4,
+                        "estimated_writes": 1,
+                        "split_reason": "This slice is limited to regression coverage.",
+                    },
+                    {
+                        "title": "Fix Discount Calculation",
+                        "goal": "Update the invoice math implementation so percentage discounts subtract subtotal multiplied by percentage.",
+                        "owned_paths": ["invoice_math"],
+                        "acceptance_criteria": ["percentage discounts use percent-of-subtotal math"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "dependencies": ["Add Discount Regression Specs"],
+                        "estimated_reads": 5,
+                        "estimated_writes": 2,
+                    },
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=4,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert [spec.title for spec in specs] == ["Fix Discount Calculation", "Add Discount Regression Specs"]
+    assert specs[1].dependencies == ["Fix Discount Calculation"]
+    assert specs[1].metadata["order_normalized"] is True
+
+
+def test_team_decomposition_moves_foundational_model_slice_before_consumers(conn, config):
+    task_id = _ready_task(
+        conn,
+        config,
+        "todo_app",
+        "Upgrade Todo CLI",
+        acceptance_criteria=["due dates and priorities are supported"],
+    )
+    conn.execute("UPDATE tasks SET test_expectations = ? WHERE id = ?", (json.dumps(["python -m pytest specs"]), task_id))
+    conn.commit()
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Add CLI Inputs For Due Date And Priority",
+                        "goal": "Update add command flags for due and priority metadata.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["CLI accepts metadata flags"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "estimated_reads": 4,
+                        "estimated_writes": 2,
+                    },
+                    {
+                        "title": "Display And Sort Open Tasks",
+                        "goal": "Render due dates and priority while sorting open tasks.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["list output is sorted"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "estimated_reads": 4,
+                        "estimated_writes": 2,
+                    },
+                    {
+                        "title": "Extend Task Model And Storage Compatibility",
+                        "goal": "Extend the task model and JSON storage schema for due dates and priorities.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["task metadata is persisted"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "dependencies": ["Add CLI Inputs For Due Date And Priority", "Display And Sort Open Tasks"],
+                        "estimated_reads": 4,
+                        "estimated_writes": 2,
+                    },
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=5,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert [spec.title for spec in specs] == [
+        "Extend Task Model And Storage Compatibility",
+        "Add CLI Inputs For Due Date And Priority",
+        "Display And Sort Open Tasks",
+        "Run Parent Acceptance Validation",
+    ]
+    assert specs[0].dependencies == []
+    assert specs[1].dependencies == ["Extend Task Model And Storage Compatibility"]
+    assert specs[2].dependencies == ["Extend Task Model And Storage Compatibility"]
+    assert [spec.metadata["validation_scope"] for spec in specs] == [
+        "deferred_parent",
+        "deferred_parent",
+        "deferred_parent",
+        "parent",
+    ]
+    assert specs[3].title == "Run Parent Acceptance Validation"
+    assert specs[3].dependencies == [
+        "Extend Task Model And Storage Compatibility",
+        "Add CLI Inputs For Due Date And Priority",
+        "Display And Sort Open Tasks",
+    ]
+
+
+def test_team_decomposition_reserves_parent_validation_when_model_fills_task_cap(conn, config):
+    task_id = _ready_task(
+        conn,
+        config,
+        "todo_app",
+        "Upgrade Todo CLI",
+        acceptance_criteria=["metadata works", "filters work"],
+    )
+    conn.execute("UPDATE tasks SET test_expectations = ? WHERE id = ?", (json.dumps(["python -m pytest specs"]), task_id))
+    conn.commit()
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": f"Implementation Slice {index}",
+                        "goal": "Implement part of the requested behavior.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["part works"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "estimated_reads": 3,
+                        "estimated_writes": 2,
+                    }
+                    for index in range(1, 5)
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=4,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert len(specs) == 4
+    assert specs[-1].title == "Run Parent Acceptance Validation"
+    assert specs[-1].metadata["validation_scope"] == "parent"
+    assert specs[-1].dependencies == ["Implementation Slice 1", "Implementation Slice 2", "Implementation Slice 3"]
+
+
+def test_team_decomposition_stamps_model_authored_parent_validation_scope(conn, config):
+    task_id = _ready_task(conn, config, "todo_app", "Upgrade Todo CLI")
+    conn.execute("UPDATE tasks SET test_expectations = ? WHERE id = ?", (json.dumps(["python -m pytest specs"]), task_id))
+    conn.commit()
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Implement Todo Upgrade",
+                        "goal": "Implement todo app changes.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["behavior works"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "estimated_reads": 4,
+                        "estimated_writes": 2,
+                    },
+                    {
+                        "title": "Validate Todo CLI Upgrade",
+                        "goal": "Run the parent task acceptance validation.",
+                        "owned_paths": ["todo_app"],
+                        "acceptance_criteria": ["parent tests pass"],
+                        "test_expectations": ["python -m pytest specs"],
+                        "dependencies": ["Implement Todo Upgrade"],
+                        "estimated_reads": 2,
+                        "estimated_writes": 0,
+                        "task_kind": "validation",
+                    },
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=5,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert specs[1].metadata["validation_scope"] == "parent"
+
+
+def test_team_decomposition_drops_forbidden_inline_eval_test_expectations(conn, config):
+    task_id = _ready_task(
+        conn,
+        config,
+        "expense_splitter",
+        "Create expense splitter",
+        acceptance_criteria=["package imports"],
+    )
+    conn.execute("UPDATE tasks SET test_expectations = ? WHERE id = ?", (json.dumps(["python -m pytest specs"]), task_id))
+    conn.commit()
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Create Library API Foundation",
+                        "goal": "Create the package foundation and public imports.",
+                        "owned_paths": ["expense_splitter"],
+                        "acceptance_criteria": ["package imports"],
+                        "test_expectations": [
+                            'python -c "import expense_splitter"',
+                            "python - <<'PY'\nimport expense_splitter\nprint(expense_splitter.__all__)\nPY",
+                        ],
+                        "estimated_reads": 2,
+                        "estimated_writes": 2,
+                    }
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=5,
+    )
+
+    assert error is None
+    assert specs is not None
+    assert specs[0].test_expectations == []
+
+
+def test_dispatch_parallel_workers_orders_forward_team_decomposition_dependency(conn, config):
     _copy_worker_prompt(config)
     task_id = _ready_task(
         conn,
@@ -2054,10 +3256,12 @@ def test_dispatch_parallel_workers_fails_when_team_decomposition_has_forward_dep
         enforce_tool_loop=False,
     )
 
-    assert result.task_results[0].worker_run_id is None
-    assert result.task_results[0].error is not None
-    assert "dependency must reference a prior internal task title" in result.task_results[0].error
-    assert list_worker_teams(conn, task_id=task_id) == []
+    assert result.task_results[0].error is None
+    teams = list_worker_teams(conn, task_id=task_id)
+    assert len(teams) == 1
+    team_tasks = list_worker_team_tasks(conn, teams[0]["id"])
+    assert [task["title"] for task in team_tasks] == ["Second slice", "First slice"]
+    assert team_tasks[0]["status"] == "succeeded"
 
 
 def test_dispatch_parallel_workers_consolidates_blocked_team_task_before_escalation(conn, config):

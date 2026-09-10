@@ -68,7 +68,7 @@ for full task, review, trace, and artifact details.
 
 The tick and run endpoints accept the same public execution controls as the server CLI:
 `project_id`, `actor`, `dispatch_workers`, `execute_planning_models`,
-`model_sandbox`, `model_timeout_seconds`, `no_worktree_isolation`, `max_workers`,
+`model_sandbox`, `model`, `model_timeout_seconds`, `no_worktree_isolation`, `max_workers`,
 `max_tool_rounds`, `allow_direct_edits`, `async_worker_dispatch`, and
 `background_async_worker_dispatch`. The run endpoint also accepts `interval_seconds`,
 `max_ticks`, and `sync_worker_dispatch`; `max_ticks` is required for direct

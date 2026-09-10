@@ -69,6 +69,33 @@ def test_node_test_command_with_repository_prefix_is_allowlistable():
     assert command_policy_denial_reason(command) is None
 
 
+def test_direct_node_test_command_is_allowlistable():
+    command = ["node", "--test", "tests/mobile/agenda.test.js", "tests/team-a/store.test.js"]
+
+    assert command_policy_denial_reason(command) is None
+
+
+def test_package_gate_command_is_builtin_validation(conn, config, monkeypatch):
+    calls: list[tuple[list[str], object]] = []
+
+    def fake_run(command, workdir, timeout, env=None):
+        calls.append((command, workdir))
+        return ToolExecutionResult(0, "ok", "", "command completed", None, 1)
+
+    monkeypatch.setattr(test_command_adapter, "run_command", fake_run)
+    request_id = create_tool_request(
+        conn,
+        config,
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "run", "gate:platform"]}, "."),
+    )
+
+    result = run_tool_request(conn, config, request_id)
+
+    assert result.exit_code == 0
+    assert calls == [(["npm", "run", "gate:platform"], config.root)]
+    assert list_test_command_allowlist_requests(conn, status="requested") == []
+
+
 def test_node_test_command_with_parent_prefix_remains_denied():
     command = ["npm", "--prefix", "../other-repo", "test"]
 
@@ -174,7 +201,7 @@ def test_test_command_allowlist_denial_is_permission_error(conn, config):
     request_id = create_tool_request(
         conn,
         config,
-        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, "."),
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "start"]}, "."),
     )
 
     result = run_tool_request(conn, config, request_id)
@@ -189,7 +216,7 @@ def test_test_command_allowlist_denial_is_permission_error(conn, config):
     assert json.loads(failed_event["metadata"])["policy_outcome"]["kind"] == "needs_operator"
     requests = list_test_command_allowlist_requests(conn, status="requested")
     assert len(requests) == 1
-    assert requests[0]["command"] == ["npm", "test"]
+    assert requests[0]["command"] == ["npm", "start"]
     allowlist_event = next(
         event for event in list_events(conn, limit=20) if event["event_type"] == "test_command_allowlist.requested"
     )
@@ -348,7 +375,7 @@ def test_approved_test_command_allowlist_request_allows_command(conn, config, mo
     request_id = create_tool_request(
         conn,
         config,
-        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=task_id),
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "start"]}, ".", task_id=task_id),
     )
     denied = run_tool_request(conn, config, request_id)
     allowlist_request_id = list_test_command_allowlist_requests(conn, status="requested")[0]["id"]
@@ -358,7 +385,7 @@ def test_approved_test_command_allowlist_request_allows_command(conn, config, mo
 
     assert denied.error_class == "permission_denied"
     assert allowed.exit_code == 0
-    assert calls[0][0] == ["npm", "test"]
+    assert calls[0][0] == ["npm", "start"]
     approved_event = next(event for event in list_events(conn, limit=20) if event["event_type"] == "test_command_allowlist.approved")
     assert json.loads(approved_event["metadata"])["policy_outcome"]["kind"] == "accept"
 
@@ -380,17 +407,17 @@ def test_approved_test_command_allowlist_request_is_repo_scoped(conn, config, mo
     first_request_id = create_tool_request(
         conn,
         config,
-        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=first_task_id),
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "start"]}, ".", task_id=first_task_id),
     )
     same_repo_request_id = create_tool_request(
         conn,
         config,
-        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=second_task_id),
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "start"]}, ".", task_id=second_task_id),
     )
     other_repo_request_id = create_tool_request(
         conn,
         config,
-        ToolRequestCreate("tester", "test_command", {"command": ["npm", "test"]}, ".", task_id=other_task_id),
+        ToolRequestCreate("tester", "test_command", {"command": ["npm", "start"]}, ".", task_id=other_task_id),
     )
 
     denied = run_tool_request(conn, config, first_request_id)
@@ -401,7 +428,7 @@ def test_approved_test_command_allowlist_request_is_repo_scoped(conn, config, mo
     assert denied.error_class == "permission_denied"
     assert same_repo.exit_code == 0
     assert other_repo.error_class == "permission_denied"
-    assert calls == [["npm", "test"]]
+    assert calls == [["npm", "start"]]
 
 
 def test_execute_tool_async_uses_test_command_allowlist(conn, config, monkeypatch):

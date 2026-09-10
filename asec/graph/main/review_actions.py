@@ -4,8 +4,12 @@ from asec.storage.types import DatabaseConnection
 
 from typing import Any
 
+import json
+import shlex
 import sqlite3
+from pathlib import Path
 
+from asec.control.tasks import get_task
 from asec.control.storage.repositories.tasks import get_task_sprint_id
 from asec.graph.main.action_helpers import skipped_action
 from asec.graph.main.results import MainTickActionResult
@@ -22,13 +26,18 @@ from asec.review.quality_benchmarks import (
     regression_coverage_command_text,
     requires_regression_coverage_benchmark,
 )
+from asec.review.post_review_recommendations import ensure_post_review_recommendations
 from asec.runtime.config import Config
+from asec.tools.models import ToolRequestCreate
+from asec.tools.tool_requests import create_tool_request
+from asec.tools.tool_runner import run_tool_request
 from asec.worker.storage.repositories.workers import list_worker_runs_for_main_review
 from asec.worker.models import WorkerReviewCreate
 from asec.worker.team_results import WORKER_TEAM_PARENT_REVIEW_SCHEMA_VERSION
 from asec.worker.worker_subloops import list_worker_attempts
 from asec.worker.worker_teams import (
     apply_worker_team_parent_review,
+    complete_worker_team,
     create_worker_team_parent_review,
     ensure_parent_task_needs_review_after_team_acceptance,
     list_worker_teams,
@@ -191,16 +200,19 @@ def review_completed_worker_teams(
     team_lead_client_factory: Any = None,
 ) -> list[MainTickActionResult]:
     actions: list[MainTickActionResult] = []
+    actions.extend(_finalize_accepted_reopened_worker_teams(conn, config, project_id=project_id, actor=actor))
+    actions.extend(_reconcile_pending_replan_worker_teams(conn, config, project_id=project_id, actor=actor))
     for status in ["succeeded", "blocked", "failed"]:
         for team in list_worker_teams(conn, project_id=project_id, status=status):
             try:
                 if _parent_team_review_acceptance_already_applied(team):
-                    ensure_parent_task_needs_review_after_team_acceptance(
-                        conn,
-                        config,
-                        task_id=str(team["task_id"]),
-                        actor=actor,
-                    )
+                    if team["status"] == "succeeded":
+                        ensure_parent_task_needs_review_after_team_acceptance(
+                            conn,
+                            config,
+                            task_id=str(team["task_id"]),
+                            actor=actor,
+                        )
                     actions.append(
                         MainTickActionResult(
                             action_type="worker_team_review.skip",
@@ -209,6 +221,17 @@ def review_completed_worker_teams(
                             status="done",
                             summary="skipped already-applied parent-task acceptance review",
                             metadata={"decision": "accept", "task_id": team["task_id"]},
+                        )
+                    )
+                    review = team["metadata"]["last_parent_review_decision"]["review"]
+                    actions.append(
+                        _post_review_recommendations_action(
+                            conn,
+                            config,
+                            worker_team_id=team["id"],
+                            review=review,
+                            validation=None,
+                            actor=actor,
                         )
                     )
                     continue
@@ -259,6 +282,90 @@ def review_completed_worker_teams(
                         )
                     )
                     continue
+                if review["recommended_action"] in {"retry_some", "retry_all"}:
+                    validation = _try_reconcile_parent_validation(
+                        conn,
+                        config,
+                        review=review,
+                        actor=actor,
+                    )
+                    if validation["attempted"]:
+                        actions.append(
+                            MainTickActionResult(
+                                action_type="parent_validation.reconcile",
+                                target_type="task",
+                                target_id=str(review["task_id"]),
+                                status="done" if validation["passed"] else "blocked",
+                                summary=validation["summary"],
+                                metadata=validation,
+                            )
+                        )
+                    if validation["passed"]:
+                        applied_review = apply_worker_team_parent_review(
+                            conn,
+                            config,
+                            worker_team_id=team["id"],
+                            decision="accept",
+                            actor=actor,
+                        )
+                        actions.append(
+                            MainTickActionResult(
+                                action_type="worker_team_review.apply",
+                                target_type="worker_team",
+                                target_id=team["id"],
+                                status="done",
+                                summary="accepted parent task after declared validation passed",
+                                metadata=_worker_team_review_metadata(
+                                    applied_review,
+                                    decision="accept",
+                                    validation=validation,
+                                ),
+                            )
+                        )
+                        actions.append(
+                            _post_review_recommendations_action(
+                                conn,
+                                config,
+                                worker_team_id=team["id"],
+                                review=applied_review,
+                                validation=validation,
+                                actor=actor,
+                            )
+                        )
+                        continue
+                    if _validation_blocked_by_policy(validation):
+                        actions.append(
+                            MainTickActionResult(
+                                action_type="worker_team_review.apply",
+                                target_type="worker_team",
+                                target_id=team["id"],
+                                status="blocked",
+                                summary="blocked parent-task retry because validation needs tool-policy approval",
+                                metadata=_worker_team_review_metadata(
+                                    review,
+                                    decision="blocked_validation_policy",
+                                    validation=validation,
+                                ),
+                            )
+                        )
+                        continue
+                    if _retry_loop_limit_reached(team, review):
+                        actions.append(
+                            MainTickActionResult(
+                                action_type="worker_team_review.apply",
+                                target_type="worker_team",
+                                target_id=team["id"],
+                                status="blocked",
+                                summary="blocked repeated parent-task retry with the same stale blocker signature",
+                                metadata=_worker_team_review_metadata(
+                                    review,
+                                    decision="blocked_stale_retry_loop",
+                                    validation=validation,
+                                    retry_signature=_retry_signature(review),
+                                ),
+                            )
+                        )
+                        continue
                 applied_review = apply_worker_team_parent_review(
                     conn,
                     config,
@@ -276,8 +383,148 @@ def review_completed_worker_teams(
                         metadata=_worker_team_review_metadata(applied_review, decision=review["recommended_action"]),
                     )
                 )
+                if str(review["recommended_action"]) == "accept":
+                    actions.append(
+                        _post_review_recommendations_action(
+                            conn,
+                            config,
+                            worker_team_id=team["id"],
+                            review=applied_review,
+                            validation=None,
+                            actor=actor,
+                        )
+                    )
             except Exception as exc:
                 actions.append(skipped_action("worker_team_review.create", "worker_team", team["id"], exc))
+    return actions
+
+
+def _finalize_accepted_reopened_worker_teams(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    project_id: str | None,
+    actor: str,
+) -> list[MainTickActionResult]:
+    actions: list[MainTickActionResult] = []
+    for team in list_worker_teams(conn, project_id=project_id, status="planning"):
+        metadata = team.get("metadata") if isinstance(team.get("metadata"), dict) else {}
+        if isinstance(metadata.get("pending_replan"), dict):
+            continue
+        last_decision = metadata.get("last_parent_review_decision")
+        if not isinstance(last_decision, dict) or last_decision.get("decision") != "accept":
+            continue
+        complete_worker_team(conn, config, worker_team_id=team["id"], status="succeeded", actor=actor)
+        actions.append(
+            MainTickActionResult(
+                action_type="worker_team.finalize",
+                target_type="worker_team",
+                target_id=team["id"],
+                status="done",
+                summary="finalized reopened worker team after accepted parent review",
+                metadata={"decision": "accept", "task_id": team["task_id"]},
+            )
+        )
+    return actions
+
+
+def _reconcile_pending_replan_worker_teams(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    project_id: str | None,
+    actor: str,
+) -> list[MainTickActionResult]:
+    actions: list[MainTickActionResult] = []
+    for team in list_worker_teams(conn, project_id=project_id, status="planning"):
+        pending_replan = team["metadata"].get("pending_replan")
+        if not isinstance(pending_replan, dict):
+            continue
+        review = pending_replan.get("review")
+        if not isinstance(review, dict):
+            continue
+        if review.get("recommended_action") not in {"retry_some", "retry_all"}:
+            continue
+        validation = _try_reconcile_parent_validation(conn, config, review=review, actor=actor)
+        if validation["attempted"]:
+            actions.append(
+                MainTickActionResult(
+                    action_type="parent_validation.reconcile",
+                    target_type="task",
+                    target_id=str(review["task_id"]),
+                    status="done" if validation["passed"] else "blocked",
+                    summary=validation["summary"],
+                    metadata={**validation, "source": "pending_replan"},
+                )
+            )
+        if validation["passed"]:
+            applied_review = apply_worker_team_parent_review(
+                conn,
+                config,
+                worker_team_id=team["id"],
+                decision="accept",
+                actor=actor,
+            )
+            actions.append(
+                MainTickActionResult(
+                    action_type="worker_team_review.apply",
+                    target_type="worker_team",
+                    target_id=team["id"],
+                    status="done",
+                    summary="accepted reopened parent task after declared validation passed",
+                    metadata=_worker_team_review_metadata(
+                        applied_review,
+                        decision="accept",
+                        validation=validation,
+                        source="pending_replan",
+                    ),
+                )
+            )
+            actions.append(
+                _post_review_recommendations_action(
+                    conn,
+                    config,
+                    worker_team_id=team["id"],
+                    review=applied_review,
+                    validation=validation,
+                    actor=actor,
+                )
+            )
+            continue
+        if _validation_blocked_by_policy(validation):
+            actions.append(
+                MainTickActionResult(
+                    action_type="worker_team_review.apply",
+                    target_type="worker_team",
+                    target_id=team["id"],
+                    status="blocked",
+                    summary="blocked reopened parent-task retry because validation needs tool-policy approval",
+                    metadata=_worker_team_review_metadata(
+                        review,
+                        decision="blocked_validation_policy",
+                        validation=validation,
+                        source="pending_replan",
+                    ),
+                )
+            )
+            continue
+        if _retry_loop_limit_reached(team, review):
+            actions.append(
+                MainTickActionResult(
+                    action_type="worker_team_review.apply",
+                    target_type="worker_team",
+                    target_id=team["id"],
+                    status="blocked",
+                    summary="blocked reopened parent-task retry with the same stale blocker signature",
+                    metadata=_worker_team_review_metadata(
+                        review,
+                        decision="blocked_stale_retry_loop",
+                        validation=validation,
+                        retry_signature=_retry_signature(review),
+                        source="pending_replan",
+                    ),
+                )
+            )
     return actions
 
 
@@ -294,6 +541,271 @@ def _parent_team_review_acceptance_already_applied(team: dict[str, Any]) -> bool
     if not isinstance(review, dict):
         return False
     return review.get("final_result_ref") == metadata.get("final_result_ref")
+
+
+def _post_review_recommendations_action(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    worker_team_id: str,
+    review: dict[str, Any],
+    validation: dict[str, Any] | None,
+    actor: str,
+) -> MainTickActionResult:
+    result = ensure_post_review_recommendations(
+        conn,
+        config,
+        worker_team_id=worker_team_id,
+        review=review,
+        validation=validation,
+        actor=actor,
+    )
+    return MainTickActionResult(
+        action_type="task.post_review_recommendations.create",
+        target_type="task",
+        target_id=str(result["task_id"]),
+        status="done",
+        summary="created post-review recommendations"
+        if result["created"]
+        else "reused existing post-review recommendations",
+        metadata=result,
+    )
+
+
+def _try_reconcile_parent_validation(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    review: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    task_id = str(review["task_id"])
+    task = get_task(conn, task_id)
+    if task is None:
+        return {
+            "attempted": False,
+            "passed": False,
+            "summary": f"parent task not found: {task_id}",
+            "commands": [],
+            "tool_request_ids": [],
+            "failures": [f"parent task not found: {task_id}"],
+            "failure_records": [],
+        }
+    if str(task["status"]) not in {"ready", "running", "needs_review"}:
+        return {
+            "attempted": False,
+            "passed": False,
+            "summary": f"parent task status {task['status']} is not active for validation reconciliation",
+            "commands": [],
+            "tool_request_ids": [],
+            "failures": [],
+            "failure_records": [],
+        }
+    commands = _task_test_commands(task)
+    if not commands:
+        return {
+            "attempted": False,
+            "passed": False,
+            "summary": "parent task has no declared test expectations to reconcile",
+            "commands": [],
+            "tool_request_ids": [],
+            "failures": [],
+            "failure_records": [],
+        }
+    working_directory = _task_repo_path(conn, task_id=task_id) or str(config.root)
+    workspace_config = _workspace_config_for_validation(config, working_directory)
+    request_ids: list[str] = []
+    failures: list[str] = []
+    failure_records: list[dict[str, Any]] = []
+    for command in commands:
+        request_id = create_tool_request(
+            conn,
+            config,
+            ToolRequestCreate(
+                requesting_agent=f"parent_validation:{task_id}",
+                tool_name="test_command",
+                arguments={"command": command},
+                working_directory=working_directory,
+                task_id=task_id,
+            ),
+            workspace_config=workspace_config,
+            actor=actor,
+        )
+        request_ids.append(request_id)
+        result = run_tool_request(conn, config, request_id, timeout=120, workspace_config=workspace_config)
+        if result.exit_code != 0:
+            failures.append(f"{_command_text(command)} failed: {result.summary}")
+            failure_records.append(
+                {
+                    "command": _command_text(command),
+                    "tool_request_id": request_id,
+                    "exit_code": result.exit_code,
+                    "error_class": result.error_class,
+                    "summary": result.summary,
+                }
+            )
+            break
+    passed = not failures
+    if passed and not _retry_review_can_be_superseded_by_parent_validation(review):
+        failures.append("parent validation passed, but retry blockers are not stale validation-only blockers")
+        failure_records.append(
+            {
+                "command": None,
+                "tool_request_id": None,
+                "exit_code": None,
+                "error_class": "non_validation_retry_blocker",
+                "summary": "parent validation cannot supersede worker result-contract or implementation blockers",
+            }
+        )
+        passed = False
+    return {
+        "attempted": True,
+        "passed": passed,
+        "summary": (
+            "parent task declared validation passed; retry recommendation is stale"
+            if passed
+            else "parent task declared validation still fails; retry recommendation remains active"
+        ),
+        "commands": [_command_text(command) for command in commands],
+        "tool_request_ids": request_ids,
+        "failures": failures,
+        "failure_records": failure_records,
+    }
+
+
+def _retry_review_can_be_superseded_by_parent_validation(review: dict[str, Any]) -> bool:
+    retry_ids = {str(task_id) for task_id in review.get("retry_internal_task_ids", [])}
+    if not retry_ids:
+        return False
+    retry_tasks = [
+        task
+        for task in review.get("internal_tasks", [])
+        if isinstance(task, dict) and str(task.get("id")) in retry_ids
+    ]
+    if not retry_tasks:
+        return False
+    return all(_retry_task_blocker_is_validation_only(task) for task in retry_tasks)
+
+
+def _retry_task_blocker_is_validation_only(task: dict[str, Any]) -> bool:
+    blocker = " ".join(str(task.get("blocker") or "").lower().split())
+    if not blocker:
+        return False
+    hard_blocker_markers = [
+        "result_contract_error",
+        "missing_tool",
+        "implementation",
+        "deliverable",
+        "tool execution is unavailable",
+        "could not start",
+        "contract",
+    ]
+    if any(marker in blocker for marker in hard_blocker_markers):
+        return False
+    validation_markers = ["validation", "test", "gate", "check"]
+    return any(marker in blocker for marker in validation_markers)
+
+
+def _task_test_commands(task: Any) -> list[list[str]]:
+    try:
+        expectations = json.loads(task["test_expectations"] or "[]")
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(expectations, list):
+        return []
+    commands: list[list[str]] = []
+    for expectation in expectations:
+        if not isinstance(expectation, str) or not expectation.strip():
+            continue
+        try:
+            command = shlex.split(expectation)
+        except ValueError:
+            continue
+        if command:
+            commands.append(command)
+    return commands
+
+
+def _command_text(command: list[str]) -> str:
+    return " ".join(shlex.quote(part) for part in command)
+
+
+def _task_repo_path(conn: DatabaseConnection, *, task_id: str) -> str | None:
+    row = conn.execute(
+        """
+        SELECT p.repo_path
+        FROM tasks t
+        JOIN projects p ON p.id = t.project_id
+        WHERE t.id = ?
+        """,
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    value = row["repo_path"] if isinstance(row, sqlite3.Row) else row[0]
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return str(Path(value))
+
+
+def _workspace_config_for_validation(config: Config, working_directory: str) -> Config | None:
+    path = Path(working_directory)
+    root = path if path.is_absolute() else config.root / path
+    try:
+        if root.resolve() == config.root.resolve():
+            return None
+    except OSError:
+        return None
+    return Config.from_root(root)
+
+
+def _retry_loop_limit_reached(team: dict[str, Any], review: dict[str, Any], *, limit: int = 2) -> bool:
+    signature = _retry_signature(review)
+    if not signature:
+        return False
+    metadata = team.get("metadata") if isinstance(team.get("metadata"), dict) else {}
+    history = metadata.get("parent_review_history")
+    if not isinstance(history, list):
+        return False
+    seen = 0
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        if item.get("decision") not in {"retry_some", "retry_all", "continue_some"}:
+            continue
+        prior_review = item.get("review")
+        if isinstance(prior_review, dict) and _retry_signature(prior_review) == signature:
+            seen += 1
+    return seen >= limit
+
+
+def _validation_blocked_by_policy(validation: dict[str, Any]) -> bool:
+    records = validation.get("failure_records")
+    return isinstance(records, list) and any(
+        isinstance(record, dict) and record.get("error_class") == "permission_denied" for record in records
+    )
+
+
+def _retry_signature(review: dict[str, Any]) -> str:
+    retry_ids = sorted(str(item) for item in review.get("retry_internal_task_ids", []) if str(item).strip())
+    blockers: list[str] = []
+    retry_id_set = set(retry_ids)
+    for task in review.get("internal_tasks", []):
+        if not isinstance(task, dict):
+            continue
+        if retry_id_set and str(task.get("id")) not in retry_id_set:
+            continue
+        blocker = " ".join(str(task.get("blocker") or "").split())
+        if blocker:
+            blockers.append(blocker[:500])
+    return json.dumps(
+        {
+            "action": review.get("recommended_action"),
+            "retry_ids": retry_ids,
+            "blockers": sorted(blockers),
+        },
+        sort_keys=True,
+    )
 
 
 def _triage_metadata(triage: dict[str, Any], **extra: Any) -> dict[str, Any]:

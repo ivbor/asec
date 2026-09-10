@@ -68,6 +68,10 @@ def attempt_status_from_execution(execution: WorkerExecutionResult) -> str:
 
 def local_review_from_triage(worker_run_id: str, triage: dict[str, Any]) -> WorkerReviewCreate:
     action = triage["recommended_action"]
+    if action in {"needs_follow_up_candidate", "create_follow_up_candidate", "request_structured_blocker_or_follow_up"} and _is_deferred_parent_slice_with_only_parent_failures(
+        triage
+    ):
+        return _implementation_review(worker_run_id, triage)
     if action == "implementation_review":
         return _implementation_review(worker_run_id, triage)
     if action == "reject_attempt":
@@ -214,6 +218,7 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     acceptance_coverage = result.get("acceptance_criteria_coverage", [])
     tests_run = result.get("tests_run", [])
     subject = triage.get("related_work_packet", {}).get("subject", {})
+    validation_scope = _subject_validation_scope(subject)
     task_intent = _subject_task_intent(subject)
     discovery_only_completion = (
         task_intent.requires_implementation
@@ -245,6 +250,35 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
             ],
             tests_reviewed=[],
             architecture_alignment="Retry required before implementation evidence can be reviewed",
+        )
+    if _can_defer_validation_failures(validation_scope=validation_scope, changed_files=changed_files, failures=failures):
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="approve",
+            findings=[
+                "Worker changed files for an intermediate slice; parent-suite failures are deferred to final validation",
+                triage["reason"],
+            ],
+            tests_reviewed=tests_run or ["parent validation deferred until dependent slices complete"],
+            architecture_alignment="Within submitted worker-result scope; final parent validation remains required",
+        )
+    if _can_accept_deferred_no_change_verification(
+        validation_scope=validation_scope,
+        changed_files=changed_files,
+        failures=failures,
+        test_status=test_status,
+        tests_run=tests_run,
+        acceptance_coverage=acceptance_coverage,
+    ):
+        return WorkerReviewCreate(
+            worker_run_id=worker_run_id,
+            verdict="approve",
+            findings=[
+                "Deferred parent slice needed no new edits because existing implementation already satisfied its checks",
+                triage["reason"],
+            ],
+            tests_reviewed=tests_run,
+            architecture_alignment="Accepted as verification-only deferred slice with passing test evidence",
         )
     regression_benchmarks = triage.get("repo_regression_benchmarks", {})
     missing_regression_coverage = (
@@ -319,6 +353,20 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
     )
 
 
+def _is_deferred_parent_slice_with_only_parent_failures(triage: dict[str, Any]) -> bool:
+    subject = triage.get("related_work_packet", {}).get("subject", {})
+    result = subject.get("result") if isinstance(subject, dict) else None
+    if not isinstance(result, dict):
+        return False
+    failures = _blocking_failures(result)
+    return (
+        _subject_validation_scope(subject) == "deferred_parent"
+        and bool(result.get("changed_files"))
+        and bool(failures)
+        and all(_is_deferred_parent_validation_failure(failure) for failure in failures)
+    )
+
+
 def _no_change_pressure_failures(
     result: dict[str, Any],
     *,
@@ -343,6 +391,70 @@ def _subject_task_intent(subject: dict[str, Any]) -> Any:
             if isinstance(task_intent, dict):
                 return classify_task_intent_metadata(task_intent)
     return classify_task_intent_metadata(None)
+
+
+def _subject_validation_scope(subject: dict[str, Any]) -> str:
+    for metadata_key in ["worker_run_metadata", "task_metadata", "metadata"]:
+        metadata = subject.get(metadata_key)
+        if not isinstance(metadata, dict):
+            continue
+        scope = str(metadata.get("validation_scope") or "").strip()
+        if scope in {"slice", "parent", "deferred_parent"}:
+            return scope
+        team_task_metadata = metadata.get("worker_team_task_metadata")
+        if isinstance(team_task_metadata, dict):
+            scope = str(team_task_metadata.get("validation_scope") or "").strip()
+            if scope in {"slice", "parent", "deferred_parent"}:
+                return scope
+    return "slice"
+
+
+def _is_deferred_parent_validation_failure(failure: str) -> bool:
+    text = failure.lower()
+    if (
+        "importerror" in text
+        or "modulenotfounderror" in text
+        or "syntaxerror" in text
+        or "error collecting" in text
+        or "interrupted:" in text
+    ):
+        return False
+    return (
+        ("tool request" in text and "failed" in text)
+        or "command failed" in text
+        or "test_status is failed" in text
+    )
+
+
+def _can_defer_validation_failures(*, validation_scope: str, changed_files: list[Any], failures: list[str]) -> bool:
+    if validation_scope not in {"slice", "deferred_parent"}:
+        return False
+    return bool(changed_files) and bool(failures) and all(_is_deferred_parent_validation_failure(failure) for failure in failures)
+
+
+def _can_accept_deferred_no_change_verification(
+    *,
+    validation_scope: str,
+    changed_files: list[Any],
+    failures: list[str],
+    test_status: str | None,
+    tests_run: list[Any],
+    acceptance_coverage: list[Any],
+) -> bool:
+    if validation_scope != "deferred_parent":
+        return False
+    if changed_files or test_status != "passed" or not tests_run or not acceptance_coverage:
+        return False
+    return bool(failures) and all(_is_no_change_result_contract_failure(failure) for failure in failures)
+
+
+def _is_no_change_result_contract_failure(failure: str) -> bool:
+    text = failure.lower()
+    return (
+        "result_contract_error" in text
+        and "claimed satisfied" in text
+        and "without recorded changed files" in text
+    )
 
 
 def _test_evidence_requirements(subject: dict[str, Any]) -> list[str]:

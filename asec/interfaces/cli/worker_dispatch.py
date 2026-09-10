@@ -51,8 +51,13 @@ def cmd_worker_dispatch_run(args: argparse.Namespace) -> None:
         result = dispatch_parallel_workers(
             conn,
             config,
-            client_factory=lambda: CodexCliClient(sandbox=args.sandbox, timeout_seconds=args.model_timeout_seconds),
+            client_factory=lambda: CodexCliClient(
+                model=args.model,
+                sandbox=args.sandbox,
+                timeout_seconds=args.model_timeout_seconds,
+            ),
             team_lead_client_factory=lambda: CodexCliClient(
+                model=args.model,
                 sandbox=args.sandbox,
                 timeout_seconds=args.model_timeout_seconds,
             ),

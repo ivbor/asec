@@ -299,6 +299,10 @@ def _is_builtin_test_command(command: list[str]) -> bool:
     if not command:
         return False
     executable = Path(command[0]).name
+    if executable in {"npm", "pnpm", "yarn"}:
+        return _is_builtin_node_project_validation_command(command)
+    if executable == "node":
+        return _is_node_test_command(command)
     if executable == "pytest":
         return True
     if executable.startswith("python"):
@@ -334,6 +338,8 @@ def _is_allowlistable_exact_command(command: list[str]) -> bool:
     executable = Path(command[0]).name
     if executable in {"npm", "pnpm", "yarn"}:
         return _is_node_project_lifecycle_command(command)
+    if executable == "node":
+        return _is_node_test_command(command)
     if executable.startswith("python"):
         return _is_python_project_command(command)
     if executable in {"go", "cargo", "mvn", "gradle", "gradlew"}:
@@ -354,6 +360,31 @@ def _is_node_project_lifecycle_command(command: list[str]) -> bool:
     if len(command) >= 3 and command[1] == "run" and command[2] in {"test", "build", "check", "lint", "start", "dev"}:
         return _has_only_safe_extra_args(command[3:])
     return False
+
+
+def _is_builtin_node_project_validation_command(command: list[str]) -> bool:
+    if len(command) < 2:
+        return False
+    if len(command) >= 4 and command[1] == "--prefix":
+        prefix = command[2]
+        if not _is_safe_relative_directory(prefix):
+            return False
+        return _is_builtin_node_project_validation_command([command[0], *command[3:]])
+    if command[1] == "test":
+        return _has_only_safe_extra_args(command[2:])
+    if len(command) >= 3 and command[1] == "run" and (
+        command[2] in {"test", "build", "check", "lint"} or command[2].startswith("gate:")
+    ):
+        return _has_only_safe_extra_args(command[3:])
+    return False
+
+
+def _is_node_test_command(command: list[str]) -> bool:
+    if len(command) < 2:
+        return False
+    if command[1] != "--test":
+        return False
+    return _has_only_safe_extra_args(command[2:])
 
 
 def _is_python_project_command(command: list[str]) -> bool:

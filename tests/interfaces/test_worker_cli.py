@@ -44,6 +44,8 @@ def test_worker_cli_is_registered():
             "--execute",
             "--sandbox",
             "workspace-write",
+            "--model",
+            "gpt-5-codex",
             "--worktree-isolation",
             "--worktree-base-ref",
             "HEAD",
@@ -145,6 +147,8 @@ def test_worker_cli_is_registered():
             "--execute",
             "--sandbox",
             "workspace-write",
+            "--model",
+            "codex-mini-latest",
             "--no-worktree-isolation",
             "--worktree-base-ref",
             "HEAD",
@@ -269,6 +273,7 @@ def test_worker_cli_is_registered():
     assert run_execute_args.actor == "worker"
     assert run_execute_args.execute is True
     assert run_execute_args.sandbox == "workspace-write"
+    assert run_execute_args.model == "gpt-5-codex"
     assert run_execute_args.worktree_isolation is True
     assert run_execute_args.worktree_base_ref == "HEAD"
     assert run_execute_args.max_tool_rounds == 4
@@ -304,6 +309,7 @@ def test_worker_cli_is_registered():
     assert dispatch_run_args.actor == "dispatcher"
     assert dispatch_run_args.execute is True
     assert dispatch_run_args.sandbox == "workspace-write"
+    assert dispatch_run_args.model == "codex-mini-latest"
     assert dispatch_run_args.no_worktree_isolation is True
     assert dispatch_run_args.worktree_base_ref == "HEAD"
     assert dispatch_run_args.max_tool_rounds == 5

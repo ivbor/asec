@@ -73,6 +73,7 @@ def _accepted_change_cost(conn: Any, config: Config, worker_run: Any) -> dict[st
         "model_duration_ms": accepted_activity["model_duration_ms"],
         "tool_executions": accepted_activity["tool_executions"],
         "tool_duration_ms": accepted_activity["tool_duration_ms"],
+        "model_tokens_by_phase": accepted_activity["model_tokens_by_phase"],
         "time_to_accept_ms": _time_to_accept_ms(previous_runs, worker_run),
         "total_tokens_to_accept": cumulative_activity["total_tokens"],
         "model_calls_to_accept": cumulative_activity["model_calls"],
@@ -95,6 +96,7 @@ def _run_activity_cost(conn: Any, worker_run: Any) -> dict[str, Any]:
         "model_duration_ms": 0,
         "tool_executions": len(tool_request_ids),
         "tool_duration_ms": 0,
+        "model_tokens_by_phase": {},
         "warnings": [],
     }
     for invocation_id in invocation_ids:
@@ -103,9 +105,14 @@ def _run_activity_cost(conn: Any, worker_run: Any) -> dict[str, Any]:
             result["warnings"].append(f"missing model usage: {invocation_id}")
         else:
             usage = json.loads(invocation["token_usage"])
-            result["prompt_tokens"] += int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
-            result["completion_tokens"] += int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
-            result["total_tokens"] += int(usage.get("total_tokens", 0))
+            prompt_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens", 0)))
+            completion_tokens = int(usage.get("completion_tokens", usage.get("output_tokens", 0)))
+            total_tokens = int(usage.get("total_tokens", prompt_tokens + completion_tokens))
+            result["prompt_tokens"] += prompt_tokens
+            result["completion_tokens"] += completion_tokens
+            result["total_tokens"] += total_tokens
+            phase = _model_invocation_phase(invocation)
+            result["model_tokens_by_phase"][phase] = result["model_tokens_by_phase"].get(phase, 0) + total_tokens
         duration_ms = _row_value(invocation, "duration_ms")
         if duration_ms is not None:
             result["model_duration_ms"] += int(duration_ms)
@@ -212,6 +219,28 @@ def _changed_files(payload: dict[str, Any] | None) -> list[str]:
         return []
     raw = payload.get("changed_files", [])
     return sorted({path for path in raw if isinstance(path, str)}) if isinstance(raw, list) else []
+
+
+def _model_invocation_phase(invocation: Any) -> str:
+    metadata = {}
+    try:
+        metadata = json.loads(invocation["metadata"] or "{}")
+    except (TypeError, json.JSONDecodeError, KeyError, IndexError):
+        metadata = {}
+    operation = str(metadata.get("operation") or "")
+    if operation in {"decompose_worker_team_task", "decompose_worker_team_package", "replan_worker_team"}:
+        return "decomposition"
+    if operation:
+        return operation
+    if metadata.get("worker_run_id"):
+        tool_round = metadata.get("tool_round")
+        return "worker_initial" if tool_round in {None, "", "None", "1", 1} else "worker_tool_round"
+    role = str(_row_value(invocation, "role") or "")
+    if role == "team_lead":
+        return "team_lead"
+    if role:
+        return role
+    return "unknown"
 
 
 def _json_list(value: str | None) -> list[str]:

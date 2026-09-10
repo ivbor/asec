@@ -36,8 +36,8 @@ def test_codex_cli_client_uses_non_interactive_privileged_exec_by_default(monkey
     assert response.content == '{"ok": true}'
     assert response.exit_code == 0
     assert response.model == "codex-cli"
-    assert calls[0]["command"] == [
-        "codex",
+    assert calls[0]["command"][0].endswith("codex")
+    assert calls[0]["command"][1:] == [
         "exec",
         "--ephemeral",
         "--dangerously-bypass-approvals-and-sandbox",
@@ -116,9 +116,9 @@ def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_d
 
     response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
-    assert calls[0] == (
-        [
-            "codex",
+    command, timeout = calls[0]
+    assert command[0].endswith("codex")
+    assert command[1:] == [
             "exec",
             "--ephemeral",
             "--sandbox",
@@ -126,9 +126,8 @@ def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_d
             "--add-dir",
             str(tmp_path / ".asec" / "codex-cli"),
             "-",
-        ],
-        12,
-    )
+        ]
+    assert timeout == 12
     assert response.duration_ms is not None
     assert response.duration_ms >= 0
 
@@ -157,8 +156,8 @@ def test_codex_cli_client_async_completion_uses_async_subprocess_runner(monkeypa
 
     assert response.content == '{"ok": true}'
     assert response.exit_code == 0
-    assert calls[0]["command"] == [
-        "codex",
+    assert calls[0]["command"][0].endswith("codex")
+    assert calls[0]["command"][1:] == [
         "exec",
         "--ephemeral",
         "--dangerously-bypass-approvals-and-sandbox",
@@ -201,6 +200,50 @@ def test_codex_cli_client_classifies_subprocess_timeout(monkeypatch, tmp_path):
     assert "timed out after 5 seconds" in response.stderr
     assert "still running" in response.stderr
     assert response.model == "codex-cli"
+
+
+def test_codex_cli_client_can_pin_model(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    client = CodexCliClient(executable="codex", model="gpt-5-codex")
+
+    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+
+    assert response.model == "gpt-5-codex"
+    assert calls[0][0].endswith("codex")
+    assert calls[0][1:] == [
+        "exec",
+        "--ephemeral",
+        "--model",
+        "gpt-5-codex",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--add-dir",
+        str(tmp_path / ".asec" / "codex-cli"),
+        "-",
+    ]
+
+
+def test_codex_cli_client_resolves_executable_before_path_sanitization(monkeypatch, tmp_path):
+    calls = []
+    resolved = tmp_path / "bin" / "codex"
+
+    def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append({"command": command, "env": env})
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli.shutil.which", lambda executable: str(resolved))
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    client = CodexCliClient(executable="codex")
+
+    client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+
+    assert calls[0]["command"][0] == str(resolved)
+    assert "/codex-path" not in calls[0]["env"]["PATH"]
 
 
 def test_run_codex_command_kills_process_group_on_timeout(monkeypatch, tmp_path):

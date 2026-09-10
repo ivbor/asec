@@ -88,6 +88,7 @@ PUBLIC_CLI_API_PARITY: dict[tuple[str, ...], str] = {
 
 PUBLIC_CLI_API_EXCEPTIONS: dict[tuple[str, ...], str] = {
     ("api", "serve"): "The HTTP API server process is the API surface itself.",
+    ("execute",): "CLI convenience command that composes project/task creation with graph execution.",
 }
 
 DEBUG_CLI_API_PARITY = {

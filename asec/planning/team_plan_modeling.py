@@ -222,9 +222,25 @@ def _int_field(item: dict[str, Any], name: str, *, fallback: int) -> int | None:
 
 
 def _path_is_within_any(path: str, parents: list[str]) -> bool:
-    normalized = path.strip().strip("/")
+    normalized = _normalize_owned_path(path)
+    if normalized is None:
+        return False
     for parent in parents:
-        normalized_parent = parent.strip().strip("/")
+        normalized_parent = _normalize_owned_path(parent)
+        if normalized_parent is None:
+            continue
+        if normalized_parent == ".":
+            return True
         if normalized == normalized_parent or normalized.startswith(f"{normalized_parent}/"):
             return True
     return False
+
+
+def _normalize_owned_path(path: str) -> str | None:
+    raw = path.strip().replace("\\", "/")
+    if not raw or raw.startswith("/"):
+        return None
+    parts = [part for part in raw.split("/") if part and part != "."]
+    if any(part == ".." for part in parts):
+        return None
+    return "/".join(parts) or "."

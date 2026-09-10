@@ -15,6 +15,7 @@ from .base import ModelRequest, ModelResponse
 @dataclass
 class CodexCliClient:
     executable: str = "codex"
+    model: str | None = None
     sandbox: str = "read-only"
     runtime_dir: str | None = None
     timeout_seconds: int | float = 300
@@ -32,10 +33,10 @@ class CodexCliClient:
                 timeout=self.timeout_seconds,
             )
         except subprocess.TimeoutExpired as exc:
-            return _with_duration(_timeout_response(exc), started)
+            return _with_duration(_timeout_response(exc, self.model), started)
         except KeyboardInterrupt:
-            return _with_duration(_interrupted_response(), started)
-        return _with_duration(_completed_response(completed), started)
+            return _with_duration(_interrupted_response(self.model), started)
+        return _with_duration(_completed_response(completed, self.model), started)
 
     async def complete_async(self, request: ModelRequest) -> ModelResponse:
         command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
@@ -49,10 +50,10 @@ class CodexCliClient:
                 timeout=self.timeout_seconds,
             )
         except subprocess.TimeoutExpired as exc:
-            return _with_duration(_timeout_response(exc), started)
+            return _with_duration(_timeout_response(exc, self.model), started)
         except KeyboardInterrupt:
-            return _with_duration(_interrupted_response(), started)
-        return _with_duration(_completed_response(completed), started)
+            return _with_duration(_interrupted_response(self.model), started)
+        return _with_duration(_completed_response(completed, self.model), started)
 
     def _request_execution_parts(
         self,
@@ -62,9 +63,10 @@ class CodexCliClient:
         runtime_dir = _runtime_dir(cwd, self.runtime_dir)
         env = _codex_subprocess_env(runtime_dir)
         command = [
-            self.executable,
+            _resolve_executable(self.executable),
             "exec",
             "--ephemeral",
+            *self._model_args(),
             *self._permission_args(),
             "--add-dir",
             str(runtime_dir),
@@ -81,6 +83,11 @@ class CodexCliClient:
         if self.bypass_approvals_and_sandbox:
             return ["--dangerously-bypass-approvals-and-sandbox"]
         return ["--sandbox", self.sandbox]
+
+    def _model_args(self) -> list[str]:
+        if self.model is None or not self.model.strip():
+            return []
+        return ["--model", self.model.strip()]
 
 
 def _runtime_dir(cwd: Path, configured: str | None) -> Path:
@@ -224,35 +231,47 @@ def _terminate_async_process_group(process: asyncio.subprocess.Process) -> None:
         process.kill()
 
 
-def _timeout_response(exc: subprocess.TimeoutExpired) -> ModelResponse:
+def _timeout_response(exc: subprocess.TimeoutExpired, model: str | None = None) -> ModelResponse:
     return ModelResponse(
         content=_decode_timeout_output(exc.stdout),
         exit_code=124,
         stderr=_timeout_stderr(exc),
-        model="codex-cli",
+        model=_response_model(model),
     )
 
 
-def _interrupted_response() -> ModelResponse:
+def _interrupted_response(model: str | None = None) -> ModelResponse:
     return ModelResponse(
         content="",
         exit_code=130,
         stderr="Codex subprocess interrupted before producing a response",
-        model="codex-cli",
+        model=_response_model(model),
     )
 
 
-def _completed_response(completed: subprocess.CompletedProcess[str]) -> ModelResponse:
+def _completed_response(completed: subprocess.CompletedProcess[str], model: str | None = None) -> ModelResponse:
     return ModelResponse(
         content=completed.stdout,
         exit_code=completed.returncode,
         stderr=_with_outer_sandbox_hint(completed.stderr),
-        model="codex-cli",
+        model=_response_model(model),
     )
 
 
 def _with_duration(response: ModelResponse, started: float) -> ModelResponse:
     return ModelResponse(**{**response.__dict__, "duration_ms": round((time.perf_counter() - started) * 1000)})
+
+
+def _response_model(model: str | None) -> str:
+    return model.strip() if isinstance(model, str) and model.strip() else "codex-cli"
+
+
+def _resolve_executable(executable: str) -> str:
+    candidate = Path(executable).expanduser()
+    if candidate.parent != Path("."):
+        return str(candidate.resolve())
+    resolved = shutil.which(executable)
+    return resolved or executable
 
 
 def _sanitized_path(path_value: str) -> str:

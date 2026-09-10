@@ -157,6 +157,44 @@ def test_worker_result_submission_stores_reviewable_result_package(conn, config)
     assert json.loads(event["metadata"])["result_ref"] == result_ref
 
 
+def test_failed_worker_team_result_submission_does_not_mark_parent_needs_review(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(
+        conn,
+        config,
+        WorkerRunCreate(
+            task_id=task_id,
+            metadata={"worker_team_id": "team-1", "worker_team_task_id": "slice-1"},
+        ),
+    )
+
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            changed_files=[],
+            tests_run=["python -m pytest specs"],
+            test_status="failed",
+            failures=["result_contract_error: claimed change without recorded changed files"],
+            failure_records=[
+                {
+                    "error_class": "result_contract_error",
+                    "source": "result_control",
+                    "retryable": True,
+                    "operator_action": "request_changes",
+                    "summary": "claimed change without recorded changed files",
+                }
+            ],
+            acceptance_criteria_coverage=["worker module is updated"],
+            notes="The result is not reviewable.",
+        ),
+        actor="worker",
+    )
+
+    assert get_task(conn, task_id)["status"] == "running"
+
+
 def test_worker_result_submission_stores_blocker_report(conn, config):
     _, task_id, _ = create_ready_task_with_context(conn, config)
     run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))

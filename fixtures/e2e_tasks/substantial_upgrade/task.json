@@ -1,0 +1,21 @@
+{
+  "id": "substantial_upgrade_todo_cli",
+  "kind": "substantial_upgrade",
+  "title": "Upgrade Todo CLI with due dates and priority filtering",
+  "task": "Substantially upgrade the existing Todo CLI without breaking current add/list/done behavior. Add optional due dates and priorities, persist them in the JSON store, show them in list output, sort open tasks by due date then priority then creation order, and add filters for --priority and --overdue. Preserve backwards compatibility with existing task files that do not have due_date or priority fields.",
+  "owned_paths": [
+    "todo_app"
+  ],
+  "acceptance_criteria": [
+    "existing add/list/done behavior remains compatible",
+    "tasks can be created with optional --due YYYY-MM-DD and --priority low|medium|high",
+    "list output includes due date and priority when present",
+    "open tasks are sorted by due date, priority, then creation order",
+    "--priority filters listed tasks",
+    "--overdue filters open tasks due before the supplied date",
+    "legacy JSON task records without due_date or priority still load"
+  ],
+  "test_expectations": [
+    "python -m pytest specs"
+  ]
+}

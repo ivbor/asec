@@ -106,6 +106,188 @@ def test_local_review_classifies_interrupted_model_as_retryable_transport_failur
     assert "pytest tests/test_models.py" in review.required_changes[-1]
 
 
+def test_local_review_accepts_deferred_parent_validation_failure_for_changed_slice():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "deferred_parent"},
+                "test_expectations": ["python -m pytest specs"],
+                "result": {
+                    "changed_files": ["todo_app/__main__.py"],
+                    "failures": ["tool request test-1 failed (command_failed): stdout=full suite still needs later slices"],
+                    "test_status": "failed",
+                    "tests_run": ["python -m pytest specs"],
+                    "acceptance_criteria_coverage": ["CLI accepts metadata flags"],
+                    "deliverables": [],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert any("parent-suite failures are deferred" in finding for finding in review.findings)
+
+
+def test_local_review_defers_full_suite_failure_for_nonfinal_changed_slice():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "slice"},
+                "test_expectations": ["focused slice validation"],
+                "result": {
+                    "changed_files": ["todo_app/core.py"],
+                    "failures": ["tool request test-1 failed (command_failed): stdout=full parent suite still needs later slices"],
+                    "test_status": "not_run",
+                    "tests_run": [],
+                    "acceptance_criteria_coverage": ["New tasks can store optional due_date and priority values."],
+                    "deliverables": [],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert any("parent-suite failures are deferred" in finding for finding in review.findings)
+
+
+def test_local_review_accepts_stale_blocker_for_deferred_parent_changed_slice():
+    triage = {
+        "recommended_action": "needs_follow_up_candidate",
+        "reason": "structured blocker report needs an engineering-lead follow-up proposal",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "deferred_parent"},
+                "test_expectations": ["python -m pytest specs"],
+                "result": {
+                    "changed_files": ["expense_splitter/__init__.py"],
+                    "failures": [
+                        "tool request test-1 failed (command_failed): stdout=settlements and CLI still need later slices"
+                    ],
+                    "test_status": "failed",
+                    "tests_run": ["python -m pytest specs"],
+                    "acceptance_criteria_coverage": ["Balances are computed"],
+                    "deliverables": [],
+                    "blocker_report": {
+                        "blocker_type": "other",
+                        "blocked_on": "supervisor execution of requested tools",
+                    },
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert any("parent-suite failures are deferred" in finding for finding in review.findings)
+
+
+def test_local_review_does_not_defer_parent_validation_without_changed_files():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "deferred_parent"},
+                "test_expectations": ["python -m pytest specs"],
+                "result": {
+                    "changed_files": [],
+                    "failures": ["tool request test-1 failed (command_failed): stdout=full suite failed"],
+                    "test_status": "failed",
+                    "tests_run": ["python -m pytest specs"],
+                    "acceptance_criteria_coverage": [],
+                    "deliverables": [],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "request_changes"
+    assert any("Provide passing test evidence" in change for change in review.required_changes)
+
+
+def test_local_review_does_not_defer_collection_import_errors():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker result is ready for local review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "deferred_parent"},
+                "test_expectations": ["python -m pytest specs"],
+                "result": {
+                    "changed_files": ["todo_app/core.py"],
+                    "failures": [
+                        "tool request test-1 failed (command_failed): ImportError while importing test module; "
+                        "ERROR collecting specs/spec_todo_upgrade.py"
+                    ],
+                    "test_status": "failed",
+                    "tests_run": ["python -m pytest specs"],
+                    "acceptance_criteria_coverage": ["core code changed"],
+                    "deliverables": [],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "request_changes"
+    assert any("Resolve worker-reported failures" in change for change in review.required_changes)
+
+
+def test_local_review_accepts_deferred_no_change_verification_after_prior_slice():
+    triage = {
+        "recommended_action": "implementation_review",
+        "reason": "worker submitted structured deliverables for implementation review",
+        "repo_regression_benchmarks": {},
+        "related_work_packet": {
+            "subject": {
+                "worker_run_metadata": {"validation_scope": "deferred_parent"},
+                "test_expectations": ["python -m pytest specs"],
+                "result": {
+                    "changed_files": [],
+                    "failures": [
+                        "result_contract_error: deliverable D1 claimed satisfied code_change without recorded changed files",
+                        "result_contract_error: deliverable D2 claimed satisfied test_change without recorded changed files",
+                    ],
+                    "test_status": "passed",
+                    "tests_run": ["python -m pytest specs"],
+                    "acceptance_criteria_coverage": ["existing implementation already renders metadata"],
+                    "deliverables": [
+                        {
+                            "id": "D1",
+                            "type": "code_change",
+                            "required": True,
+                            "status": "unsatisfied",
+                            "evidence": [],
+                        }
+                    ],
+                },
+            }
+        },
+    }
+
+    review = local_review_from_triage("worker-run-1", triage)
+
+    assert review.verdict == "approve"
+    assert "verification-only deferred slice" in review.architecture_alignment
+
+
 class AsyncSequenceClient(SequenceClient):
     async def complete_async(self, request: ModelRequest) -> ModelResponse:
         return self.complete(request)
@@ -1665,13 +1847,13 @@ def test_worker_subloop_blocks_tool_policy_failure_without_local_retries(conn, c
         {
             "tool_execution_requests": [
                 {
-                    "tool_name": "test_command",
-                    "arguments": {"command": ["npm", "test"], "timeout_seconds": 30},
-                    "working_directory": ".",
+                        "tool_name": "test_command",
+                        "arguments": {"command": ["npm", "start"], "timeout_seconds": 30},
+                        "working_directory": ".",
                 }
             ],
             "worker_result": {
-                "tests_run": ["npm test"],
+                    "tests_run": ["npm start"],
                 "test_status": "blocked",
                 "failures": [],
                 "acceptance_criteria_coverage": [],

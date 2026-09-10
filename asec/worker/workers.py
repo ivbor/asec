@@ -207,8 +207,14 @@ def submit_worker_result(
             "has_structured_report": bool(result.structured_report),
         },
     )
+    metadata = json.loads(row["metadata"])
     task = worker_repo.get_task_status(conn, row["task_id"])
-    if task is not None and task["status"] == "running":
+    if (
+        task is not None
+        and task["status"] == "running"
+        and _worker_result_is_reviewable(result)
+        and not _worker_team_has_remaining_tasks(conn, metadata)
+    ):
         transition_task(conn, config, task_id=row["task_id"], new_status="needs_review", actor=actor)
     return result_ref
 
@@ -300,6 +306,37 @@ def _is_internal_worker_run(metadata: dict[str, Any]) -> bool:
         metadata.get("worker_subloop_id")
         or (metadata.get("worker_team_id") and metadata.get("worker_team_task_id"))
     )
+
+
+def _is_worker_team_internal_run(metadata: dict[str, Any]) -> bool:
+    return bool(metadata.get("worker_team_id") and metadata.get("worker_team_task_id"))
+
+
+def _worker_team_has_remaining_tasks(conn: DatabaseConnection, metadata: dict[str, Any]) -> bool:
+    if not _is_worker_team_internal_run(metadata):
+        return False
+    worker_team_id = str(metadata.get("worker_team_id"))
+    worker_team_task_id = str(metadata.get("worker_team_task_id"))
+    rows = conn.execute(
+        """
+        SELECT id, status
+        FROM worker_team_tasks
+        WHERE worker_team_id = ?
+        """,
+        (worker_team_id,),
+    ).fetchall()
+    if not rows:
+        return False
+    return any(
+        str(row["id"]) != worker_team_task_id and row["status"] in {"pending", "running"}
+        for row in rows
+    )
+
+
+def _worker_result_is_reviewable(result: WorkerResultCreate) -> bool:
+    if result.failures or result.failure_records:
+        return False
+    return str(result.test_status or "").lower() != "failed"
 
 
 def _next_attempt_number(conn: DatabaseConnection, task_id: str) -> int:

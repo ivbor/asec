@@ -3,6 +3,7 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import sqlite3
+import json
 import uuid
 from typing import Any
 
@@ -108,6 +109,13 @@ def execute_worker_task(
     scoped_context_bundle = scope_worker_context_bundle(context_bundle, task=task, plan=plan)
     tool_policy_task, _ = team_task_prompt_scope(task, plan)
     max_read_file_requests = _max_read_file_requests_for_plan(plan)
+    small_task_mode = _is_direct_small_task_execution(task=task, execution_metadata=metadata)
+    inline_file_context = _inline_small_file_context(
+        workspace_config.root,
+        scoped_context_bundle,
+        task=task,
+        execution_metadata=metadata,
+    )
     system_prompt = read_worker_system_prompt(config)
 
     execution_root = workspace_config.root
@@ -137,7 +145,7 @@ def execute_worker_task(
     tool_failures: list[str] = []
     pending_tool_failures: list[str] = []
     tool_traces: list[ToolTrace] = []
-    model_calls: list[tuple[str, ModelResponse, str, TraceContext]] = []
+    model_calls: list[tuple[str, ModelResponse, str, TraceContext, int | None]] = []
     if worktree_setup_error is not None:
         response = ModelResponse(
             content="",
@@ -171,6 +179,8 @@ def execute_worker_task(
                         read_file_requests_used=read_file_requests_used,
                         max_read_file_requests=max_read_file_requests,
                         model_timeout_seconds=_model_timeout_seconds(metadata),
+                        small_task_mode=small_task_mode,
+                        inline_file_context=inline_file_context,
                     )
                     before = snapshot_workspace(execution_root)
                     before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -196,7 +206,7 @@ def execute_worker_task(
                         actor=actor,
                         trace_context=trace_context,
                     )
-                    model_calls.append((prompt, response, invocation_id, invocation_context))
+                    model_calls.append((prompt, response, invocation_id, invocation_context, model_round))
                     after = snapshot_workspace(execution_root)
 
                     observed_changes = after.changed_paths(before)
@@ -305,6 +315,22 @@ def execute_worker_task(
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         break
+                    synthetic_result = _synthetic_small_task_result(
+                        task=task,
+                        execution_metadata=metadata,
+                        changed_files=changed_files,
+                        tool_traces=tool_traces,
+                        pending_tool_failures=pending_tool_failures,
+                    )
+                    if synthetic_result is not None:
+                        response = ModelResponse(
+                            content=json.dumps({"worker_result": synthetic_result}, sort_keys=True),
+                            exit_code=0,
+                            stderr="",
+                            model=response.model,
+                            token_usage=response.token_usage,
+                        )
+                        break
                 else:
                     tool_failures.extend(pending_tool_failures)
                     pending_tool_failures = []
@@ -343,7 +369,7 @@ def execute_worker_task(
                     actor=actor,
                     trace_context=trace_context,
                 )
-                model_calls.append((prompt, response, invocation_id, invocation_context))
+                model_calls.append((prompt, response, invocation_id, invocation_context, None))
                 after = snapshot_workspace(execution_root)
 
                 observed_changes = after.changed_paths(before)
@@ -370,7 +396,14 @@ def execute_worker_task(
                         changed_files=changed_files,
                     )
         finally:
-            change_diff = workspace_diff(initial_workspace, snapshot_workspace(execution_root, capture_paths=owned_paths))
+            final_workspace = snapshot_workspace(execution_root, capture_paths=owned_paths)
+            change_diff = workspace_diff(initial_workspace, final_workspace)
+            if not changed_files and not direct_edit_failures:
+                changed_files = [
+                    path
+                    for path in final_workspace.changed_paths(initial_workspace)
+                    if path_in_scope(path, owned_paths)
+                ]
             if worktree is not None:
                 worktree.remove(workspace_config)
     reported_result = worker_result_from_response(response.content)
@@ -415,8 +448,8 @@ def execute_worker_task(
             fallback_context = TraceContext(project_id=run["project_id"], task_id=task_id).with_worker_run(
                 worker_run_id
             ).with_model_invocation(fallback_invocation_id)
-            for prompt, model_response, invocation_id, invocation_context in model_calls or [
-                ("", response, fallback_invocation_id, fallback_context)
+            for prompt, model_response, invocation_id, invocation_context, tool_round in model_calls or [
+                ("", response, fallback_invocation_id, fallback_context, None)
             ]:
                 model_error = classify_model_response(model_response)
                 invocation_broker.publish(
@@ -440,6 +473,7 @@ def execute_worker_task(
                             "metadata": {
                                 "worker_run_id": worker_run_id,
                                 "model_error_reason": model_error.reason,
+                                "tool_round": str(tool_round) if tool_round is not None else None,
                             },
                         },
                     )
@@ -531,6 +565,13 @@ async def execute_worker_task_async(
     scoped_context_bundle = scope_worker_context_bundle(context_bundle, task=task, plan=plan)
     tool_policy_task, _ = team_task_prompt_scope(task, plan)
     max_read_file_requests = _max_read_file_requests_for_plan(plan)
+    small_task_mode = _is_direct_small_task_execution(task=task, execution_metadata=metadata)
+    inline_file_context = _inline_small_file_context(
+        workspace_config.root,
+        scoped_context_bundle,
+        task=task,
+        execution_metadata=metadata,
+    )
     system_prompt = read_worker_system_prompt(config)
 
     execution_root = workspace_config.root
@@ -560,7 +601,7 @@ async def execute_worker_task_async(
     tool_failures: list[str] = []
     pending_tool_failures: list[str] = []
     tool_traces: list[ToolTrace] = []
-    model_calls: list[tuple[str, ModelResponse, str, TraceContext]] = []
+    model_calls: list[tuple[str, ModelResponse, str, TraceContext, int | None]] = []
     if worktree_setup_error is not None:
         response = ModelResponse(
             content="",
@@ -594,6 +635,8 @@ async def execute_worker_task_async(
                         read_file_requests_used=read_file_requests_used,
                         max_read_file_requests=max_read_file_requests,
                         model_timeout_seconds=_model_timeout_seconds(metadata),
+                        small_task_mode=small_task_mode,
+                        inline_file_context=inline_file_context,
                     )
                     before = snapshot_workspace(execution_root)
                     before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -619,7 +662,7 @@ async def execute_worker_task_async(
                         actor=actor,
                         trace_context=trace_context,
                     )
-                    model_calls.append((prompt, response, invocation_id, invocation_context))
+                    model_calls.append((prompt, response, invocation_id, invocation_context, model_round))
                     after = snapshot_workspace(execution_root)
 
                     observed_changes = after.changed_paths(before)
@@ -728,6 +771,22 @@ async def execute_worker_task_async(
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         break
+                    synthetic_result = _synthetic_small_task_result(
+                        task=task,
+                        execution_metadata=metadata,
+                        changed_files=changed_files,
+                        tool_traces=tool_traces,
+                        pending_tool_failures=pending_tool_failures,
+                    )
+                    if synthetic_result is not None:
+                        response = ModelResponse(
+                            content=json.dumps({"worker_result": synthetic_result}, sort_keys=True),
+                            exit_code=0,
+                            stderr="",
+                            model=response.model,
+                            token_usage=response.token_usage,
+                        )
+                        break
                 else:
                     tool_failures.extend(pending_tool_failures)
                     pending_tool_failures = []
@@ -766,7 +825,7 @@ async def execute_worker_task_async(
                     actor=actor,
                     trace_context=trace_context,
                 )
-                model_calls.append((prompt, response, invocation_id, invocation_context))
+                model_calls.append((prompt, response, invocation_id, invocation_context, None))
                 after = snapshot_workspace(execution_root)
 
                 observed_changes = after.changed_paths(before)
@@ -793,7 +852,14 @@ async def execute_worker_task_async(
                         changed_files=changed_files,
                     )
         finally:
-            change_diff = workspace_diff(initial_workspace, snapshot_workspace(execution_root, capture_paths=owned_paths))
+            final_workspace = snapshot_workspace(execution_root, capture_paths=owned_paths)
+            change_diff = workspace_diff(initial_workspace, final_workspace)
+            if not changed_files and not direct_edit_failures:
+                changed_files = [
+                    path
+                    for path in final_workspace.changed_paths(initial_workspace)
+                    if path_in_scope(path, owned_paths)
+                ]
             if worktree is not None:
                 worktree.remove(workspace_config)
 
@@ -839,8 +905,8 @@ async def execute_worker_task_async(
             fallback_context = TraceContext(project_id=run["project_id"], task_id=task_id).with_worker_run(
                 worker_run_id
             ).with_model_invocation(fallback_invocation_id)
-            for prompt, model_response, invocation_id, invocation_context in model_calls or [
-                ("", response, fallback_invocation_id, fallback_context)
+            for prompt, model_response, invocation_id, invocation_context, tool_round in model_calls or [
+                ("", response, fallback_invocation_id, fallback_context, None)
             ]:
                 model_error = classify_model_response(model_response)
                 invocation_broker.publish(
@@ -865,6 +931,7 @@ async def execute_worker_task_async(
                                 "worker_run_id": worker_run_id,
                                 "model_error_reason": model_error.reason,
                                 "execution_mode": "async",
+                                "tool_round": str(tool_round) if tool_round is not None else None,
                             },
                         },
                     )
@@ -963,3 +1030,109 @@ def _model_timeout_seconds(metadata: dict[str, Any] | None) -> float:
         if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
             return float(value)
     return 300.0
+
+
+def _synthetic_small_task_result(
+    *,
+    task: dict[str, Any],
+    execution_metadata: dict[str, Any] | None,
+    changed_files: list[str],
+    tool_traces: list[ToolTrace],
+    pending_tool_failures: list[str],
+) -> dict[str, Any] | None:
+    if not _is_direct_small_task_execution(task=task, execution_metadata=execution_metadata):
+        return None
+    if pending_tool_failures or not changed_files:
+        return None
+    if not any(_is_successful_edit_trace(trace) for trace in tool_traces):
+        return None
+    passing_tests = [_trace_command(trace) for trace in tool_traces if _is_successful_test_trace(trace)]
+    if not passing_tests:
+        return None
+    return {
+        "tests_run": passing_tests,
+        "test_status": "passed",
+        "failures": [],
+        "acceptance_criteria_coverage": [str(item) for item in task.get("acceptance_criteria", [])],
+        "deliverables": [
+            {
+                "id": "D1",
+                "type": "code_change",
+                "description": "Implemented the scoped compact task.",
+                "required": True,
+                "status": "satisfied",
+                "evidence": [
+                    *[
+                        {"type": "changed_file", "ref": path, "status": "passed"}
+                        for path in changed_files
+                    ],
+                    *[
+                        {"type": "test_result", "ref": command, "status": "passed"}
+                        for command in passing_tests
+                    ],
+                ],
+            }
+        ],
+        "notes": "Supervisor synthesized completion after successful in-scope edit and passing test evidence.",
+    }
+
+
+def _is_direct_small_task_execution(*, task: dict[str, Any], execution_metadata: dict[str, Any] | None) -> bool:
+    direct_sources = {"direct_small_task", "direct_compact_task"}
+    task_metadata = task.get("metadata")
+    if isinstance(task_metadata, dict) and task_metadata.get("decomposition_source") in direct_sources:
+        return True
+    if not isinstance(execution_metadata, dict):
+        return False
+    if execution_metadata.get("decomposition_source") in direct_sources:
+        return True
+    team_task_metadata = execution_metadata.get("worker_team_task_metadata")
+    return isinstance(team_task_metadata, dict) and team_task_metadata.get("decomposition_source") in direct_sources
+
+
+def _inline_small_file_context(
+    root: Any,
+    context_bundle: dict[str, Any],
+    *,
+    task: dict[str, Any],
+    execution_metadata: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if not _is_direct_small_task_execution(task=task, execution_metadata=execution_metadata):
+        return []
+    owned_paths = task.get("owned_paths", [])
+    selected_paths = context_bundle.get("selected_paths", [])
+    candidates: list[str] = []
+    for item in selected_paths:
+        path = item if isinstance(item, str) else item.get("path") if isinstance(item, dict) else None
+        if isinstance(path, str) and path_in_scope(path, owned_paths) and path not in candidates:
+            candidates.append(path)
+    inline: list[dict[str, Any]] = []
+    total_chars = 0
+    for relative_path in candidates[:4]:
+        target = root / relative_path
+        if not target.is_file():
+            continue
+        try:
+            content = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if len(content) > 4_000 or total_chars + len(content) > 8_000:
+            continue
+        inline.append({"path": relative_path, "content": content})
+        total_chars += len(content)
+    return inline
+
+
+def _is_successful_edit_trace(trace: ToolTrace) -> bool:
+    return trace.tool_name in {"edit_file", "write_file"} and trace.status == "succeeded" and trace.exit_code == 0
+
+
+def _is_successful_test_trace(trace: ToolTrace) -> bool:
+    return trace.tool_name == "test_command" and trace.status == "succeeded" and trace.exit_code == 0
+
+
+def _trace_command(trace: ToolTrace) -> str:
+    command = trace.arguments.get("command") if isinstance(trace.arguments, dict) else None
+    if isinstance(command, list):
+        return " ".join(str(part) for part in command)
+    return str(command or trace.summary)

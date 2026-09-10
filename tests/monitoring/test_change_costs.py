@@ -29,7 +29,11 @@ def test_list_accepted_change_costs_reports_and_filters_no_change_runs(monkeypat
     monkeypatch.setattr(
         change_costs,
         "get_model_invocation_result",
-        lambda conn, invocation_id: {"token_usage": '{"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10}'},
+        lambda conn, invocation_id: {
+            "role": "general_software_engineer",
+            "metadata": '{"worker_run_id": "run-change", "tool_round": "2"}',
+            "token_usage": '{"prompt_tokens": 8, "completion_tokens": 2, "total_tokens": 10}',
+        },
     )
     monkeypatch.setattr(change_costs, "get_tool_result", lambda conn, request_id: {"duration_ms": 12})
     monkeypatch.setattr(
@@ -45,6 +49,7 @@ def test_list_accepted_change_costs_reports_and_filters_no_change_runs(monkeypat
     assert len(report) == 1
     assert report[0]["accepted_change_id"] == "run-change"
     assert report[0]["total_tokens"] == 10
+    assert report[0]["model_tokens_by_phase"] == {"worker_tool_round": 10}
     assert report[0]["tool_duration_ms"] == 12
     assert report[0]["changed_files"] == ["src/changed.py"]
 

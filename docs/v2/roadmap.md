@@ -73,16 +73,99 @@ roadmap and retain only any useful evidence or audit capabilities.
 
 Goal: make quality and speed observable before optimizing the system further.
 
-Status: postponed until the same 2-5 satisfactory dogfood iterations exist. Benchmark definitions need real baseline evidence from completed worker-team cycles; implementing benchmark storage and gates before that risks measuring an unstable control loop instead of useful project quality and speed.
+Status: active. Live E2E dogfood runs now provide enough baseline evidence to
+start optimizing the worker-team loop. The benchmark focus for this phase is raw
+`project_activity`: model calls, tokens, tool executions, retries, elapsed time,
+and operator gates per completed task.
 
 Deliverables:
 
-1. Initial project benchmark scaffolding.
+1. Initial project benchmark scaffolding. Implemented.
 2. Regression coverage benchmark.
 3. Worker-loop speed benchmark.
 4. Task overhead benchmark: model calls, tool calls, retries, elapsed time, and operator gates per completed task.
 5. Codebase maintainability benchmark: large files, large functions/classes, dead code indicators, duplicate or single-use abstractions, and test coverage by touched area.
 6. Benchmark history records and CLI inspection.
+7. Opt-in benchmark fixture ladder covering intermediate, large, and stress
+   tasks between the smoke suite and 2M-token scale. Implemented under
+   `fixtures/benchmark_tasks`; live execution is gated by
+   `ASEC_RUN_LIVE_MODEL_TESTS=1` and `ASEC_LIVE_BENCHMARK_TASKS`.
+
+Current optimization baseline:
+
+| Fixture | Model calls | Tokens | Tool executions | Result |
+| --- | ---: | ---: | ---: | --- |
+| `simple_bug` | 1 | 7,554 | 2 | specs passed |
+| `substantial_upgrade` | 19 | 203,262 | 26 | specs passed |
+| `greenfield_from_scratch` | 36 | 380,146 | 74 | specs passed after repair |
+
+Latest post-optimization live run:
+
+| Fixture | Model calls | Tokens | Tool executions | Result |
+| --- | ---: | ---: | ---: | --- |
+| `simple_bug` | 1 | 7,363 | 2 | specs passed |
+| `substantial_upgrade` | 16 | 178,844 | 26 | specs passed |
+| `greenfield_from_scratch` | 22 | 235,892 | 54 | specs passed |
+
+Additional opt-in benchmark ladder:
+
+| Fixture | Latest Result | Model calls | Tokens | Expected Token Band |
+| --- | --- | ---: | ---: | ---: |
+| `notes_search_upgrade` | specs passed, within band | 1 | 9,843 | 7k-20k |
+| `config_merge_upgrade` | specs passed, within band | 7 | 59,516 | 45k-100k |
+| `workflow_rules_engine` | specs passed, within band | 11 | 124,365 | 90k-160k |
+| `audit_log_upgrade` | specs passed, within band | 19 | 210,555 | 90k-220k |
+| `plugin_registry_service` | specs passed, within band | 42 | 465,609 | 350k-650k |
+| `enterprise_billing_stress` | specs passed, opt-in stress | 48 | 589,001 | 450k-750k |
+
+Historical calibration notes: the low end was not a ladder yet because
+`csv_stats_cli` and `notes_search_upgrade` both routed through the compact
+single-worker path. `csv_stats_cli` was removed from the active fixture ladder,
+and `config_merge_upgrade` plus `audit_log_upgrade` were added between notes
+and workflow. The first live run of the original `config_merge_upgrade` shape
+reached 616,389 tokens, looped in focused verification, and still failed 3 of 4
+specs when interrupted, so it has been redefined around nested overlay merge
+behavior only. A second run showed the code and CLI work completing around 73k
+tokens, but README work pushed the task out of band, so the fixture is now
+code-only. A third run still routed through model decomposition because the task
+text used `refactor`, which disables compact routing, so the fixture has been
+renamed and retasked as the same package upgrade. After adding missing
+`python_files = spec_*.py` pytest collection settings to the new fixtures,
+`config_merge_upgrade` passed through the compact route at 59,516 tokens.
+`audit_log_upgrade` was repaired by making the query output shape explicit and
+passed at 210,555 tokens. Direct parent validation was fixed to execute tests in
+the project repo path instead of the ASEC state root; after that,
+`enterprise_billing_stress` passed at 589,001 tokens. The representative passing
+ladder now starts at `notes_search_upgrade` around 10k tokens and ends at
+`enterprise_billing_stress` around 600k tokens.
+
+Optimization backlog:
+
+1. Generalize the direct small-task route into a compact-task route for cohesive
+   small greenfield and medium implementation work. Started as
+   `direct_compact_task`; extended to small single-package substantial upgrades
+   after the Todo CLI benchmark regressed under multi-slice decomposition.
+2. Add quality gates to benchmarks so passing specs do not hide poor package
+   structure, such as putting non-trivial Python implementation logic in
+   `__init__.py`. Started for the greenfield Python package fixture.
+3. Execute deterministic parent validation without a model when a validation
+   task only needs allowlisted repo-native test commands. Implemented for
+   validation-only parent tasks with `estimated_writes=0`.
+4. Classify failed parent specs into focused repair tasks before broad replan.
+5. Avoid repeated full parent-suite execution on intermediate deferred-parent
+   slices when those failures are known to depend on later slices.
+6. Reuse existing continuation tasks instead of appending unbounded
+   continuation descendants. Implemented after the stress run produced repeated
+   documentation continuation tasks.
+7. Slim worker prompts after call count has been reduced.
+
+Initial raw token gates:
+
+| Fixture | Target | Warning | Fail |
+| --- | ---: | ---: | ---: |
+| `simple_bug` | <= 10k | > 25k | > 50k |
+| `substantial_upgrade` | <= 100k | > 200k | > 350k |
+| `greenfield_from_scratch` | <= 150k | > 300k | > 500k |
 
 ## V2.5 Original Graph Alignment
 

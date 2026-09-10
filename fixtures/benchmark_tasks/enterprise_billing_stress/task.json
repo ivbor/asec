@@ -1,0 +1,27 @@
+{
+  "id": "benchmark_enterprise_billing_stress",
+  "kind": "benchmark_stress_600k",
+  "title": "Build Enterprise Billing Reconciliation Platform",
+  "task": "Build a working enterprise billing reconciliation platform from the client's description. The system must ingest customers, plans, subscriptions, usage events, invoices, payments, credits, taxes, and disputes from JSON files; validate referential integrity; compute prorated invoice lines; reconcile payments and credits; detect anomalies; produce monthly revenue reports; expose a CLI with ingest, invoice, reconcile, anomalies, and report commands; persist state in deterministic JSON; and document the architecture, data model, and commands. Duplicate usage events must be billed once, not once per duplicate record. A duplicate_usage anomaly object must contain exactly type, usage_ids, subscription_id, and date. This is a stress benchmark intended to exercise multi-module planning, repair, and validation.",
+  "owned_paths": ["billing_platform", "README.md"],
+  "acceptance_criteria": [
+    "all JSON input entities are validated with clear errors",
+    "subscriptions and usage generate deterministic monthly invoices",
+    "plan changes and cancellations are prorated by day",
+    "payments and credits reconcile against invoice balances",
+    "taxes are applied by customer region",
+    "anomaly detection reports duplicate usage and negative balances with stable exact output shapes",
+    "monthly revenue report aggregates invoiced, paid, outstanding, credits, and tax",
+    "CLI supports ingest, invoice, reconcile, anomalies, and report commands",
+    "state persists deterministically as JSON",
+    "README documents architecture, data model, commands, and assumptions"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 450000, "target": 600000, "max": 750000},
+    "size_label": "stress_600k",
+    "purpose": "passing stress benchmark for multi-module product delivery and repair loops",
+    "run_by_default": false,
+    "calibration_status": "passed_live_run"
+  }
+}

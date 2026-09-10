@@ -36,7 +36,7 @@ def handle_worker_team_without_ready_tasks(
 ) -> bool:
     reconcile_terminal_running_team_tasks(conn, config, worker_team_id=worker_team_id)
     team_tasks = list_worker_team_tasks(conn, worker_team_id)
-    statuses = {task["status"] for task in team_tasks}
+    statuses = {_effective_terminal_status(task) for task in team_tasks}
     if not team_tasks:
         complete_worker_team(conn, config, worker_team_id=worker_team_id, status="failed", actor="team_lead")
         return True
@@ -84,6 +84,18 @@ def record_worker_team_slice_result(
         actor="team_lead",
     )
     team_tasks = list_worker_team_tasks(conn, worker_team_id)
+    current_team_task = next((task for task in team_tasks if task["id"] == worker_team_task_id), None)
+    if terminal == "succeeded" and _is_parent_validation_task(current_team_task):
+        for pending_task in [task for task in team_tasks if task["status"] == "pending"]:
+            complete_worker_team_task(
+                conn,
+                config,
+                worker_team_task_id=pending_task["id"],
+                status="skipped",
+                blocker="superseded by passing parent validation",
+                actor="team_lead",
+            )
+        team_tasks = list_worker_team_tasks(conn, worker_team_id)
     pending = [task for task in team_tasks if task["status"] == "pending"]
     running = [task for task in team_tasks if task["status"] == "running"]
     if terminal == "succeeded" and pending:
@@ -91,7 +103,7 @@ def record_worker_team_slice_result(
         return
     if running:
         return
-    statuses = {task["status"] for task in team_tasks}
+    statuses = {_effective_terminal_status(task) for task in team_tasks}
     if statuses == {"succeeded"}:
         team_status = "succeeded"
     elif "blocked" in statuses:
@@ -138,6 +150,21 @@ def _team_task_blocker(
         parts.append(f"blocker_type:{blocker_type}")
     parts.extend(str(failure) for failure in failures if str(failure).strip())
     return "; ".join(parts) or None
+
+
+def _is_parent_validation_task(task: dict[str, object] | None) -> bool:
+    if not isinstance(task, dict):
+        return False
+    metadata = task.get("metadata")
+    return isinstance(metadata, dict) and metadata.get("validation_scope") == "parent"
+
+
+def _effective_terminal_status(task: dict[str, object]) -> str:
+    if task["status"] == "skipped" and str(task.get("blocker") or "").startswith(
+        ("superseded by team-lead replan", "superseded by passing parent validation")
+    ):
+        return "succeeded"
+    return str(task["status"])
 
 
 def return_parent_task_to_ready(

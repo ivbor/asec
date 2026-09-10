@@ -16,6 +16,7 @@ from asec.control.tasks import create_task, get_task
 from asec.tracing import list_trace_events
 from asec.worker.tool_contracts import MAX_WORKER_READ_FILE_REQUESTS
 from asec.worker.tool_loop import tool_failure_message
+from asec.worker.execution_results import ToolTrace
 from asec.worker.worker_execution import execute_worker_task, execute_worker_task_async
 from asec.tools.results import ToolExecutionResult
 from asec.worker.workers import get_worker_run
@@ -964,6 +965,78 @@ def test_execute_worker_task_enforces_phase4_tool_requests(conn, config):
     artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
     payload = json.loads(read_artifact(config, artifact["content_ref"]))
     assert payload["tool_request_ids"] == run["tool_request_ids"]
+
+
+def test_execute_worker_task_synthesizes_small_bugfix_completion_after_passing_tools(conn, config, monkeypatch):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "tool_execution_requests": [
+                {
+                    "tool_name": "write_file",
+                    "arguments": {"path": "pkg/validation.json", "content": "{\"status\": \"passed\"}\n"},
+                    "working_directory": ".",
+                },
+                {
+                    "tool_name": "test_command",
+                    "arguments": {"command": ["python", "-m", "json.tool", "pkg/validation.json"]},
+                    "working_directory": ".",
+                },
+            ],
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "notes": "Requested supervised edit and validation.",
+            },
+        }
+    )
+    tool_trace = ToolTrace(
+        request_id="tool-1",
+        tool_name="write_file",
+        arguments={"path": "pkg/validation.json", "content": "{\"status\": \"passed\"}\n"},
+        working_directory=".",
+        status="succeeded",
+        exit_code=0,
+        summary="wrote pkg/validation.json",
+    )
+    test_trace = ToolTrace(
+        request_id="tool-2",
+        tool_name="test_command",
+        arguments={"command": ["python", "-m", "json.tool", "pkg/validation.json"]},
+        working_directory=".",
+        status="succeeded",
+        exit_code=0,
+        summary="json validation passed",
+    )
+
+    def fake_execute_reported_tool_requests(*args, **kwargs):
+        (config.root / "pkg" / "validation.json").write_text("{\"status\": \"passed\"}\n", encoding="utf-8")
+        return [], [], [tool_trace, test_trace]
+
+    monkeypatch.setattr(
+        "asec.worker.worker_execution.execute_reported_tool_requests",
+        fake_execute_reported_tool_requests,
+    )
+
+    result = execute_worker_task(
+        conn,
+        config,
+        task_id=task_id,
+        client=ToolRequestClient(content),
+        metadata={"worker_team_task_metadata": {"decomposition_source": "direct_small_task"}},
+    )
+
+    assert len(result.model_invocation_ids) == 1
+    assert result.changed_files == ["pkg/validation.json"]
+    assert result.failures == []
+    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["test_status"] == "passed"
+    assert payload["tests_run"] == ["python -m json.tool pkg/validation.json"]
+    assert payload["notes"].startswith("Supervisor synthesized completion")
 
 
 def test_execute_worker_task_retries_missing_owned_file_read_as_create_file_feedback(conn, config):

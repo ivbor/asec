@@ -1,0 +1,21 @@
+{
+  "id": "benchmark_notes_search_upgrade",
+  "kind": "benchmark_compact_10k",
+  "title": "Upgrade Notes Search with tags, snippets, and ranking",
+  "task": "Upgrade the existing notes search package. Preserve plain text search. Add front-matter tag parsing, tag filters, case-insensitive ranking by title match before body match, snippet generation around the first match, and a CLI --tag option that can be repeated.",
+  "owned_paths": ["notes_search"],
+  "acceptance_criteria": [
+    "plain text search still returns matching notes",
+    "YAML-like front matter tags are parsed",
+    "tag filters restrict results",
+    "title matches rank before body matches",
+    "snippets include nearby match context",
+    "CLI accepts repeated --tag filters and emits JSON"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 7000, "target": 10000, "max": 20000},
+    "size_label": "compact_10k",
+    "purpose": "compact single-package feature expansion and representative lower ladder endpoint"
+  }
+}

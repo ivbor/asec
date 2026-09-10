@@ -38,6 +38,8 @@ def build_worker_execution_prompt(
     read_file_requests_used: int = 0,
     max_read_file_requests: int = MAX_WORKER_READ_FILE_REQUESTS,
     model_timeout_seconds: float | None = None,
+    small_task_mode: bool = False,
+    inline_file_context: list[dict[str, Any]] | None = None,
 ) -> str:
     instruction = (
         "Plan the task and return supervised tool requests only. Do not edit files directly. "
@@ -55,8 +57,41 @@ def build_worker_execution_prompt(
     prompt_task, parent_task = team_task_prompt_scope(task, plan)
     read_budget_remaining = max(max_read_file_requests - read_file_requests_used, 0)
     timeout = model_timeout_seconds if model_timeout_seconds is not None else 300.0
+    if enforce_tool_loop and small_task_mode and (tool_round is None or tool_round == 1):
+        return json.dumps(
+            _small_task_initial_prompt_payload(
+                task=prompt_task,
+                parent_task=parent_task,
+                context_bundle=context_bundle,
+                inline_file_context=inline_file_context or [],
+                tool_round=tool_round,
+                max_tool_rounds=max_tool_rounds,
+                model_timeout_seconds=timeout,
+            ),
+            indent=2,
+            sort_keys=True,
+        )
+    if enforce_tool_loop and tool_round is not None and tool_round > 1:
+        return json.dumps(
+            _worker_followup_prompt_payload(
+                task=prompt_task,
+                parent_task=parent_task,
+                read_budget_remaining=read_budget_remaining,
+                tool_traces=tool_traces or [],
+                tool_round=tool_round,
+                max_tool_rounds=max_tool_rounds,
+                edit_attempts_used=edit_attempts_used,
+                read_file_requests_used=read_file_requests_used,
+                max_read_file_requests=max_read_file_requests,
+                model_timeout_seconds=timeout,
+                small_task_mode=small_task_mode,
+            ),
+            indent=2,
+            sort_keys=True,
+        )
     return json.dumps(
         {
+            "prompt_mode": "initial",
             "instruction": instruction,
             "task": prompt_task,
             "parent_task": parent_task,
@@ -94,7 +129,7 @@ def build_worker_execution_prompt(
                 "max_rounds": max_tool_rounds,
                 "max_edits": max_tool_rounds,
                 "edit_attempts_used": edit_attempts_used,
-                "tool_traces": [trace.to_prompt_payload() for trace in tool_traces or []],
+                "tool_traces": [_compact_tool_trace_payload(trace) for trace in tool_traces or []],
                 "completion_signal": (
                     "Return an empty tool_execution_requests list when implementation and validation are complete."
                 ),
@@ -232,12 +267,177 @@ def build_worker_execution_prompt(
     )
 
 
+def _worker_followup_prompt_payload(
+    *,
+    task: dict[str, Any],
+    parent_task: dict[str, Any] | None,
+    read_budget_remaining: int,
+    tool_traces: list[ToolTrace],
+    tool_round: int,
+    max_tool_rounds: int | None,
+    edit_attempts_used: int,
+    read_file_requests_used: int,
+    max_read_file_requests: int,
+    model_timeout_seconds: float,
+    small_task_mode: bool = False,
+) -> dict[str, Any]:
+    result_expectation = (
+        "Return only tool_execution_requests until a validation command passes. After passing validation, "
+        "the supervisor may synthesize the final worker_result from changed files and tool evidence."
+        if small_task_mode
+        else (
+            "When done, return worker_result with tests_run, test_status, failures, acceptance coverage, "
+            "deliverables with evidence, notes, and unresolved risks. Do not repeat tool schemas or prior context."
+        )
+    )
+    return {
+        "prompt_mode": "tool_loop_followup_delta",
+        "instruction": (
+            "Continue the same supervised worker task using the prior stable context and contracts. "
+            "Use the new tool_traces to either request the next necessary supervised tools or return final worker_result."
+        ),
+        "task": task,
+        "parent_task": parent_task,
+        "stable_context_refs": {
+            "context_bundle": "provided in round 1; request code_intelligence_query for omitted structured context",
+            "tool_request_contract": "provided in round 1; valid tool names and argument schemas are unchanged",
+            "test_command_policy": "provided in round 1; command allowlist restrictions are unchanged",
+            "deliverable_contract": "provided in round 1; final worker_result.deliverables still required",
+            "path_expansion_contract": "provided in round 1; path expansion shape and rules are unchanged",
+        },
+        "discovery_contract": {
+            "read_file_budget": {
+                "max_requests": max_read_file_requests,
+                "used": read_file_requests_used,
+                "remaining": read_budget_remaining,
+                "status": _read_file_budget_status(read_budget_remaining),
+            },
+        },
+        "tool_loop": {
+            "round": tool_round,
+            "max_rounds": max_tool_rounds,
+            "max_edits": max_tool_rounds,
+            "edit_attempts_used": edit_attempts_used,
+            "tool_traces": [_compact_tool_trace_payload(trace) for trace in tool_traces],
+            "completion_signal": "Return an empty tool_execution_requests list when implementation and validation are complete.",
+        },
+        "execution_budget": {
+            "model_timeout_seconds": model_timeout_seconds,
+            "instruction": "Finish from the observed traces. Avoid re-planning unless a trace shows a concrete blocker.",
+        },
+        "result_expectation": result_expectation,
+    }
+
+
+def _small_task_initial_prompt_payload(
+    *,
+    task: dict[str, Any],
+    parent_task: dict[str, Any] | None,
+    context_bundle: dict[str, Any],
+    inline_file_context: list[dict[str, Any]],
+    tool_round: int | None,
+    max_tool_rounds: int | None,
+    model_timeout_seconds: float,
+) -> dict[str, Any]:
+    payload = {
+        "prompt_mode": "small_task_initial",
+        "instruction": (
+            "Execute this compact task through supervised tool requests. Use inline_file_context first. "
+            "If the fix is clear, request the edit and validation test in the same response."
+        ),
+        "task": task,
+        "parent_task": parent_task,
+        "context_bundle": _compact_small_task_context(context_bundle),
+        "inline_file_context": inline_file_context,
+        "tool_loop": {
+            "round": tool_round,
+            "max_rounds": max_tool_rounds,
+            "max_edits": max_tool_rounds,
+            "edit_attempts_used": 0,
+            "tool_traces": [],
+            "completion_signal": (
+                "After a supervised edit and passing validation, the supervisor can synthesize worker_result; "
+                "do not spend a model round only to summarize."
+            ),
+        },
+        "tool_request_contract": {
+            "enabled": True,
+            "field_name": "tool_execution_requests",
+            "allowed_tools": [
+                "edit_file",
+                "write_file",
+                "test_command",
+                "read_file",
+                "list_files",
+                "git_status",
+                "code_intelligence_query",
+            ],
+            "required_shapes": {
+                "edit_file": {"path": "relative/path.py", "old": "exact current text", "new": "replacement text"},
+                "write_file": {"path": "relative/path.py", "content": "full file content"},
+                "test_command": {"command": ["python", "-m", "pytest", "specs"]},
+            },
+        },
+        "test_command_policy": {
+            "allowed": "repo-native tests/build/check commands only; no shell or interpreter eval",
+            "preferred": task.get("test_expectations", []),
+        },
+        "result_expectation": (
+            "Prefer tool requests over prose. If validation has not passed yet, return tool_execution_requests. "
+            "Do not include blocker_report unless the task is actually blocked."
+        ),
+        "execution_budget": {"model_timeout_seconds": model_timeout_seconds},
+    }
+    package_layout = _python_package_layout_contract(task)
+    if package_layout is not None:
+        payload["python_package_layout_contract"] = package_layout
+    return payload
+
+
 def _read_file_budget_status(remaining: int) -> str:
     if remaining <= 0:
         return "exhausted: do not request read_file; use code_intelligence_query or report that decomposition is too broad"
     if remaining <= 1:
         return "critical: avoid additional read_file unless it targets the exact file and lines to edit"
     return "available"
+
+
+def _compact_tool_trace_payload(trace: ToolTrace) -> dict[str, Any]:
+    payload = trace.to_prompt_payload()
+    stdout = str(payload.get("stdout") or "")
+    stderr = str(payload.get("stderr") or "")
+    payload["stdout"] = _compact_stream(stdout, tool_name=trace.tool_name)
+    payload["stderr"] = _compact_stream(stderr, tool_name=trace.tool_name)
+    if stdout != payload["stdout"] or stderr != payload["stderr"]:
+        payload["output_compacted"] = True
+        payload["full_output_ref"] = trace.request_id
+    return payload
+
+
+def _compact_stream(value: str, *, tool_name: str) -> str:
+    if not value:
+        return ""
+    if tool_name == "read_file":
+        limit = 8000
+    elif tool_name == "test_command":
+        limit = 2200
+    else:
+        limit = 1200
+    if len(value) <= limit:
+        return value
+    if tool_name == "test_command":
+        failing_lines = [
+            line
+            for line in value.splitlines()
+            if line.startswith("FAILED ") or line.startswith("ERROR ") or "AssertionError" in line or "Traceback" in line
+        ][:20]
+        if failing_lines:
+            prefix = "\n".join(failing_lines)
+            remaining = max(400, limit - len(prefix) - 80)
+            return f"{prefix}\n\n[... compacted ...]\n{value[-remaining:]}"
+    head = value[: max(200, limit // 3)]
+    tail = value[-max(200, limit - len(head) - 40) :]
+    return f"{head}\n[... compacted ...]\n{tail}"
 
 
 def scope_worker_context_bundle(
@@ -316,6 +516,83 @@ def scope_worker_context_bundle(
             "navigation": "Use code_intelligence_query for omitted structured context before raw read_file.",
         },
     }
+
+
+def _compact_small_task_context(context_bundle: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "scope": "small_task_compact",
+        "full_context_available_via": "code_intelligence_query",
+        "task_id": context_bundle.get("task_id"),
+        "project_id": context_bundle.get("project_id"),
+        "owned_paths": context_bundle.get("owned_paths", []),
+        "starting_points": {
+            "primary_paths": _strip_context_reasons(
+                context_bundle.get("starting_points", {}).get("primary_paths", [])
+                if isinstance(context_bundle.get("starting_points"), dict)
+                else []
+            )[:4],
+            "primary_symbols": _strip_context_reasons(
+                context_bundle.get("starting_points", {}).get("primary_symbols", [])
+                if isinstance(context_bundle.get("starting_points"), dict)
+                else []
+            )[:8],
+        },
+        "selected_paths": context_bundle.get("selected_paths", [])[:6],
+        "selected_symbols": _compact_symbols(context_bundle.get("selected_symbols", []))[:10],
+    }
+
+
+def _python_package_layout_contract(task: dict[str, Any]) -> dict[str, Any] | None:
+    owned_paths = task.get("owned_paths")
+    if not isinstance(owned_paths, list):
+        return None
+    package_paths = [
+        str(path).strip("/")
+        for path in owned_paths
+        if isinstance(path, str)
+        and path.strip("/")
+        and "/" not in path.strip("/")
+        and not path.strip("/").endswith((".py", ".md", ".txt", ".json", ".toml", ".yaml", ".yml"))
+    ]
+    if not package_paths:
+        return None
+    return {
+        "package_paths": package_paths,
+        "rules": [
+            "Put non-trivial domain logic in normal modules such as core.py.",
+            "Put CLI entrypoint code for python -m PACKAGE in PACKAGE/__main__.py.",
+            "Keep PACKAGE/__init__.py limited to public exports and lightweight metadata.",
+        ],
+    }
+
+
+def _strip_context_reasons(items: Any) -> list[Any]:
+    if not isinstance(items, list):
+        return []
+    stripped = []
+    for item in items:
+        if isinstance(item, dict):
+            stripped.append({key: value for key, value in item.items() if key != "reasons"})
+        else:
+            stripped.append(item)
+    return stripped
+
+
+def _compact_symbols(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    compacted = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        compacted.append(
+            {
+                key: item.get(key)
+                for key in ["path", "qualified_name", "signature", "line_start", "line_end"]
+                if item.get(key) is not None
+            }
+        )
+    return compacted
 
 
 def team_task_prompt_scope(

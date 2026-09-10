@@ -1,0 +1,22 @@
+{
+  "id": "benchmark_plugin_registry_service",
+  "kind": "benchmark_large_500k",
+  "title": "Build Plugin Registry Service",
+  "task": "Build a local plugin registry service package from the client's description. Implement package upload from manifest dictionaries, semantic version resolution, dependency compatibility checks, enable/disable state, audit log records, import/export JSON persistence, and a CLI with publish, resolve, enable, disable, and export commands. Preserve deterministic ordering and validation errors.",
+  "owned_paths": ["plugin_registry", "README.md"],
+  "acceptance_criteria": [
+    "plugin manifests are validated and published by name and version",
+    "semantic version resolution chooses the newest compatible version",
+    "dependencies are checked against available plugin versions",
+    "plugins can be enabled and disabled with audit log entries",
+    "registry state can be exported and imported as JSON",
+    "CLI supports publish, resolve, enable, disable, and export",
+    "README documents manifest format and commands"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 350000, "target": 500000, "max": 650000},
+    "size_label": "large_500k",
+    "purpose": "large coherent greenfield service below stress scale"
+  }
+}

@@ -111,7 +111,11 @@ def cmd_worker_run_execute(args: argparse.Namespace) -> None:
             conn,
             config,
             task_id=args.task_id,
-            client=CodexCliClient(sandbox=args.sandbox, timeout_seconds=args.model_timeout_seconds),
+            client=CodexCliClient(
+                model=args.model,
+                sandbox=args.sandbox,
+                timeout_seconds=args.model_timeout_seconds,
+            ),
             plan=parse_optional_json(args.plan),
             actor=args.actor,
             started_by=args.started_by,

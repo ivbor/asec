@@ -1,0 +1,21 @@
+{
+  "id": "benchmark_audit_log_upgrade",
+  "kind": "benchmark_intermediate_140k",
+  "title": "Upgrade Audit Log with retention, signatures, and queries",
+  "task": "Upgrade the existing audit_log package into a deterministic append-only audit log library and CLI. This is a code-only benchmark; do not edit documentation. Preserve appending simple events. Add canonical JSON event serialization, hash chaining, HMAC signatures, signature verification, actor/action/time-range queries that return raw event payload dictionaries, retention pruning by timestamp, export summaries grouped by actor and action, and clear validation errors for tampered events. CLI syntax is: python -m audit_log --secret SECRET append LOG EVENT_JSON, python -m audit_log --secret SECRET verify LOG, python -m audit_log --secret SECRET query LOG [--actor ACTOR] [--action ACTION] [--start ISO] [--end ISO], python -m audit_log --secret SECRET prune LOG --before ISO, and python -m audit_log --secret SECRET summary LOG. CLI JSON must be sorted deterministically. Keep domain logic in audit_log/core.py, CLI code in audit_log/__main__.py, and audit_log/__init__.py limited to public exports.",
+  "owned_paths": ["audit_log"],
+  "acceptance_criteria": [
+    "append creates deterministic canonical records with hash chaining and HMAC signatures",
+    "tampered events fail verification with a VerificationError mentioning signature",
+    "queries filter by actor, action, and inclusive timestamp range and return raw event payload dictionaries",
+    "retention pruning removes older events while preserving verifiable remaining chain state and summary counts",
+    "CLI supports append, verify, query, prune, and summary with sorted JSON output",
+    "domain logic lives in audit_log/core.py and CLI code lives in audit_log/__main__.py"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 90000, "target": 140000, "max": 220000},
+    "size_label": "intermediate_140k",
+    "purpose": "passable audit-log package upgrade above workflow rules and below large service delivery"
+  }
+}

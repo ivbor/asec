@@ -225,6 +225,10 @@ def _add_model_arguments(parser: argparse.ArgumentParser) -> None:
         help="Timeout for each Codex CLI model invocation, separate from server tick and tool execution timeouts",
     )
     parser.add_argument(
+        "--model",
+        help="Codex model ID to use for every live Codex CLI invocation in this command",
+    )
+    parser.add_argument(
         "--no-worktree-isolation",
         action="store_true",
         help="Run dispatched workers in the main workspace instead of temporary git worktrees",
@@ -237,7 +241,11 @@ def _add_model_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _server_client_factory(args: argparse.Namespace):
-    return lambda: CodexCliClient(sandbox=args.model_sandbox, timeout_seconds=args.model_timeout_seconds)
+    return lambda: CodexCliClient(
+        model=args.model,
+        sandbox=args.model_sandbox,
+        timeout_seconds=args.model_timeout_seconds,
+    )
 
 
 def _validate_server_model_sandbox(args: argparse.Namespace) -> None:

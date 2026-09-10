@@ -131,6 +131,7 @@ def register_review_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     product_validation_run.add_argument("--owned-path", action="append")
     product_validation_run.add_argument("--actor", default="product_validator")
     product_validation_run.add_argument("--model-sandbox", default="danger-full-access")
+    product_validation_run.add_argument("--model", help="Codex model ID to use for live Codex CLI invocations")
     product_validation_run.add_argument("--model-timeout-seconds", type=float, default=300)
     product_validation_run.add_argument("--max-edits", type=int, default=3)
     product_validation_run.add_argument("--allow-direct-edits", action="store_true")
@@ -329,7 +330,11 @@ def cmd_product_validation_collect(args: argparse.Namespace) -> None:
 def cmd_product_validation_run(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     planning_factory = (
-        lambda: CodexCliClient(sandbox=args.model_sandbox, timeout_seconds=args.model_timeout_seconds)
+        lambda: CodexCliClient(
+            model=args.model,
+            sandbox=args.model_sandbox,
+            timeout_seconds=args.model_timeout_seconds,
+        )
         if args.execute_planning_models
         else None
     )
@@ -357,8 +362,13 @@ def cmd_product_validation_run(args: argparse.Namespace) -> None:
                 pm_answers=pm_answers,
                 approve_requirements=args.approve_requirements,
             ),
-            client_factory=lambda: CodexCliClient(sandbox=args.model_sandbox, timeout_seconds=args.model_timeout_seconds),
+            client_factory=lambda: CodexCliClient(
+                model=args.model,
+                sandbox=args.model_sandbox,
+                timeout_seconds=args.model_timeout_seconds,
+            ),
             team_lead_client_factory=lambda: CodexCliClient(
+                model=args.model,
                 sandbox=args.model_sandbox,
                 timeout_seconds=args.model_timeout_seconds,
             ),

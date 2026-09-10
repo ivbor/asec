@@ -1,0 +1,22 @@
+{
+  "id": "benchmark_workflow_rules_engine",
+  "kind": "benchmark_intermediate_120k",
+  "title": "Build Workflow Rules Engine",
+  "task": "Create a workflow rules engine inside the existing package. Rules are JSON objects with conditions and actions. Support all/any condition groups, comparison operators eq/ne/gt/gte/lt/lte/in/contains, deterministic action ordering by priority, validation errors for malformed rules, and a CLI that evaluates rules against an event JSON file. Keep domain logic in workflow_rules/core.py, CLI code in workflow_rules/__main__.py, and workflow_rules/__init__.py limited to public exports.",
+  "owned_paths": ["workflow_rules", "README.md"],
+  "acceptance_criteria": [
+    "rules with all and any condition groups evaluate correctly",
+    "comparison operators are implemented",
+    "matching actions are returned sorted by priority then rule id",
+    "malformed rules raise clear validation errors",
+    "CLI reads rules and event JSON and prints matching actions",
+    "domain logic lives in workflow_rules/core.py and CLI code lives in workflow_rules/__main__.py",
+    "README documents rule shape and CLI usage"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 90000, "target": 120000, "max": 160000},
+    "size_label": "intermediate_120k",
+    "purpose": "greenfield package smaller than the expense splitter benchmark"
+  }
+}

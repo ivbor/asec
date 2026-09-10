@@ -20,6 +20,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now, read_artifact
 from ..monitoring.audit import record_event
+from ..monitoring.storage.repositories.artifacts import get_artifact
 from ..runtime.config import Config
 from ..runtime.constants import WORKER_TEAM_STATUSES, WORKER_TEAM_TASK_STATUSES
 from .storage.repositories import worker_teams as team_repo
@@ -328,6 +329,7 @@ def list_ready_worker_team_tasks(
     conn: DatabaseConnection,
     worker_team_id: str,
     *,
+    config: Config | None = None,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     rows = team_repo.list_all_worker_team_tasks(conn, worker_team_id)
@@ -344,15 +346,134 @@ def list_ready_worker_team_tasks(
         or (row["status"] == "skipped" and str(row["blocker"] or "").startswith("superseded by team-lead replan"))
     }
     ready: list[dict[str, Any]] = []
+    parent_tests_already_passed = config is not None and any(
+        _succeeded_deferred_slice_passed_parent_tests(conn, config, row) for row in rows
+    )
     for row in rows:
         if row["status"] != "pending":
+            continue
+        if parent_tests_already_passed and _row_validation_scope(row) == "parent":
+            ready.append(team_task_dict(row))
             continue
         dependencies = json.loads(row["dependencies"])
         if all(dependency in completed_titles or dependency in completed_ids for dependency in dependencies):
             ready.append(team_task_dict(row))
-            if limit is not None and len(ready) >= limit:
-                break
+    ready = _prioritize_replanned_repair_tasks(rows, ready)
+    ready = _prioritize_parent_validation_if_parent_tests_passed(conn, config, rows, ready)
+    if limit is not None:
+        ready = ready[:limit]
     return ready
+
+
+def _prioritize_replanned_repair_tasks(rows: list[Any], ready: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    superseded_ids = {
+        row["id"]
+        for row in rows
+        if row["status"] == "skipped" and str(row["blocker"] or "").startswith("superseded by team-lead replan")
+    }
+    if not superseded_ids:
+        return ready
+    superseded_titles = {row["title"] for row in rows if row["id"] in superseded_ids}
+    repair_ids = {
+        row["id"]
+        for row in rows
+        if row["status"] == "pending" and superseded_ids.intersection(_replan_retry_internal_task_ids(row))
+    }
+    ready_repair_ids = {task["id"] for task in ready if task["id"] in repair_ids}
+    if not ready_repair_ids:
+        return ready
+    blocked_downstream_ids = {
+        task["id"]
+        for task in ready
+        if task["id"] not in ready_repair_ids
+        and any(dependency in superseded_titles or dependency in superseded_ids for dependency in task.get("dependencies", []))
+    }
+    repair_tasks = [task for task in ready if task["id"] in ready_repair_ids]
+    other_tasks = [task for task in ready if task["id"] not in ready_repair_ids and task["id"] not in blocked_downstream_ids]
+    return repair_tasks + other_tasks
+
+
+def _replan_retry_internal_task_ids(row: Any) -> set[str]:
+    try:
+        metadata = json.loads(row["metadata"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return set()
+    if not metadata.get("replanned"):
+        return set()
+    retry_ids = metadata.get("replan_retry_internal_task_ids")
+    if not isinstance(retry_ids, list):
+        return set()
+    return {str(task_id) for task_id in retry_ids}
+
+
+def _prioritize_parent_validation_if_parent_tests_passed(
+    conn: DatabaseConnection,
+    config: Config | None,
+    rows: list[Any],
+    ready: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if config is None or len(ready) < 2:
+        return ready
+    validation_tasks = [task for task in ready if task.get("metadata", {}).get("validation_scope") == "parent"]
+    if not validation_tasks:
+        return ready
+    if not any(_succeeded_deferred_slice_passed_parent_tests(conn, config, row) for row in rows):
+        return ready
+    validation_ids = {task["id"] for task in validation_tasks}
+    return validation_tasks + [task for task in ready if task["id"] not in validation_ids]
+
+
+def _succeeded_deferred_slice_passed_parent_tests(conn: DatabaseConnection, config: Config, row: Any) -> bool:
+    if row["status"] != "succeeded":
+        return False
+    if _row_validation_scope(row) != "deferred_parent":
+        return False
+    result_ref = row["result_ref"]
+    if not result_ref:
+        return False
+    artifact = get_artifact(conn, str(result_ref))
+    if artifact is None:
+        return False
+    try:
+        payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    except (OSError, TypeError, ValueError, KeyError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    changed_files = payload.get("changed_files")
+    tests_run = payload.get("tests_run")
+    acceptance_coverage = payload.get("acceptance_criteria_coverage")
+    return (
+        payload.get("test_status") == "passed"
+        and isinstance(changed_files, list)
+        and any(isinstance(path, str) and path for path in changed_files)
+        and isinstance(tests_run, list)
+        and any(isinstance(command, str) and command.strip() for command in tests_run)
+        and _covers_parent_acceptance(conn, row, acceptance_coverage)
+    )
+
+
+def _row_validation_scope(row: Any) -> str:
+    try:
+        metadata = json.loads(row["metadata"] or "{}")
+    except (TypeError, json.JSONDecodeError, KeyError, IndexError):
+        metadata = {}
+    return str(metadata.get("validation_scope") or "slice")
+
+
+def _covers_parent_acceptance(conn: DatabaseConnection, row: Any, acceptance_coverage: object) -> bool:
+    if not isinstance(acceptance_coverage, list):
+        return False
+    parent = team_repo.get_task(conn, str(row["task_id"]))
+    if parent is None:
+        return False
+    try:
+        parent_acceptance = json.loads(parent["acceptance_criteria"] or "[]")
+    except (TypeError, json.JSONDecodeError, KeyError, IndexError):
+        parent_acceptance = []
+    if len(acceptance_coverage) < len(parent_acceptance):
+        return False
+    return not any("unsatisfied" in str(item).lower() for item in acceptance_coverage)
 
 
 def start_worker_team_task(
@@ -444,6 +565,8 @@ def apply_worker_team_parent_review(
     if selected_decision not in {"accept", "continue_some", "retry_some", "retry_all"}:
         raise ValueError(f"invalid worker team parent review decision: {selected_decision}")
     if selected_decision == "accept":
+        if team["status"] != "succeeded":
+            complete_worker_team(conn, config, worker_team_id=worker_team_id, status="succeeded", actor=actor)
         _record_parent_review_decision(
             conn,
             config,
@@ -719,6 +842,19 @@ def _continue_worker_team_tasks(
                 continue
         elif retry_mode == "validation_only":
             verification_only = True
+        if metadata.get("continued_from_worker_team_task_id"):
+            team_repo.reset_worker_team_task_for_retry(conn, worker_team_task_id=task_id)
+            reused_task_ids.append(task_id)
+            record_event(
+                conn,
+                config,
+                actor=actor,
+                event_type="worker_team.continuation_task.reused",
+                target_type="worker_team_task",
+                target_id=task_id,
+                metadata={"retry_mode": retry_mode, "reason": review.get("reason")},
+            )
+            continue
         prior_max_read_file_requests = metadata.get("max_read_file_requests")
         if not isinstance(prior_max_read_file_requests, int) or isinstance(prior_max_read_file_requests, bool):
             prior_max_read_file_requests = MAX_WORKER_READ_FILE_REQUESTS
@@ -887,6 +1023,8 @@ def _needs_verification_continuation(
     if not prior_changed_files:
         return False
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if metadata.get("verification_only"):
+        return False
     intent = metadata.get("task_intent") if isinstance(metadata.get("task_intent"), dict) else {}
     deliverables = intent.get("deliverable_types", []) if isinstance(intent, dict) else []
     implementation_intent = bool(metadata.get("verification_only")) or bool(intent.get("requires_code_change")) or str(intent.get("task_kind") or "").lower() in {
@@ -951,6 +1089,8 @@ def _record_parent_review_decision(
     metadata["parent_review_history"] = history
     metadata["last_parent_review_decision"] = applied
     metadata.pop("parent_review", None)
+    if decision == "accept":
+        metadata.pop("pending_replan", None)
     team_repo.update_worker_team_metadata(
         conn,
         worker_team_id=worker_team_id,
