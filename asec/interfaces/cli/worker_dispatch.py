@@ -4,7 +4,7 @@ import argparse
 import json
 
 from ...model_clients.codex_cli import CodexCliClient
-from ...worker.worker_dispatcher import dispatch_parallel_workers, get_sprint_worker_run, list_sprint_worker_runs
+from ...worker.worker_dispatcher import dispatch_parallel_workers_async, get_sprint_worker_run, list_sprint_worker_runs
 from .arguments import add_metadata_argument, parse_optional_json
 from .context import conn_from_args
 from .worker_execution_args import (
@@ -36,7 +36,7 @@ def register_worker_dispatch_commands(worker_sub: argparse._SubParsersAction[arg
     worker_dispatch_list.set_defaults(func=cmd_worker_dispatch_list)
 
 
-def cmd_worker_dispatch_run(args: argparse.Namespace) -> None:
+async def cmd_worker_dispatch_run(args: argparse.Namespace) -> None:
     if not args.task_id and not args.project_id and not args.sprint_plan_id:
         raise SystemExit("worker dispatch run requires --task-id, --project-id, or --sprint-plan-id")
     validate_model_sandbox_with_isolation(
@@ -48,7 +48,7 @@ def cmd_worker_dispatch_run(args: argparse.Namespace) -> None:
     )
     config, conn = conn_from_args(args)
     with conn:
-        result = dispatch_parallel_workers(
+        result = await dispatch_parallel_workers_async(
             conn,
             config,
             client_factory=lambda: CodexCliClient(

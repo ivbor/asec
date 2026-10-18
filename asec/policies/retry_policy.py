@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import re
 from typing import Literal
 
+from asec.failure_triage import triage_failure
+
 
 RetryMode = Literal[
     "same_slice",
@@ -59,6 +61,7 @@ FAILURE_SUBTYPES = {
     "environment_failure",
     "test_environment_setup",
     "test_command_missing",
+    "validation_contract_error",
 }
 
 
@@ -93,6 +96,20 @@ def retry_policy_for_blocker(
         normalized = "implementation_repair"
     elif failure_subtype in {"environment_failure", "test_command_missing"}:
         normalized = "dependency_blocked"
+    triage = triage_failure(
+        blocker_text,
+        blocker_type=normalized,
+        prior_changes=prior_changes,
+        failure_subtype=failure_subtype,
+    )
+    if triage.failure_class == "ownership_boundary":
+        return _policy(
+            triage.reason_code,
+            "replan",
+            triage.owner,
+            triage.retryable,
+            "repair task ownership or expand owned paths before retry",
+        )
     if normalized in {"unclear_requirements", "requirements_missing"}:
         return _policy(normalized, "pm_clarification", "pm", False, "requirements must be clarified before retry")
     if normalized in {"merge_conflict", "reconciliation_required"}:
@@ -105,6 +122,8 @@ def retry_policy_for_blocker(
         return _policy(normalized, "replan", "team_lead", True, "replan the affected work before retrying")
     if normalized == "implementation_repair":
         return _policy(normalized, "implementation_repair", "worker_team", True, "repair the implementation contract, then run focused validation")
+    if normalized == "validation_contract_error":
+        return _policy(normalized, "validation_only", "worker_team", True, "repair the focused validation contract before expanding implementation scope")
     if normalized in {"test_failure", "validation_failure", "result_contract_error"}:
         mode: RetryMode = "validation_only" if prior_changes else "same_slice"
         return _policy(normalized, mode, "worker_team", True, "rerun focused validation before expanding the implementation scope")
@@ -136,6 +155,15 @@ def blocker_type_from_text(text: str | None) -> str | None:
     if match:
         return _normalize_blocker_type(match.group(1), text)
     lowered = text.lower()
+    if triage_failure(text).failure_class == "ownership_boundary":
+        return "ownership_boundary_requires_repair"
+    if (
+        "worker model exited with code" in lowered
+        or "model invocation ended before producing" in lowered
+        or "model transport failure" in lowered
+        or "incomplete model invocation" in lowered
+    ):
+        return "transport_failure"
     for candidate in (
         "unclear_requirements", "merge_conflict", "dependency_blocked", "test_failure",
         "implementation_error", "ownership_violation", "context_missing", "scope_too_large",
@@ -145,6 +173,12 @@ def blocker_type_from_text(text: str | None) -> str | None:
             return candidate
     if "read_file" in lowered and ("limit" in lowered or "budget" in lowered):
         return "read_budget_exhausted"
+    if "command_failed" in lowered and (
+        "0 selected" in lowered
+        or "collected 0 items" in lowered
+        or ("deselected" in lowered and "0 selected" in lowered)
+    ):
+        return "validation_contract_error"
     if "command_failed" in lowered and (
         "test suites:" in lowered
         or "tests:" in lowered

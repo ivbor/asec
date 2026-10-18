@@ -70,8 +70,18 @@ def _classify(tool_name: str, command: str, tokens: list[str]) -> str:
         return "deployment"
     if "secret" in command.lower() or "token" in command.lower():
         return "credential_access"
-    if tool_name in {"read_file", "list_files", "git_status", "dry_run", "code_intelligence_query"}:
+    if tool_name in {
+        "read_file",
+        "list_files",
+        "git_status",
+        "dry_run",
+        "code_intelligence_query",
+        "frontend_plan",
+        "visual_analysis",
+    }:
         return "read_only"
+    if tool_name == "browser_automation":
+        return "browser_automation"
     if tool_name == "test_command":
         return "test_execution"
     if tool_name in {"write_file", "edit_file"}:

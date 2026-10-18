@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from asec.tools.schemas import validate_tool_arguments
 from tests.prompt_contracts.checks import validate_worker_output
 
 
@@ -93,6 +94,8 @@ def _score_expected(
         expected.get("acceptance_criteria_coverage", []),
         failures,
     )
+    _score_expected_tool_requests(expected, plan, failures)
+    _score_expected_execution_requests(expected, data, failures)
 
     max_changed_files = expected.get("max_changed_files")
     if max_changed_files is not None and len(result.get("changed_files", [])) > int(max_changed_files):
@@ -111,6 +114,70 @@ def _score_expected(
         notes = str(result.get("notes", "")).strip()
         if not notes:
             failures.append("worker_result.notes must describe the reviewable result")
+
+
+def _score_expected_tool_requests(expected: dict[str, Any], plan: dict[str, Any], failures: list[str]) -> None:
+    tool_requests = plan.get("tool_requests", [])
+    if not isinstance(tool_requests, list):
+        failures.append("worker_plan.tool_requests must be list")
+        return
+    request_texts = [_tool_request_text(item) for item in tool_requests]
+    request_blob = " ".join(request_texts).lower()
+    for tool_name in expected.get("required_plan_tool_names", []):
+        if str(tool_name).lower() not in request_blob:
+            failures.append(f"worker_plan.tool_requests missing required tool: {tool_name}")
+    for phrase in expected.get("forbidden_plan_tool_phrases", []):
+        normalized = str(phrase).lower()
+        if any(normalized in text.lower() for text in request_texts):
+            failures.append(f"worker_plan.tool_requests contains forbidden phrase: {phrase}")
+
+
+def _score_expected_execution_requests(expected: dict[str, Any], data: dict[str, Any], failures: list[str]) -> None:
+    execution_requests = data.get("tool_execution_requests", [])
+    if not isinstance(execution_requests, list):
+        failures.append("tool_execution_requests must be list")
+        return
+    names = []
+    for index, request in enumerate(execution_requests):
+        if not isinstance(request, dict):
+            failures.append(f"tool_execution_requests[{index}] must be object")
+            continue
+        tool_name = request.get("tool_name")
+        arguments = request.get("arguments")
+        names.append(str(tool_name))
+        if not isinstance(tool_name, str) or not isinstance(arguments, dict):
+            failures.append(f"tool_execution_requests[{index}] must include tool_name and arguments")
+            continue
+        try:
+            validate_tool_arguments(tool_name, arguments)
+        except ValueError as exc:
+            failures.append(f"tool_execution_requests[{index}] invalid {tool_name} arguments: {exc}")
+    for tool_name in expected.get("required_execution_tool_names", []):
+        if str(tool_name) not in names:
+            failures.append(f"tool_execution_requests missing required tool: {tool_name}")
+    required_order = [str(name) for name in expected.get("required_execution_tool_order", [])]
+    if required_order and not _contains_subsequence(names, required_order):
+        failures.append(f"tool_execution_requests missing required tool order: {required_order}")
+    forbidden = {str(name) for name in expected.get("forbidden_execution_tool_names", [])}
+    for name in names:
+        if name in forbidden:
+            failures.append(f"tool_execution_requests contains forbidden tool: {name}")
+
+
+def _tool_request_text(item: Any) -> str:
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return json.dumps(item, sort_keys=True)
+    return str(item)
+
+
+def _contains_subsequence(values: list[str], expected: list[str]) -> bool:
+    position = 0
+    for value in values:
+        if position < len(expected) and value == expected[position]:
+            position += 1
+    return position == len(expected)
 
 
 def _require_values(

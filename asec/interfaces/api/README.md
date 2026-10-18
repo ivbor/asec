@@ -9,6 +9,13 @@ inspection and unblock operations. Debug-only CLI diagnostics are separated unde
 `/debug`.
 
 - `GET /health`
+- `GET /.well-known/agent.json`
+- `GET /a2a/v1/card`
+- `GET /a2a/v1/tasks?status=<status>&contextId=<context_id>`
+- `GET /a2a/v1/tasks/<task_id>`
+- `GET /a2a/v1/tasks/<task_id>/events`
+- `GET /a2a/v1/tasks/<task_id>/stream`
+- `GET /a2a/v1/push-notifications?taskId=<task_id>&status=<status>`
 - `GET /api/parity`
 - `GET /control-plane/status?project_id=<id>`
 - `GET /control-plane/queue?project_id=<id>&limit=<n>`
@@ -21,6 +28,10 @@ inspection and unblock operations. Debug-only CLI diagnostics are separated unde
 - `GET /control-plane/traces/<event_id>?project_id=<id>`
 - `GET /control-plane/projects`
 - `GET /control-plane/async-jobs?project_id=<id>&status=<status>`
+- `GET /control-plane/custom-tool-capabilities?project_id=<id>&lifecycle_status=<status>`
+- `GET /control-plane/custom-tool-capabilities/<registry_id>`
+- `GET /control-plane/tool-gaps?project_id=<id>&status=<status>`
+- `GET /control-plane/tool-gaps/<proposal_artifact_id>`
 - `GET /control-plane/projects/<project_id>/requirements`
 - `GET /control-plane/projects/<project_id>/requirements/check`
 - `GET /control-plane/projects/<project_id>/requirements/history`
@@ -42,6 +53,16 @@ inspection and unblock operations. Debug-only CLI diagnostics are separated unde
 - `POST /control-plane/runs/execute-queued`
 - `POST /control-plane/runs/<run_id>/execute`
 - `POST /control-plane/runs/<run_id>/cancel`
+- `POST /a2a/v1/rpc`
+- `POST /a2a/v1/message:send`
+- `POST /a2a/v1/tasks/<task_id>/complete`
+- `POST /control-plane/custom-tool-capabilities/<registry_id>`
+- `POST /control-plane/tool-gaps`
+- `POST /control-plane/tool-gaps/<proposal_artifact_id>/approve`
+- `POST /control-plane/tool-gaps/<proposal_artifact_id>/reject`
+- `POST /control-plane/tool-gaps/<proposal_artifact_id>/mark-implemented`
+- `POST /control-plane/tool-gaps/<proposal_artifact_id>/enable`
+- `POST /control-plane/tool-gaps/<proposal_artifact_id>/disable`
 - `POST /control-plane/projects`
 - `POST /control-plane/tasks`
 - `POST /control-plane/tasks/<task_id>/transition`
@@ -66,13 +87,36 @@ The graph endpoint supports `main`, `pm_interview`, `architecture_council`,
 topology and current top-level request markers; use the inspection endpoints
 for full task, review, trace, and artifact details.
 
+## A2A Async Surface
+
+The A2A routes expose ASEC as a supervised control-plane agent. Direct message
+send is asynchronous: `POST /a2a/v1/message:send` stores a submitted task and
+returns immediately. Completion is a separate state transition through
+`POST /a2a/v1/tasks/<task_id>/complete`, which exists as a local adapter hook
+rather than as a grant to execute privileged tools.
+
+Task events are durable. Clients can read a JSON event snapshot from
+`GET /a2a/v1/tasks/<task_id>/events` or an SSE-formatted rendering from
+`GET /a2a/v1/tasks/<task_id>/stream`. Push notification configs supplied as
+`pushNotification` or `pushNotificationConfig` are stored in a pending outbox
+visible through `GET /a2a/v1/push-notifications`. Operators can drain that
+outbox with `asec a2a deliver-push --allow-host <hostname>`; the worker rechecks
+egress policy, optionally signs payloads with `--shared-secret`, records bounded
+delivery attempts, and emits audit events.
+
+The A2A agent card advertises streaming and push-notification support because
+those transports are represented by the event stream and durable outbox. The
+capability still preserves ASEC's normal supervision boundary: implementation
+approval, tool availability, and tool execution approval remain separate.
+
 The tick and run endpoints accept the same public execution controls as the server CLI:
 `project_id`, `actor`, `dispatch_workers`, `execute_planning_models`,
 `model_sandbox`, `model`, `model_timeout_seconds`, `no_worktree_isolation`, `max_workers`,
 `max_tool_rounds`, `allow_direct_edits`, `async_worker_dispatch`, and
 `background_async_worker_dispatch`. The run endpoint also accepts `interval_seconds`,
-`max_ticks`, and `sync_worker_dispatch`; `max_ticks` is required for direct
-`POST /control-plane/run` so HTTP requests stay bounded.
+and `max_ticks`; `max_ticks` is required for direct `POST /control-plane/run`
+so HTTP requests stay bounded. `sync_worker_dispatch` is no longer supported on
+main execution surfaces.
 
 `POST /debug/cli` accepts `{"argv": [...]}` and executes `asec debug ...` against the
 same configured root. The `argv` value must omit the `debug` prefix and cannot
@@ -131,6 +175,42 @@ API boundary.
 
 This package currently uses the Python standard library HTTP server adapter to avoid
 forcing a web framework before the larger interaction plane is settled.
+
+The HTTP adapter is currently intended for local development and controlled test
+environments. Local-only routes such as `/debug/cli` and
+`/a2a/v1/tasks/<task_id>/complete`, plus the A2A JSON-RPC
+`asec/tasks/complete` extension, are enabled by default only for loopback server
+binds. When binding to a non-loopback host, pass
+`--allow-local-control-routes` only inside a trusted operator boundary.
+Operators can configure a bearer token with `ASEC_API_AUTH_TOKEN`,
+`[api].auth_token`, `AppContext(api_auth_token=...)`, or
+`asec api serve --auth-token ...`. When configured, mutating
+`/control-plane/*`, `/debug/*`, and local-control routes require either
+`Authorization: Bearer <token>` or `X-ASEC-API-Token: <token>`. This is an
+adapter-level operator guard, not a production identity system. Production
+exposure still requires the multi-user access-control work tracked in
+`docs/v3/internet-accessibility-backlog.md`: authenticated principals, RBAC,
+project scoping, throttling/quotas, CSRF/replay protection where applicable,
+and explicit policy around debug, A2A completion, MCP tools, and push delivery
+workers.
+
+A2A push notification target URLs are validated before they enter the durable
+outbox. Targets must use HTTPS, must not include embedded credentials, and must
+not point at localhost, metadata hosts, private, loopback, link-local, reserved,
+multicast, or unspecified IP ranges. Operators can additionally restrict
+accepted push targets with `ASEC_A2A_PUSH_ALLOWED_HOSTS` or
+`[a2a].push_allowed_hosts`; values are exact hostnames. The CLI delivery worker
+also requires explicit `--allow-host` values and rechecks the same policy before
+making outbound calls. The A2A service prepares delivery request material before
+transport I/O; preparation revalidates the target URL and can include an HMAC
+signature header when a shared secret is supplied. Delivery attempt records are
+bounded, retain short response/error snippets only, and emit lifecycle events
+for audit.
+
+A2A task leases are available for async ownership handoff. Claimed tasks require
+the active lease token before completion, and lease acquisition emits a
+lifecycle event. The HTTP completion hook remains local-control only until
+leases are connected to real worker ownership.
 
 `PUBLIC_CLI_API_PARITY` in `metadata.py` is the enforced public CLI-to-API mapping.
 `PUBLIC_CLI_API_EXCEPTIONS` documents public CLI commands that are not HTTP actions,

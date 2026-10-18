@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from asec.interfaces.api.router import RouteDefinition, dispatch_route, split_path
 from asec.interfaces.api.types import ApiResponse
 from asec.runtime.app import AppContext
@@ -24,14 +26,16 @@ def test_dispatch_route_returns_first_matching_response(config):
         lambda app, query, body, params: ApiResponse(200, {"task_id": params["task_id"]}),
     )
 
-    response = dispatch_route(
-        (route,),
-        AppContext(config),
-        "GET",
-        split_path("/control-plane/tasks/task-1"),
-        {},
-        {},
+    response = asyncio.run(
+        dispatch_route(
+            (route,),
+            AppContext(config),
+            "GET",
+            split_path("/control-plane/tasks/task-1"),
+            {},
+            {},
+        )
     )
 
     assert response == ApiResponse(200, {"task_id": "task-1"})
-    assert dispatch_route((route,), AppContext(config), "GET", split_path("/missing"), {}, {}) is None
+    assert asyncio.run(dispatch_route((route,), AppContext(config), "GET", split_path("/missing"), {}, {})) is None

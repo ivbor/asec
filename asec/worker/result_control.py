@@ -12,6 +12,8 @@ FILE_CHANGE_DELIVERABLE_TYPES = {"code_change", "test_change", "docs_change", "t
 @dataclass(frozen=True)
 class ControlledWorkerResult:
     deliverables: list[dict[str, Any]]
+    acceptance_criteria_coverage: list[str]
+    validation_obligations: list[dict[str, Any]]
     failures: list[str]
 
 
@@ -19,11 +21,32 @@ def enforce_result_control(
     *,
     changed_files: list[str],
     deliverables: list[dict[str, Any]],
+    reported_acceptance_coverage: list[str],
+    allowed_acceptance_criteria: list[str],
+    reported_validation_obligations: list[dict[str, Any]] | None = None,
+    validation_obligations: list[dict[str, Any]] | None = None,
+    tests_run: list[str] | None = None,
+    test_status: str = "not_run",
+    strict_acceptance_coverage: bool = False,
 ) -> ControlledWorkerResult:
     """Reject impossible file-change claims before model-driven/local review."""
 
     controlled_deliverables: list[dict[str, Any]] = []
     failures: list[str] = []
+    controlled_coverage = _controlled_acceptance_coverage(
+        reported_acceptance_coverage,
+        allowed_acceptance_criteria=allowed_acceptance_criteria,
+        strict_acceptance_coverage=strict_acceptance_coverage,
+        failures=failures,
+    )
+    controlled_obligations, obligation_failures = _controlled_validation_obligations(
+        validation_obligations or [],
+        reported_validation_obligations=reported_validation_obligations or [],
+        acceptance_coverage=controlled_coverage,
+        tests_run=tests_run or [],
+        test_status=test_status,
+    )
+    failures.extend(obligation_failures)
     changed_file_set = {path for path in changed_files if path}
     for deliverable in deliverables:
         controlled = dict(deliverable)
@@ -42,7 +65,59 @@ def enforce_result_control(
                 _append_control_evidence(controlled, mismatch)
                 failures.append(mismatch)
         controlled_deliverables.append(controlled)
-    return ControlledWorkerResult(deliverables=controlled_deliverables, failures=failures)
+    return ControlledWorkerResult(
+        deliverables=controlled_deliverables,
+        acceptance_criteria_coverage=controlled_coverage,
+        validation_obligations=controlled_obligations,
+        failures=failures,
+    )
+
+
+def _controlled_validation_obligations(
+    validation_obligations: list[dict[str, Any]],
+    *,
+    reported_validation_obligations: list[dict[str, Any]],
+    acceptance_coverage: list[str],
+    tests_run: list[str],
+    test_status: str,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    if not validation_obligations:
+        return [], []
+    from .validation_obligations import evaluate_validation_obligations
+
+    return evaluate_validation_obligations(
+        obligations=validation_obligations,
+        reported_obligations=reported_validation_obligations,
+        acceptance_coverage=acceptance_coverage,
+        tests_run=tests_run,
+        test_status=test_status,
+    )
+
+
+def _controlled_acceptance_coverage(
+    reported_acceptance_coverage: list[str],
+    *,
+    allowed_acceptance_criteria: list[str],
+    strict_acceptance_coverage: bool,
+    failures: list[str],
+) -> list[str]:
+    if not reported_acceptance_coverage:
+        return []
+    if not strict_acceptance_coverage:
+        return list(reported_acceptance_coverage)
+    allowed = {criterion for criterion in allowed_acceptance_criteria if criterion}
+    if not allowed:
+        return list(reported_acceptance_coverage)
+    controlled: list[str] = []
+    for criterion in reported_acceptance_coverage:
+        if criterion in allowed:
+            controlled.append(criterion)
+            continue
+        failures.append(
+            "result_contract_error: worker claimed acceptance coverage outside assigned task criteria: "
+            f"{criterion}"
+        )
+    return controlled
 
 
 def _satisfied_claim_mismatch(

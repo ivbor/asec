@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from asec.cli import build_parser
@@ -16,7 +17,7 @@ class ApprovalClient:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(
             content=json.dumps(
@@ -29,6 +30,13 @@ class ApprovalClient:
             exit_code=0,
             model="fake-team-lead",
         )
+
+
+_review_path_expansion_request_async = review_path_expansion_request
+
+
+def review_path_expansion_request(*args, **kwargs):
+    return asyncio.run(_review_path_expansion_request_async(*args, **kwargs))
 
 
 def test_worker_path_expansion_cli_show_and_list(conn, config, capsys):

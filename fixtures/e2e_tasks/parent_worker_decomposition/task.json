@@ -1,0 +1,19 @@
+{
+  "id": "parent_worker_profile_cli",
+  "kind": "parent_worker_decomposition",
+  "title": "Coordinate profile platform library and command interface",
+  "task": "This parent task must be decomposed into ordered worker slices. First, implement the profile_store library contract in profile_store/core.py, including profile normalization and invalid-name validation. Then, in a dependent worker slice, add the command interface in profile_store/__main__.py that imports and uses the completed library contract. Do not assign the whole task to one worker. The final implementation must keep the domain logic in core.py and use it from the CLI.",
+  "owned_paths": [
+    "profile_store/core.py",
+    "profile_store/__main__.py"
+  ],
+  "acceptance_criteria": [
+    "the library normalizes a non-empty profile name and de-duplicates normalized tags",
+    "the library rejects an empty or whitespace-only profile name",
+    "the CLI accepts --name and repeatable --tag arguments and prints JSON",
+    "the CLI imports and uses the profile_store core library rather than duplicating normalization logic"
+  ],
+  "test_expectations": [
+    "python -m pytest specs"
+  ]
+}

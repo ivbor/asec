@@ -73,6 +73,8 @@ SET status = 'pending',
 WHERE id = ?
 """
 
+UPDATE_WORKER_TEAM_TASK_METADATA = "UPDATE worker_team_tasks SET metadata = ? WHERE id = ?"
+
 UPDATE_WORKER_TEAM_TASK_SKIPPED_FOR_REPLAN = """
 UPDATE worker_team_tasks
 SET status = 'skipped',

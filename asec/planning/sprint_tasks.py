@@ -16,6 +16,7 @@ from ..runtime.config import Config
 from asec.control.models import TaskCreate
 from asec.control.storage.repositories.projects import get_project
 from asec.planning.models import SprintTaskCandidateCreate
+from .parent_task_contract import validate_parent_task_contract
 from .storage.repositories import sprint_work as sprint_work_repo
 from .task_packaging import validate_split_task_fallback
 from ..control.tasks import create_task
@@ -29,6 +30,15 @@ def create_sprint_task_candidate(
     actor: str = "operator",
 ) -> str:
     candidate.validate()
+    contract = validate_parent_task_contract(
+        title=candidate.title,
+        goal=candidate.goal,
+        owned_paths=candidate.owned_paths,
+        acceptance_criteria=candidate.acceptance_criteria,
+        test_expectations=candidate.test_expectations,
+    )
+    if not contract.passed:
+        raise ValueError("sprint task candidate parent contract is incomplete: " + "; ".join(contract.issues))
     plan = _require_sprint_plan(conn, candidate.sprint_plan_id)
     if plan["project_id"] != candidate.project_id:
         raise ValueError("sprint task candidate project must match sprint plan project")
@@ -125,8 +135,21 @@ def promote_sprint_task_candidates(
         if project is None:
             raise ValueError(f"project not found: {candidate['project_id']}")
         _validate_concrete_owned_paths(Path(project["repo_path"]), json.loads(candidate["owned_paths"]))
+        raw_dependencies = json.loads(candidate["dependencies"])
+        contract = validate_parent_task_contract(
+            title=candidate["title"],
+            goal=candidate["goal"],
+            owned_paths=json.loads(candidate["owned_paths"]),
+            acceptance_criteria=json.loads(candidate["acceptance_criteria"]),
+            test_expectations=json.loads(candidate["test_expectations"]),
+            dependencies=raw_dependencies,
+            prior_dependency_titles=set(promoted_task_by_candidate_title),
+            allow_external_dependencies=True,
+        )
+        if not contract.passed:
+            raise ValueError("sprint task candidate parent contract is incomplete: " + "; ".join(contract.issues))
         dependencies = _executable_task_dependencies(
-            json.loads(candidate["dependencies"]),
+            raw_dependencies,
             promoted_task_by_candidate_title=promoted_task_by_candidate_title,
         )
         task_id = create_task(
@@ -145,6 +168,7 @@ def promote_sprint_task_candidates(
                 test_expectations=json.loads(candidate["test_expectations"]),
             ),
             actor=actor,
+            enforce_parent_contract=True,
         )
         _create_task_capability_waivers(
             conn,

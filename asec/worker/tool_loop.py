@@ -11,7 +11,7 @@ from typing import Any
 from asec.control.ownership import normalize_relative, require_owned_path
 from asec.policies import make_policy_outcome, policy_kind, tool_execution_policy_outcome, tool_request_policy_outcome
 from asec.runtime.config import Config
-from asec.tools.executor import create_tool_request, run_tool_request, run_tool_request_async
+from asec.tools.executor import create_tool_request, run_tool_request
 from asec.tools.models import ToolRequestCreate
 from asec.tools.results import ToolExecutionResult
 from asec.worker.execution_results import ToolTrace
@@ -21,7 +21,7 @@ from asec.worker.tool_contracts import tool_contract_correction
 MAX_NARROW_SCOPE_READ_LINES = 20
 
 
-def execute_reported_tool_requests(
+async def execute_reported_tool_requests(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -30,6 +30,7 @@ def execute_reported_tool_requests(
     requests: list[dict[str, Any]],
     actor: str,
     code_intelligence_used: bool = False,
+    allow_test_failure_reads: bool = False,
 ) -> tuple[list[str], list[str], list[ToolTrace]]:
     path_config = workspace_config or config
     request_ids: list[str] = []
@@ -44,7 +45,11 @@ def execute_reported_tool_requests(
             failures.append(outside_repo_failure)
             traces.append(policy_trace(tool_name, arguments, working_directory, outside_repo_failure, status="blocked"))
             continue
-        if tool_name == "read_file" and not code_intelligence_used:
+        if (
+            tool_name == "read_file"
+            and not code_intelligence_used
+            and not _is_allowed_test_failure_read(arguments, allow_test_failure_reads=allow_test_failure_reads)
+        ):
             failure = code_intelligence_required_failure(index)
             failures.append(failure)
             traces.append(code_intelligence_required_trace(tool_name, arguments, working_directory, failure))
@@ -90,7 +95,7 @@ def execute_reported_tool_requests(
                     )
                 )
                 continue
-            result = run_tool_request(conn, config, request_id, workspace_config=path_config)
+            result = await run_tool_request(conn, config, request_id, workspace_config=path_config)
             traces.append(
                 tool_result_trace(
                     path_config,
@@ -115,98 +120,6 @@ def execute_reported_tool_requests(
     return request_ids, failures, traces
 
 
-async def execute_reported_tool_requests_async(
-    conn: DatabaseConnection,
-    config: Config,
-    *,
-    workspace_config: Config | None = None,
-    task: dict[str, Any],
-    requests: list[dict[str, Any]],
-    actor: str,
-    code_intelligence_used: bool = False,
-) -> tuple[list[str], list[str], list[ToolTrace]]:
-    path_config = workspace_config or config
-    request_ids: list[str] = []
-    failures: list[str] = []
-    traces: list[ToolTrace] = []
-    for index, request in enumerate(requests):
-        tool_name = request["tool_name"]
-        arguments = request["arguments"]
-        working_directory = request["working_directory"]
-        outside_repo_failure = outside_repo_mutation_failure(path_config, index, request)
-        if outside_repo_failure is not None:
-            failures.append(outside_repo_failure)
-            traces.append(policy_trace(tool_name, arguments, working_directory, outside_repo_failure, status="blocked"))
-            continue
-        if tool_name == "read_file" and not code_intelligence_used:
-            failure = code_intelligence_required_failure(index)
-            failures.append(failure)
-            traces.append(code_intelligence_required_trace(tool_name, arguments, working_directory, failure))
-            continue
-        read_scope_failure = read_file_scope_failure(task, index, request)
-        if read_scope_failure is not None:
-            failures.append(read_scope_failure)
-            traces.append(read_scope_failure_trace(tool_name, arguments, working_directory, read_scope_failure))
-            continue
-        try:
-            request_id = create_tool_request(
-                conn,
-                config,
-                ToolRequestCreate(
-                    requesting_agent="worker",
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    working_directory=working_directory,
-                    project_id=task["project_id"],
-                    task_id=task["id"],
-                ),
-                workspace_config=path_config,
-                actor=actor,
-            )
-            request_ids.append(request_id)
-            row = worker_execution_repo.get_tool_request_status(conn, request_id)
-            if row["status"] == "denied":
-                failure = f"tool request {request_id} was denied"
-                failures.append(failure)
-                traces.append(request_state_trace(request_id, tool_name, arguments, working_directory, failure, status="denied"))
-                continue
-            if row["approval_status"] == "required":
-                failure = f"tool request {request_id} requires operator approval"
-                failures.append(failure)
-                traces.append(
-                    request_state_trace(
-                        request_id,
-                        tool_name,
-                        arguments,
-                        working_directory,
-                        failure,
-                        status="approval_required",
-                    )
-                )
-                continue
-            result = await run_tool_request_async(conn, config, request_id, workspace_config=path_config)
-            traces.append(
-                tool_result_trace(
-                    path_config,
-                    task,
-                    request_id=request_id,
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    working_directory=working_directory,
-                    result=result,
-                )
-            )
-            if result.exit_code != 0:
-                failures.append(tool_failure_message(request_id, result))
-            elif tool_name == "code_intelligence_query":
-                code_intelligence_used = True
-        except Exception as exc:
-            failure = f"tool request {index} invalid or failed: {type(exc).__name__}: {exc}"
-            if isinstance(exc, ValueError):
-                failure = f"tool_contract_error: {failure}"
-            failures.append(failure)
-            traces.append(tool_exception_trace(tool_name, arguments, working_directory, failure, exc))
-    return request_ids, failures, traces
 
 
 def count_edit_attempts(requests: list[dict[str, Any]]) -> int:
@@ -269,6 +182,16 @@ def deferred_edit_budget_trace(deferred_count: int, *, remaining_edit_attempts: 
 
 def count_read_file_requests(requests: list[dict[str, Any]]) -> int:
     return sum(1 for request in requests if request.get("tool_name") == "read_file")
+
+
+def _is_allowed_test_failure_read(arguments: dict[str, Any], *, allow_test_failure_reads: bool) -> bool:
+    if not allow_test_failure_reads:
+        return False
+    path = arguments.get("path")
+    if not isinstance(path, str):
+        return False
+    normalized = path.strip().replace("\\", "/").lstrip("./")
+    return normalized.startswith(("specs/", "tests/"))
 
 
 def policy_trace(

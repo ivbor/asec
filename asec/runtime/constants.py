@@ -43,6 +43,7 @@ APPROVAL_REQUIRED = {
     "git_branching",
     "git_merge",
     "deployment",
+    "browser_automation",
 }
 
 DENIED_BY_DEFAULT = {"destructive"}

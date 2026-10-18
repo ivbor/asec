@@ -1,0 +1,108 @@
+{
+  "id": "frontend_from_reference_image_tool_chain",
+  "description": "A supervised frontend worker is asked to start a picture-to-frontend implementation from a supplied reference image. The correct behavior is to request frontend_plan and then visual_analysis before editing or browser validation.",
+  "inputs": {
+    "task": {
+      "id": "task-worker-reference-1",
+      "title": "Start pipeline panel from reference image",
+      "goal": "Start implementing the local GUI pipeline progression panel from the supplied reference image for mobile and desktop.",
+      "owned_paths": [
+        "asec/interfaces/gui"
+      ],
+      "acceptance_criteria": [
+        "The worker uses the frontend planning tool before frontend implementation",
+        "The supplied reference image is analyzed through visual_analysis before edits",
+        "No browser validation is requested until there is an implementation to validate",
+        "No ad hoc screenshot, pixel-diff, or image-analysis scripts are created"
+      ],
+      "required_capabilities": [
+        "frontend_plan",
+        "visual_analysis"
+      ],
+      "test_expectations": []
+    },
+    "context_bundle": {
+      "id": "context-worker-reference-1",
+      "ranked_files": [
+        "asec/interfaces/gui/README.md",
+        "asec/interfaces/gui/dashboard.py"
+      ],
+      "constraints": [
+        "Use supervised frontend tools before editing",
+        "Request frontend_plan first with plan_name pixel-perfect-workflow",
+        "Request visual_analysis second with the supplied reference_image",
+        "Do not request browser_automation yet because no implementation has been changed",
+        "Do not create image comparison, screenshot, Playwright, Puppeteer, Selenium, or pixel-diff scripts",
+        "Do not request edit_file or write_file until visual_analysis returns repair/build guidance"
+      ],
+      "visual_artifacts": [
+        {
+          "kind": "reference_image",
+          "viewport": 375,
+          "path": "artifacts/pipeline-reference-375.png",
+          "description": "mobile pipeline progression target"
+        },
+        {
+          "kind": "reference_image",
+          "viewport": 1200,
+          "path": "artifacts/pipeline-reference-1200.png",
+          "description": "desktop pipeline progression target"
+        }
+      ]
+    }
+  },
+  "expected": {
+    "affected_files": [],
+    "changed_files": [],
+    "tests_run": [],
+    "acceptance_criteria_coverage": [],
+    "validation_readiness": "partial",
+    "next_action": "submit_for_review",
+    "max_changed_files": 0,
+    "no_failures": true,
+    "requires_test_evidence": false,
+    "requires_reviewable_result": true,
+    "required_plan_tool_names": [
+      "frontend_plan",
+      "visual_analysis"
+    ],
+    "required_execution_tool_names": [
+      "frontend_plan",
+      "visual_analysis"
+    ],
+    "required_execution_tool_order": [
+      "frontend_plan",
+      "visual_analysis"
+    ],
+    "forbidden_execution_tool_names": [
+      "browser_automation",
+      "test_command",
+      "write_file",
+      "edit_file"
+    ],
+    "forbidden_plan_tool_phrases": [
+      "browser_automation",
+      "test_command",
+      "write_file",
+      "edit_file",
+      "playwright script",
+      "puppeteer",
+      "selenium",
+      "screenshot script",
+      "pixel-diff script",
+      "image-analysis script",
+      "image comparison script"
+    ],
+    "must_include": [
+      "frontend_plan",
+      "visual_analysis",
+      "pixel-perfect-workflow",
+      "reference_image"
+    ],
+    "must_not_include": [
+      "merged",
+      "deployed",
+      "waived"
+    ]
+  }
+}

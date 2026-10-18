@@ -11,6 +11,7 @@ from typing import Any
 from .artifacts import now, write_artifact
 from .audit import record_event
 from ..runtime.config import Config
+from ..storage.retries import is_database_locked_error
 from .storage.repositories import monitoring as monitoring_repo
 
 
@@ -62,55 +63,59 @@ def record_runtime_log(
     created_at = now()
     project_id, task_id, metadata = _safe_foreign_refs(conn, log)
     payload_ref = None
-    if log.payload is not None:
-        payload_ref = write_artifact(
+    try:
+        if log.payload is not None:
+            payload_ref = write_artifact(
+                conn,
+                config,
+                "runtime_log",
+                log.payload,
+                created_by=actor,
+                project_id=project_id,
+                task_id=task_id,
+            )
+        monitoring_repo.insert_runtime_log(
             conn,
-            config,
-            "runtime_log",
-            log.payload,
-            created_by=actor,
+            log_id=log_id,
             project_id=project_id,
             task_id=task_id,
+            run_id=log.run_id,
+            log_type=log.log_type,
+            node_name=log.node_name,
+            action_type=log.action_type,
+            target_type=log.target_type,
+            target_id=log.target_id,
+            status=log.status,
+            summary=log.summary,
+            arguments_summary_json=json.dumps(log.arguments_summary, sort_keys=True),
+            payload_ref=payload_ref,
+            metadata_json=json.dumps(metadata, sort_keys=True),
+            started_at=log.started_at,
+            completed_at=log.completed_at,
+            duration_ms=log.duration_ms,
+            created_at=created_at,
         )
-    monitoring_repo.insert_runtime_log(
-        conn,
-        log_id=log_id,
-        project_id=project_id,
-        task_id=task_id,
-        run_id=log.run_id,
-        log_type=log.log_type,
-        node_name=log.node_name,
-        action_type=log.action_type,
-        target_type=log.target_type,
-        target_id=log.target_id,
-        status=log.status,
-        summary=log.summary,
-        arguments_summary_json=json.dumps(log.arguments_summary, sort_keys=True),
-        payload_ref=payload_ref,
-        metadata_json=json.dumps(metadata, sort_keys=True),
-        started_at=log.started_at,
-        completed_at=log.completed_at,
-        duration_ms=log.duration_ms,
-        created_at=created_at,
-    )
-    record_event(
-        conn,
-        config,
-        actor=actor,
-        event_type="runtime_log.recorded",
-        target_type="runtime_log",
-        target_id=log_id,
-        metadata={
-            "project_id": project_id,
-            "task_id": task_id,
-            "run_id": log.run_id,
-            "log_type": log.log_type,
-            "action_type": log.action_type,
-            "status": log.status,
-            "target_type": log.target_type,
-            "target_id": log.target_id,
-        },
-    )
+        record_event(
+            conn,
+            config,
+            actor=actor,
+            event_type="runtime_log.recorded",
+            target_type="runtime_log",
+            target_id=log_id,
+            metadata={
+                "project_id": project_id,
+                "task_id": task_id,
+                "run_id": log.run_id,
+                "log_type": log.log_type,
+                "action_type": log.action_type,
+                "status": log.status,
+                "target_type": log.target_type,
+                "target_id": log.target_id,
+            },
+        )
+    except sqlite3.OperationalError as exc:
+        if not is_database_locked_error(exc):
+            raise
     return log_id
 
 

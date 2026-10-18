@@ -11,7 +11,6 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import sqlite3
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -21,18 +20,21 @@ from asec.runtime.config import Config
 from asec.tools.adapters import (
     code_intelligence_query,
     dry_run,
+    browser_automation,
     edit_file,
+    frontend_plan,
     git_status,
     list_files,
     read_file,
     test_command,
+    visual_analysis,
     write_file,
 )
 from asec.tools.results import ToolExecutionResult
 from asec.tools.storage.repositories import tools as tool_repo
 
 
-def execute_tool(
+async def execute_tool(
     conn: DatabaseConnection,
     config: Config,
     request: sqlite3.Row,
@@ -51,14 +53,20 @@ def execute_tool(
         return list_files.execute(config, args)
     if tool_name == "code_intelligence_query":
         return code_intelligence_query.execute(conn, config, request, args)
+    if tool_name == "browser_automation":
+        return browser_automation.execute(config, args)
+    if tool_name == "frontend_plan":
+        return frontend_plan.execute(args)
+    if tool_name == "visual_analysis":
+        return visual_analysis.execute(args)
     if tool_name == "write_file":
         return write_file.execute(conn, config, request, args)
     if tool_name == "edit_file":
         return edit_file.execute(conn, config, request, args)
     if tool_name == "git_status":
-        return git_status.execute(config, timeout)
+        return await git_status.execute(config, timeout)
     if tool_name == "test_command":
-        return test_command.execute(
+        return await test_command.execute(
             conn,
             request,
             args,
@@ -69,45 +77,6 @@ def execute_tool(
     raise ValueError(f"unsupported tool: {tool_name}")
 
 
-async def execute_tool_async(
-    conn: DatabaseConnection,
-    config: Config,
-    request: sqlite3.Row,
-    args: dict[str, Any],
-    timeout: int,
-    *,
-    target_runtime_required: bool = False,
-) -> ToolExecutionResult:
-    """Async adapter for tool execution.
-
-    This is intentionally limited to tool execution, not the full persisted tool
-    lifecycle. The lifecycle still owns locks, state transitions, artifacts, and
-    DB writes. Command-backed tools use native async subprocesses; fast in-process
-    tools reuse the sync adapter until the dispatcher migration reaches DB
-    connection ownership.
-    """
-
-    tool_name = request["tool_name"]
-    workdir = _resolve_workdir(config, request["working_directory"])
-    if tool_name == "git_status":
-        return await git_status.execute_async(config, timeout)
-    if tool_name == "test_command":
-        return await test_command.execute_async(
-            conn,
-            request,
-            args,
-            workdir,
-            timeout,
-            target_runtime_required=target_runtime_required,
-        )
-    return execute_tool(
-        conn,
-        config,
-        request,
-        args,
-        timeout,
-        target_runtime_required=target_runtime_required,
-    )
 
 
 def lock_keys(config: Config, tool_name: str, args: dict[str, Any], working_directory: str) -> list[str]:
@@ -124,8 +93,6 @@ def lock_keys(config: Config, tool_name: str, args: dict[str, Any], working_dire
 
 
 def tool_error_class(exc: Exception) -> str:
-    if isinstance(exc, subprocess.TimeoutExpired):
-        return "timeout"
     message = str(exc).lower()
     if "owned_paths" in message or "outside project root" in message:
         return "ownership_violation"

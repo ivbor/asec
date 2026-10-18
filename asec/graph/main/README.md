@@ -73,6 +73,10 @@ It is intentionally narrow: it coordinates existing domain services and worker-t
 `dispatch_workers`
 
 - Dispatches ready work into worker-team execution when server dispatch is enabled.
+- Supports three dispatch modes at the graph boundary: synchronous dispatch for
+  direct/local runs that need an immediate result, immediate async-job execution
+  for one-shot tick parity, and queued background async dispatch for long-running
+  server loops.
 - Hands control to the worker-team subgraph through the worker dispatcher; retry behavior remains inside the worker-team/worker-subloop path, not as a main graph retry edge.
 
 ## Live Planning Model Calls

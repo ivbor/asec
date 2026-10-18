@@ -10,7 +10,9 @@ import uuid
 from typing import Any
 
 from asec.control.approvals import create_approval
-from asec.control.models import ApprovalCreate
+from asec.control.models import ApprovalCreate, WorkflowGateCreate
+from asec.control.workflow_gates import ensure_workflow_gate
+from asec.escalations import operational_blocked_escalation
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
 from asec.policies import tool_request_policy_outcome
@@ -125,7 +127,73 @@ def create_tool_request(
                 "policy_outcome": policy_outcome.to_dict(),
             },
         )
+    if decision.denied or decision.approval_required:
+        _ensure_tool_repair_gate(
+            conn,
+            config,
+            request=request,
+            request_id=request_id,
+            project_id=project_id,
+            status=status,
+            reason=decision.reason,
+            actor=actor,
+        )
     return request_id
+
+
+def _ensure_tool_repair_gate(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    request: ToolRequestCreate,
+    request_id: str,
+    project_id: str | None,
+    status: str,
+    reason: str,
+    actor: str,
+) -> None:
+    if project_id is None:
+        return
+    summary = (
+        f"tool request {request_id} is denied: {reason}"
+        if status == "denied"
+        else f"tool request {request_id} requires operator approval: {reason}"
+    )
+    escalation = operational_blocked_escalation(
+        reason=summary,
+        created_by=actor,
+        evidence={
+            "tool_request_id": request_id,
+            "tool_name": request.tool_name,
+            "arguments": request.arguments,
+            "working_directory": request.working_directory,
+            "status": status,
+        },
+    )
+    ensure_workflow_gate(
+        conn,
+        config,
+        WorkflowGateCreate(
+            project_id=project_id,
+            task_id=request.task_id,
+            gate_type="tool_approval",
+            source="tool_request",
+            source_id=request_id,
+            target_type="tool_request",
+            target_id=request_id,
+            owner="operator",
+            reason=summary,
+            allowed_actions=["approve_tool_request", "replace_tool_request", "reject_tool_request"],
+            recommended_action=escalation["recommended_action"],
+            metadata={
+                "tool_name": request.tool_name,
+                "status": status,
+                "reason": reason,
+                "escalation": escalation,
+            },
+        ),
+        actor=actor,
+    )
 
 
 def approve_tool_request(conn: DatabaseConnection, config: Config, request_id: str, *, actor: str = "operator") -> None:

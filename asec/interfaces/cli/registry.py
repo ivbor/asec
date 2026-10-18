@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from .a2a import register_a2a_commands
 from .api import register_api_commands
 from .architecture import register_architecture_commands
 from .artifacts import register_artifact_commands
@@ -11,11 +12,13 @@ from .core import register_core_commands, register_database_commands
 from .control_plane import register_control_plane_commands
 from .inspection import register_inspection_commands, register_runtime_log_inspection_commands
 from .lead import register_lead_commands
+from .mcp import register_mcp_commands
 from .pm import register_pm_commands
 from .review import register_review_commands
 from .server import register_server_commands
 from .setup import register_setup_commands
 from .sprint import register_sprint_commands
+from .tool_gaps import register_tool_gap_commands
 from .tools import register_tool_commands
 from .worker_dispatch import register_worker_dispatch_commands
 from .worker_path_expansions import register_worker_path_expansion_commands
@@ -31,6 +34,9 @@ def register_public_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     register_workflow_commands(sub)
     register_server_commands(sub)
     register_api_commands(sub)
+    register_a2a_commands(sub)
+    register_mcp_commands(sub)
+    register_tool_gap_commands(sub)
     register_architecture_commands(sub)
 
 

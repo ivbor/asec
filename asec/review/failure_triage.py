@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from typing import Any
 
+from asec.failure_triage import legacy_failure_report_fields, triage_failure
 from ..monitoring.artifacts import now, write_artifact
 from ..monitoring.audit import record_event
 from ..policies import failure_report_policy_outcome
@@ -53,6 +54,7 @@ def create_failure_report(
     report.validate()
     _validate_report_values(report)
     _validate_report_links(conn, report)
+    report = _report_with_shared_triage(report)
     report_id = str(uuid.uuid4())
     timestamp = now()
     payload = {
@@ -289,6 +291,39 @@ def _reports_for_merge_readiness_check(check: sqlite3.Row) -> list[FailureReport
             )
         )
     return reports
+
+
+def _report_with_shared_triage(report: FailureReportCreate) -> FailureReportCreate:
+    reason = " ".join(
+        part
+        for part in [
+            report.failure_class,
+            report.summary,
+            report.root_cause or "",
+            " ".join(report.operator_attention_required),
+        ]
+        if part
+    )
+    triage = triage_failure(reason, blocker_type=report.failure_class, evidence=report.metadata)
+    metadata = dict(report.metadata)
+    metadata.setdefault("failure_triage", triage.to_dict())
+    metadata.setdefault("failure_report_triage_mapping", legacy_failure_report_fields(triage))
+    return FailureReportCreate(
+        project_id=report.project_id,
+        task_id=report.task_id,
+        source_type=report.source_type,
+        failure_class=report.failure_class,
+        severity=report.severity,
+        summary=report.summary,
+        recommended_action=report.recommended_action,
+        worker_run_id=report.worker_run_id,
+        merge_readiness_check_id=report.merge_readiness_check_id,
+        root_cause=report.root_cause,
+        evidence_refs=report.evidence_refs,
+        operator_attention_required=report.operator_attention_required,
+        metadata=metadata,
+        status=report.status,
+    )
 
 
 def _existing_report_for_check(

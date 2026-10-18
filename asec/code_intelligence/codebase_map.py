@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from asec.storage.types import DatabaseConnection
 
+import asyncio
+import inspect
 import json
 import sqlite3
 import uuid
@@ -108,6 +110,27 @@ def scan_codebase_map(
     registry: AdapterRegistry | None = None,
     symbol_provider: SymbolProvider | None = None,
 ) -> dict[str, Any]:
+    return asyncio.run(
+        scan_codebase_map_async(
+            conn,
+            config,
+            map_id,
+            actor=actor,
+            registry=registry,
+            symbol_provider=symbol_provider,
+        )
+    )
+
+
+async def scan_codebase_map_async(
+    conn: DatabaseConnection,
+    config: Config,
+    map_id: str,
+    *,
+    actor: str = "operator",
+    registry: AdapterRegistry | None = None,
+    symbol_provider: SymbolProvider | None = None,
+) -> dict[str, Any]:
     row = code_intelligence_repo.get_codebase_map(conn, map_id)
     if row is None:
         raise ValueError(f"codebase map not found: {map_id}")
@@ -116,7 +139,7 @@ def scan_codebase_map(
         raise ValueError(f"codebase map repo path is not a directory: {repo_root}")
     detector = registry or AdapterRegistry()
     configured_symbol_provider = symbol_provider or symbol_provider_from_config(config)
-    provider_available = configured_symbol_provider is not None and configured_symbol_provider.is_available()
+    provider_available = configured_symbol_provider is not None and await _is_symbol_provider_available(configured_symbol_provider)
     timestamp = now()
     rules = list_code_mapping_rules(conn, codebase_map_id=map_id)
     ignored_paths = sorted(IGNORED_DIRS | rule_paths(rules, "ignore"))
@@ -166,7 +189,7 @@ def scan_codebase_map(
             if adapter is not None:
                 content = path.read_text(encoding="utf-8")
                 symbols = (
-                    configured_symbol_provider.extract_symbols(path, repo_root=repo_root)
+                    await _extract_symbols(configured_symbol_provider, path, repo_root=repo_root)
                     if provider_available
                     else adapter.extract_symbols(path, content)
                 )
@@ -245,6 +268,20 @@ def scan_codebase_map(
         "languages": sorted(languages),
         "unsupported_paths": sorted(unsupported_paths),
     }
+
+
+async def _is_symbol_provider_available(provider: SymbolProvider) -> bool:
+    result = provider.is_available()
+    if inspect.isawaitable(result):
+        return bool(await result)
+    return bool(result)
+
+
+async def _extract_symbols(provider: SymbolProvider, path: Path, *, repo_root: Path) -> list[Any]:
+    result = provider.extract_symbols(path, repo_root=repo_root)
+    if inspect.isawaitable(result):
+        return await result
+    return result
 
 
 def list_code_files(conn: DatabaseConnection, *, codebase_map_id: str) -> list[dict[str, Any]]:

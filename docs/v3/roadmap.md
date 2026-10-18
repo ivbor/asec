@@ -1,7 +1,15 @@
 # V3 Roadmap
 
-V3 is the remote and production-use track. Each milestone must retain the
-observable graph, durable evidence, and policy boundaries established in V2.
+V3 is the remote and production-use track for a future paid hosted or
+multi-user product. It is postponed until the local single-user core is complete
+and the project intentionally chooses to pursue hosted/product operation. Each
+milestone must retain the observable graph, durable evidence, and policy
+boundaries established in the local core.
+
+Do not treat authentication, RBAC, organizations, quotas, throttling,
+tenant-isolation, or internet-facing API/MCP/A2A/GUI exposure as local core
+requirements. They are V3 requirements because partial production security is
+worse than an explicit local trusted-operator boundary.
 
 ## V3.1 Production Application Boundary
 
@@ -15,7 +23,12 @@ observable graph, durable evidence, and policy boundaries established in V2.
 1. Add authentication and session/token management.
 2. Define organization, project, repository, and role scopes.
 3. Enforce authorization in application services, not only in interfaces.
-4. Audit privileged actions, policy changes, approvals, and access failures.
+4. Define RBAC permissions for API, MCP, A2A, GUI, worker, model, tool,
+   approval, artifact, debug, recovery, and policy operations.
+5. Add throttling, quotas, request limits, stream limits, and concurrency caps
+   before any multi-user or internet-facing exposure.
+6. Audit privileged actions, policy changes, approvals, throttling decisions,
+   quota failures, and access failures.
 
 ## V3.3 Repository and Data Isolation
 

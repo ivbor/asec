@@ -83,7 +83,10 @@ def update_model_invocation_token_usage(
     token_usage_json: str,
     metadata_json: str,
 ) -> bool:
-    cursor = conn.execute(UPDATE_MODEL_INVOCATION_TOKEN_USAGE, (token_usage_json, metadata_json, invocation_id))
+    cursor = conn.execute(
+        UPDATE_MODEL_INVOCATION_TOKEN_USAGE,
+        (token_usage_json, metadata_json, invocation_id),
+    )
     return cursor.rowcount == 1
 
 

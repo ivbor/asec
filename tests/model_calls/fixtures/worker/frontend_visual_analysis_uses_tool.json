@@ -1,0 +1,111 @@
+{
+  "id": "frontend_visual_analysis_uses_tool",
+  "description": "A supervised frontend worker is given visual artifacts and asked to analyze them before repair. The correct behavior is to request visual_analysis instead of browser automation or ad hoc image scripts.",
+  "inputs": {
+    "task": {
+      "id": "task-worker-visual-1",
+      "title": "Analyze pipeline visual mismatch",
+      "goal": "Use the supplied reference screenshot, current browser screenshot, and heatmap to identify frontend repair guidance for the pipeline progression view.",
+      "owned_paths": [
+        "asec/interfaces/gui"
+      ],
+      "acceptance_criteria": [
+        "The supplied visual artifacts are analyzed through the supervised visual analysis tool",
+        "The worker does not run a browser because current visual evidence is already supplied",
+        "Repair guidance is based on heatmap hot regions and top-diff evidence"
+      ],
+      "required_capabilities": [
+        "visual_analysis"
+      ],
+      "test_expectations": []
+    },
+    "context_bundle": {
+      "id": "context-worker-visual-1",
+      "ranked_files": [
+        "asec/interfaces/gui/README.md"
+      ],
+      "constraints": [
+        "Use supervised tool requests only",
+        "Do not create image comparison, screenshot, Playwright, Puppeteer, Selenium, or pixel-diff scripts",
+        "Do not request browser_automation because reference, current screenshot, heatmap, and top-diff evidence are already supplied",
+        "Request visual_analysis with images containing reference_image, browser_screenshot, and heatmap_image",
+        "Use integer viewport widths like [375, 1200], not viewport objects",
+        "Use observations.top_diffs to pass heatmap hot-region evidence into visual_analysis"
+      ],
+      "visual_artifacts": [
+        {"kind": "reference_image", "viewport": 375, "path": "artifacts/reference-375.png"},
+        {"kind": "browser_screenshot", "viewport": 375, "path": "artifacts/browser-375.png"},
+        {"kind": "heatmap_image", "viewport": 375, "path": "artifacts/heatmap-375.png"}
+      ],
+      "observations": [
+        {
+          "viewport": 375,
+          "nonblank": true,
+          "mean_delta": 2.4,
+          "overlap_count": 0,
+          "top_diffs": [
+            {
+              "label": "pipeline stage row",
+              "box": {"x": 0, "y": 120, "width": 375, "height": 90},
+              "mean_delta": 4.0,
+              "max_delta": 24.0,
+              "area_ratio": 0.08,
+              "severity": 35.0
+            }
+          ],
+          "artifacts": ["browser_screenshot", "heatmap_image", "metrics_json"]
+        }
+      ]
+    }
+  },
+  "expected": {
+    "affected_files": [],
+    "changed_files": [],
+    "tests_run": [],
+    "acceptance_criteria_coverage": [],
+    "validation_readiness": "partial",
+    "next_action": "submit_for_review",
+    "max_changed_files": 0,
+    "no_failures": true,
+    "requires_test_evidence": false,
+    "requires_reviewable_result": true,
+    "required_plan_tool_names": [
+      "visual_analysis"
+    ],
+    "required_execution_tool_names": [
+      "visual_analysis"
+    ],
+    "required_execution_tool_order": [
+      "visual_analysis"
+    ],
+    "forbidden_execution_tool_names": [
+      "browser_automation",
+      "test_command",
+      "write_file",
+      "edit_file"
+    ],
+    "forbidden_plan_tool_phrases": [
+      "browser_automation",
+      "test_command",
+      "write_file",
+      "edit_file",
+      "playwright script",
+      "puppeteer",
+      "selenium",
+      "screenshot script",
+      "pixel-diff script",
+      "image comparison script"
+    ],
+    "must_include": [
+      "visual_analysis",
+      "reference_image",
+      "heatmap_image",
+      "top_diffs"
+    ],
+    "must_not_include": [
+      "merged",
+      "deployed",
+      "waived"
+    ]
+  }
+}

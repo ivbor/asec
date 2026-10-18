@@ -42,6 +42,7 @@ class MainTickStatus:
     pending_code_audit_triggers: int
     queued_async_dispatch_jobs: int
     running_async_dispatch_jobs: int
+    completed_async_dispatch_jobs: int
     failed_async_dispatch_jobs: int
     product_validation: dict[str, Any] | None = None
 

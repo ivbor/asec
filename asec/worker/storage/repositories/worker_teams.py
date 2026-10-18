@@ -24,6 +24,7 @@ from ..sql.worker_teams import (
     UPDATE_WORKER_TEAM_REOPEN,
     UPDATE_WORKER_TEAM_STATUS,
     UPDATE_WORKER_TEAM_TASK_COMPLETION,
+    UPDATE_WORKER_TEAM_TASK_METADATA,
     UPDATE_WORKER_TEAM_TASK_RETRY_PENDING,
     UPDATE_WORKER_TEAM_TASK_SKIPPED_FOR_REPLAN,
     UPDATE_WORKER_TEAM_TASK_STATUS_STARTED,
@@ -175,6 +176,10 @@ def complete_worker_team_task(
 
 def reset_worker_team_task_for_retry(conn: DatabaseConnection, *, worker_team_task_id: str) -> None:
     conn.execute(UPDATE_WORKER_TEAM_TASK_RETRY_PENDING, (worker_team_task_id,))
+
+
+def update_worker_team_task_metadata(conn: DatabaseConnection, *, worker_team_task_id: str, metadata_json: str) -> None:
+    conn.execute(UPDATE_WORKER_TEAM_TASK_METADATA, (metadata_json, worker_team_task_id))
 
 
 def skip_worker_team_task_for_replan(conn: DatabaseConnection, *, worker_team_task_id: str, blocker: str, completed_at: str) -> None:

@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .migration_steps import api_run_jobs, async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
+from .migration_steps import a2a_tasks
+from .migration_steps import custom_tool_capabilities
+from .migration_steps import tool_gap_proposals
 from .migration_steps import workflow_gates
 from .migration_steps import model_observability, project_context, quality_review
 from .migration_steps import allowlist_paths, tools_policy
@@ -146,5 +149,25 @@ MIGRATION_STEPS = (
         id="0018_api_run_jobs",
         description="Add persisted API run job table.",
         apply=api_run_jobs.apply,
+    ),
+    MigrationStep(
+        id="0019_tool_gap_proposals",
+        description="Add persisted tool-gap proposal lifecycle table.",
+        apply=tool_gap_proposals.apply,
+    ),
+    MigrationStep(
+        id="0020_custom_tool_capabilities",
+        description="Add custom tool capability registry table.",
+        apply=custom_tool_capabilities.apply,
+    ),
+    MigrationStep(
+        id="0021_a2a_tasks",
+        description="Add persisted A2A task table.",
+        apply=a2a_tasks.apply,
+    ),
+    MigrationStep(
+        id="0022_a2a_async_transports",
+        description="Add A2A task event log and push notification outbox.",
+        apply=a2a_tasks.apply,
     ),
 )

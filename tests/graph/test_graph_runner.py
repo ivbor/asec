@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from asec.graph import GraphDefinition, GraphEdge, NodeResult, run_graph
@@ -22,7 +24,7 @@ def test_run_graph_executes_nodes_and_records_trace_events(conn):
         edges=(GraphEdge(name="first_to_second", source="first", target="second"),),
     )
 
-    result = run_graph(conn, graph, state={"project_id": "project-1"}, actor="tester")
+    result = asyncio.run(run_graph(conn, graph, state={"project_id": "project-1"}, actor="tester"))
 
     assert result.visited_nodes == ["first", "second"]
     assert result.selected_edges == ["first_to_second"]
@@ -50,6 +52,21 @@ def test_run_graph_executes_nodes_and_records_trace_events(conn):
     assert events[8]["source"] == "test_graph.second"
 
 
+def test_run_graph_commits_trace_events_before_awaiting_async_node(conn):
+    observed = {}
+
+    async def start(inner_conn, _context, _state):
+        observed["in_transaction"] = inner_conn.in_transaction
+        await asyncio.sleep(0)
+        return NodeResult(summary="Async node complete")
+
+    graph = GraphDefinition(name="async_graph", start_node="start", nodes={"start": start})
+
+    asyncio.run(run_graph(conn, graph))
+
+    assert observed == {"in_transaction": False}
+
+
 def test_run_graph_uses_first_matching_edge(conn):
     def start(_conn, _context, _state):
         return NodeResult(status="needs_retry", summary="Start node complete")
@@ -75,7 +92,7 @@ def test_run_graph_uses_first_matching_edge(conn):
         ),
     )
 
-    result = run_graph(conn, graph)
+    result = asyncio.run(run_graph(conn, graph))
 
     assert result.visited_nodes == ["start", "retry"]
     assert result.selected_edges == ["start_to_retry"]
@@ -95,7 +112,7 @@ def test_run_graph_stops_after_blocked_node(conn):
         edges=(GraphEdge(name="start_to_next", source="start", target="next"),),
     )
 
-    result = run_graph(conn, graph)
+    result = asyncio.run(run_graph(conn, graph))
 
     assert result.visited_nodes == ["start"]
     assert result.selected_edges == []
@@ -109,7 +126,7 @@ def test_run_graph_records_failed_node_and_reraises(conn):
     graph = GraphDefinition(name="failing_graph", start_node="explode", nodes={"explode": explode})
 
     with pytest.raises(RuntimeError, match="boom"):
-        run_graph(conn, graph)
+        asyncio.run(run_graph(conn, graph))
 
     events = list_trace_events(conn, event_type="graph.run.failed")
     assert len(events) == 1
@@ -126,4 +143,4 @@ def test_graph_definition_validation_rejects_unknown_edge_target(conn):
     )
 
     with pytest.raises(ValueError, match="graph edge target is not registered"):
-        run_graph(conn, graph)
+        asyncio.run(run_graph(conn, graph))

@@ -10,7 +10,8 @@ from asec.control_plane.unblock import (
     retry_async_dispatch,
 )
 from asec.model_clients.codex_cli import CodexCliClient
-from asec.runtime.app import AppContext, tick
+
+from asec.runtime.app import AppContext, tick_async
 from asec.storage.db import transaction
 from asec.worker.async_dispatch_jobs import list_async_dispatch_jobs
 
@@ -38,7 +39,7 @@ def async_jobs(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
     return ApiResponse(200, {"async_dispatch_jobs": jobs})
 
 
-def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
+async def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     request = ExecutionRequest.from_body(body, mode="tick")
     worker_client_factory = (
         _codex_client_factory(
@@ -58,7 +59,7 @@ def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
         if request.execute_planning_models
         else None
     )
-    result = tick(
+    result = await tick_async(
         app,
         project_id=request.project_id,
         actor=request.actor,
@@ -79,12 +80,12 @@ def tick_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     return ApiResponse(200, {"result": result.to_dict()})
 
 
-def run_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
+async def run_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     request = ExecutionRequest.from_body(body, mode="run")
-    return ApiResponse(200, {"results": execute_run_request(app, request)})
+    return ApiResponse(200, {"results": await execute_run_request(app, request)})
 
 
-def create_run_job_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
+async def create_run_job_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     request = ExecutionRequest.from_body(body, mode="run-job")
     with app.connect() as conn, transaction(conn):
         run_id = create_run_job(conn, request=body)
@@ -92,20 +93,20 @@ def create_run_job_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
             job = get_run_job(conn, run_id)
             return ApiResponse(202, {"run": job})
         mark_run_job_running(conn, run_id)
-    return ApiResponse(201, {"run": complete_started_run_job(app, run_id, request)})
+    return ApiResponse(201, {"run": await complete_started_run_job(app, run_id, request)})
 
 
-def execute_run_job_route(app: AppContext, run_id: str, body: dict[str, Any]) -> ApiResponse:
+async def execute_run_job_route(app: AppContext, run_id: str, body: dict[str, Any]) -> ApiResponse:
     with app.connect() as conn, transaction(conn):
         job = get_run_job(conn, run_id)
         request_body = {**job["request"], **body}
         request = ExecutionRequest.from_body(request_body, mode="run-job")
         if request.max_ticks is None:
             raise InvalidRequest("max_ticks is required to execute a queued run job over HTTP")
-    return ApiResponse(200, {"run": execute_persisted_run_job(app, run_id, request_body)})
+    return ApiResponse(200, {"run": await execute_persisted_run_job(app, run_id, request_body)})
 
 
-def execute_queued_run_jobs_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
+async def execute_queued_run_jobs_route(app: AppContext, body: dict[str, Any]) -> ApiResponse:
     max_ticks = parsing.required_body_int(body, "max_ticks")
     if max_ticks < 1:
         raise InvalidRequest("max_ticks must be at least 1")
@@ -114,7 +115,7 @@ def execute_queued_run_jobs_route(app: AppContext, body: dict[str, Any]) -> ApiR
         raise InvalidRequest("limit must be between 1 and 50")
     return ApiResponse(
         200,
-        execute_queued_run_jobs(
+        await execute_queued_run_jobs(
             app,
             limit=limit,
             project_id=parsing.body_string(body, "project_id"),

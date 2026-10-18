@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task
-from asec.interfaces.api import ApiRequest, handle_api_request
+from asec.interfaces.api import ApiRequest, handle_api_request_async
 from asec.monitoring.artifacts import write_artifact
 from asec.runtime.app import AppContext
 from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 from asec.worker.team_specs import WorkerTeamTaskSpec
 from asec.worker.worker_teams import create_worker_team, create_worker_team_tasks
+
+
+def handle_api_request(app: AppContext, request: ApiRequest):
+    return asyncio.run(handle_api_request_async(app, request))
 
 
 def test_declared_success_schemas_match_stable_runtime_responses(conn, config):
@@ -22,6 +27,27 @@ def test_declared_success_schemas_match_stable_runtime_responses(conn, config):
 
     parity = handle_api_request(app, ApiRequest(method="GET", target="/api/parity"))
     _assert_response_matches_openapi(app, "GET", "/api/parity", parity.status, parity.body)
+
+    a2a_card = handle_api_request(app, ApiRequest(method="GET", target="/.well-known/agent.json"))
+    _assert_response_matches_openapi(app, "GET", "/.well-known/agent.json", a2a_card.status, a2a_card.body)
+    a2a_message = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target="/a2a/v1/message:send",
+            body=json.dumps({
+                "message": {
+                    "messageId": "a2a-contract-message",
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": "Hello ASEC"}],
+                    "kind": "message",
+                }
+            }).encode("utf-8"),
+        ),
+    )
+    _assert_response_matches_openapi(app, "POST", "/a2a/v1/message:send", a2a_message.status, a2a_message.body)
+    a2a_tasks = handle_api_request(app, ApiRequest(method="GET", target="/a2a/v1/tasks?status=submitted"))
+    _assert_response_matches_openapi(app, "GET", "/a2a/v1/tasks", a2a_tasks.status, a2a_tasks.body)
 
     project = handle_api_request(
         app,
@@ -41,6 +67,91 @@ def test_declared_success_schemas_match_stable_runtime_responses(conn, config):
     projects = handle_api_request(app, ApiRequest(method="GET", target="/control-plane/projects"))
     assert projects.status == 200
     _assert_response_matches_openapi(app, "GET", "/control-plane/projects", projects.status, projects.body)
+
+    tool_gap = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target="/control-plane/tool-gaps",
+            body=json.dumps({
+                "project_id": project.body["project_id"],
+                "tool_name": "asec.custom.contract_probe",
+                "reason": "Exercise tool-gap response contracts",
+                "capabilities": ["contract_probe"],
+                "risk_notes": ["test-only"],
+            }).encode("utf-8"),
+        ),
+    )
+    assert tool_gap.status == 201
+    tool_gap_id = tool_gap.body["artifact_id"]
+    _assert_response_matches_openapi(app, "POST", "/control-plane/tool-gaps", tool_gap.status, tool_gap.body)
+    tool_gaps = handle_api_request(app, ApiRequest(method="GET", target=f"/control-plane/tool-gaps?project_id={project.body['project_id']}"))
+    _assert_response_matches_openapi(app, "GET", "/control-plane/tool-gaps", tool_gaps.status, tool_gaps.body)
+    shown_tool_gap = handle_api_request(app, ApiRequest(method="GET", target=f"/control-plane/tool-gaps/{tool_gap_id}"))
+    _assert_response_matches_openapi(app, "GET", "/control-plane/tool-gaps/{proposal_artifact_id}", shown_tool_gap.status, shown_tool_gap.body)
+    approved_tool_gap = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target=f"/control-plane/tool-gaps/{tool_gap_id}/approve",
+            body=json.dumps({"actor": "contract-test", "owned_paths": ["asec/tools"]}).encode("utf-8"),
+        ),
+    )
+    _assert_response_matches_openapi(
+        app,
+        "POST",
+        "/control-plane/tool-gaps/{proposal_artifact_id}/approve",
+        approved_tool_gap.status,
+        approved_tool_gap.body,
+    )
+    implemented_tool_gap = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target=f"/control-plane/tool-gaps/{tool_gap_id}/mark-implemented",
+            body=json.dumps({"actor": "contract-test"}).encode("utf-8"),
+        ),
+    )
+    assert implemented_tool_gap.status == 200
+    enabled_tool_gap = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target=f"/control-plane/tool-gaps/{tool_gap_id}/enable",
+            body=json.dumps({"actor": "contract-test"}).encode("utf-8"),
+        ),
+    )
+    assert enabled_tool_gap.status == 200
+    registry = handle_api_request(
+        app,
+        ApiRequest(method="GET", target=f"/control-plane/custom-tool-capabilities?project_id={project.body['project_id']}"),
+    )
+    assert registry.status == 200
+    registry_id = registry.body["custom_tools"][0]["id"]
+    _assert_response_matches_openapi(app, "GET", "/control-plane/custom-tool-capabilities", registry.status, registry.body)
+    shown_registry = handle_api_request(app, ApiRequest(method="GET", target=f"/control-plane/custom-tool-capabilities/{registry_id}"))
+    _assert_response_matches_openapi(
+        app,
+        "GET",
+        "/control-plane/custom-tool-capabilities/{registry_id}",
+        shown_registry.status,
+        shown_registry.body,
+    )
+    updated_registry = handle_api_request(
+        app,
+        ApiRequest(
+            method="POST",
+            target=f"/control-plane/custom-tool-capabilities/{registry_id}",
+            body=json.dumps({"actor": "contract-test", "entry_point": "asec.custom.contract_probe.v2"}).encode("utf-8"),
+        ),
+    )
+    _assert_response_matches_openapi(
+        app,
+        "POST",
+        "/control-plane/custom-tool-capabilities/{registry_id}",
+        updated_registry.status,
+        updated_registry.body,
+    )
 
     requirements = handle_api_request(
         app,

@@ -10,6 +10,7 @@ from .codebase_map import (
     list_symbol_descriptions,
     mark_codebase_path_stale,
     scan_codebase_map,
+    scan_codebase_map_async,
 )
 from .codebase_embeddings import generate_code_file_embeddings, list_code_embeddings
 from .codebase_symbols import generate_model_symbol_descriptions
@@ -55,6 +56,7 @@ __all__ = [
     "OpenAICompatibleEmbeddingProvider",
     "mark_codebase_path_stale",
     "scan_codebase_map",
+    "scan_codebase_map_async",
     "StdioLspClient",
     "SymbolProvider",
     "symbol_provider_from_config",

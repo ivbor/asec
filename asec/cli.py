@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import inspect
 import sys
 
 from .interfaces.cli.registry import (
@@ -13,7 +15,9 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        args.func(args)
+        result = args.func(args)
+        if inspect.isawaitable(result):
+            asyncio.run(result)
     except AttributeError:
         parser.print_help()
     except Exception as exc:
@@ -24,6 +28,7 @@ def main(argv: list[str] | None = None) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="asec")
     parser.add_argument("--root", default=".", help="Project root")
+    parser.add_argument("--sqlite", action="store_true", help="Use optional local SQLite state instead of the default PostgreSQL backend")
     sub = parser.add_subparsers()
 
     register_public_commands(sub)

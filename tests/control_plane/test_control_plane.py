@@ -147,6 +147,25 @@ def test_control_plane_work_queue_summarizes_tasks_reviews_and_failed_jobs(conn,
     assert job_items[job_id]["error"] == "RuntimeError: failed"
 
 
+def test_control_plane_work_queue_uses_async_status_polling_only(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Async Dispatch Polling", "Desc", "."))
+    job_id = create_async_dispatch_job(
+        conn,
+        config,
+        AsyncDispatchJobCreate(project_id=project_id, dispatch_options={"task_ids": ["task-1"]}),
+    )
+
+    queue = get_work_queue(conn, project_id=project_id)
+
+    job_items = {item["id"]: item for item in queue["async_dispatch_jobs"]}
+    job_item = job_items[job_id]
+    assert job_item["status"] == "queued"
+    assert job_item["dispatch_options"] == {"task_ids": ["task-1"]}
+    assert "dispatch_mode" not in job_item
+    assert "sync_worker_dispatch" not in job_item
+    assert "blocking" not in job_item
+
+
 def test_control_plane_work_queue_includes_open_workflow_gates(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Gate Queue", "Desc", "."))
     gate_id = ensure_workflow_gate(

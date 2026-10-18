@@ -19,6 +19,7 @@ guarantees. The passing ladder currently covers compact through large tasks:
 | `config_merge_upgrade` | 45k-100k |
 | `workflow_rules_engine` | 90k-160k |
 | `audit_log_upgrade` | 90k-220k |
+| `marketplace_ops_scaleout` | 120k-280k |
 | `plugin_registry_service` | 350k-650k |
 
 `implementation_requires_supervised_edit` is a contract benchmark for a failure
@@ -33,6 +34,10 @@ slow and expensive:
 | --- | ---: |
 | `enterprise_billing_stress` | 450k-750k |
 
+`marketplace_ops_scaleout` is opt-in and uncalibrated until its first live run
+confirms whether the repaired worker loop places it above the current ~50k
+ceiling.
+
 Run selected live benchmarks with:
 
 ```bash
@@ -41,3 +46,19 @@ ASEC_LIVE_BENCHMARK_TASKS=notes_search_upgrade,config_merge_upgrade,workflow_rul
 ASEC_LIVE_E2E_MODEL=gpt-5.5 \
 python -m pytest tests/product/test_live_benchmark_task_execution.py -s
 ```
+
+Large fixtures should run with explicit cost and runtime budgets:
+
+```bash
+ASEC_RUN_LIVE_MODEL_TESTS=1 \
+ASEC_LIVE_BENCHMARK_TASKS=marketplace_ops_scaleout \
+ASEC_LIVE_BENCHMARK_MAX_SECONDS=7200 \
+ASEC_LIVE_BENCHMARK_MAX_TOKENS=2000000 \
+ASEC_LIVE_BENCHMARK_MAX_TICK_TOKENS=300000 \
+python -m pytest tests/product/test_live_benchmark_task_execution.py -s
+```
+
+The harness does not use tick count as a benchmark budget because one scheduler
+tick may do very little work or dispatch a large worker/team-lead round. It stops
+when elapsed time, cumulative tokens, or a single tick's token delta exceeds the
+configured budget. Set a budget to `0` to disable that limit for a run.

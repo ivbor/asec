@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from asec.storage.types import DatabaseConnection
 
-import sqlite3
 from typing import Any
 
 from asec.control.projects import list_projects
@@ -17,12 +16,12 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def pm_interview_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
+async def pm_interview_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     actions: list[MainTickActionResult] = []
     for project_id in _target_project_ids(conn, state_project_id(state)):
         if _has_existing_task_work(conn, project_id) and not _has_open_pm_gate(conn, project_id):
             continue
-        graph_result = run_graph(
+        graph_result = await run_graph(
             conn,
             build_pm_interview_graph(),
             state={"config": state_config(state), "project_id": project_id, "actor": state_actor(state)},

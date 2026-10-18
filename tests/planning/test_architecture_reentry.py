@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from asec.planning.architecture import approve_architecture_package, create_architecture_decision, create_architecture_package
@@ -14,7 +15,7 @@ class ReentryGateClient:
         self.output = output
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(content=self.output, exit_code=0, model="static")
 
@@ -23,7 +24,7 @@ def test_architecture_reentry_allows_first_run(conn, config):
     project_id = make_project(conn, config)
     approve_project_requirements(conn, config, project_id)
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is True
     assert decision.reason == "first_run"
@@ -42,7 +43,7 @@ def test_architecture_reentry_waits_for_pending_pm_answers(conn, config):
         ),
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is False
     assert decision.reason == "waiting_for_pm_answers"
@@ -62,7 +63,7 @@ def test_architecture_reentry_requires_model_review_after_answers_and_review_cha
     )
     answer_interview_turn(conn, config, turn_id, "Use compact normalized records by default.")
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is False
     assert decision.reason == "model_review_required"
@@ -72,7 +73,7 @@ def test_architecture_reentry_requires_model_review_after_answers_and_review_cha
 def test_architecture_reentry_requires_answered_pm_clarification_before_model_review(conn, config):
     project_id, package_id = _draft_package_with_review(conn, config)
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is False
     assert decision.reason == "answered_pm_clarification_required"
@@ -86,7 +87,7 @@ def test_architecture_reentry_model_can_keep_operator_decision(conn, config):
         '{"decision":"operator_decision","reason":"PM answer confirms existing package.","required_changes":[]}'
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id, review_client=client)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id, review_client=client))
 
     assert decision.should_run is False
     assert decision.reason == "model_kept_operator_decision"
@@ -103,7 +104,7 @@ def test_architecture_reentry_model_can_decide_no_rerun(conn, config):
         '{"decision":"no_rerun","reason":"PM answer confirms existing architecture.","required_changes":[]}'
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id, review_client=client)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id, review_client=client))
 
     assert decision.should_run is False
     assert decision.reason == "model_no_rerun"
@@ -118,7 +119,7 @@ def test_architecture_reentry_model_can_request_revision(conn, config):
         '{"decision":"rerun_architecture","reason":"PM answer changes retention architecture.","required_changes":["Update retention assumptions."]}'
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id, review_client=client)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id, review_client=client))
 
     assert decision.should_run is True
     assert decision.reason == "model_requested_revision"
@@ -132,7 +133,7 @@ def test_architecture_reentry_does_not_run_after_approval(conn, config):
     create_architecture_decision(conn, config, decision_create(project_id))
     approve_architecture_package(conn, config, package_id)
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is False
     assert decision.reason == "already_approved"
@@ -156,7 +157,7 @@ def test_architecture_reentry_uses_newest_draft_package(conn, config):
         ),
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id))
 
     assert decision.should_run is False
     assert decision.reason == "answered_pm_clarification_required"
@@ -173,7 +174,7 @@ def test_architecture_reentry_approval_wins_over_newer_draft(conn, config):
         '{"decision":"rerun_architecture","reason":"A later draft exists.","required_changes":["Rerun."]}'
     )
 
-    decision = decide_architecture_reentry(conn, config, project_id, review_client=client)
+    decision = asyncio.run(decide_architecture_reentry(conn, config, project_id, review_client=client))
 
     assert decision.should_run is False
     assert decision.reason == "already_approved"

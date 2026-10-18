@@ -16,7 +16,7 @@ from ...code_intelligence import (
     list_code_symbols,
     list_codebase_maps,
     list_symbol_descriptions,
-    scan_codebase_map,
+    scan_codebase_map_async,
 )
 from ...storage.db import transaction
 from .context import conn_from_args
@@ -85,10 +85,11 @@ def cmd_code_map_init(args: argparse.Namespace) -> None:
     print(map_id)
 
 
-def cmd_code_map_scan(args: argparse.Namespace) -> None:
+async def cmd_code_map_scan(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = scan_codebase_map(conn, config, args.map_id, actor=args.actor)
+    with conn:
+        result = await scan_codebase_map_async(conn, config, args.map_id, actor=args.actor)
+        conn.commit()
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

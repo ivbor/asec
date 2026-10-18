@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 
@@ -11,23 +12,45 @@ class FakeLspClient:
         self.payload = payload
         self.calls = []
 
-    def document_symbols(self, path, *, repo_root):
+    async def document_symbols(self, path, *, repo_root):
         self.calls.append((path, repo_root))
         return self.payload
 
 
+class FakeStdin:
+    def __init__(self):
+        self.buffer = io.BytesIO()
+
+    def write(self, data):
+        self.buffer.write(data)
+
+    async def drain(self):
+        return None
+
+    def getvalue(self):
+        return self.buffer.getvalue()
+
+
+class FakeStdout:
+    def __init__(self, data):
+        self.buffer = io.BytesIO(data)
+
+    async def read(self, size=-1):
+        return self.buffer.read(size)
+
+
 class FakeProcess:
     def __init__(self, stdout):
-        self.stdin = io.BytesIO()
-        self.stdout = io.BytesIO(stdout)
-        self.stderr = io.BytesIO()
+        self.stdin = FakeStdin()
+        self.stdout = FakeStdout(stdout)
+        self.stderr = FakeStdout(b"")
         self.terminated = False
         self.killed = False
 
     def terminate(self):
         self.terminated = True
 
-    def wait(self, timeout=None):
+    async def wait(self):
         return 0
 
     def kill(self):
@@ -95,7 +118,7 @@ def test_lsp_provider_reports_unavailable_when_command_is_missing(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda command: None)
     provider = LspSymbolProvider(command=("missing-lsp", "--stdio"))
 
-    assert provider.is_available() is False
+    assert asyncio.run(provider.is_available()) is False
 
 
 def test_stdio_lsp_client_sends_lifecycle_and_reads_document_symbols(tmp_path, monkeypatch):
@@ -123,13 +146,13 @@ def test_stdio_lsp_client_sends_lifecycle_and_reads_document_symbols(tmp_path, m
     process = FakeProcess(stdout)
     calls = []
 
-    def fake_popen(command, **kwargs):
-        calls.append((command, kwargs))
+    async def fake_create_subprocess_exec(*command, **kwargs):
+        calls.append((list(command), kwargs))
         return process
 
-    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_create_subprocess_exec)
 
-    payload = StdioLspClient(command=("fake-lsp", "--stdio")).document_symbols(source, repo_root=tmp_path)
+    payload = asyncio.run(StdioLspClient(command=("fake-lsp", "--stdio")).document_symbols(source, repo_root=tmp_path))
 
     assert calls[0][0] == ["fake-lsp", "--stdio"]
     assert calls[0][1]["cwd"] == tmp_path
@@ -166,7 +189,7 @@ def test_lsp_provider_extracts_nested_document_symbols(tmp_path):
     )
     provider = LspSymbolProvider(command=("fake-lsp",), client=client)
 
-    symbols = provider.extract_symbols(source, repo_root=tmp_path)
+    symbols = asyncio.run(provider.extract_symbols(source, repo_root=tmp_path))
 
     assert client.calls == [(source, tmp_path)]
     assert [symbol.qualified_name for symbol in symbols] == ["Worker", "Worker.run"]
@@ -192,7 +215,7 @@ def test_lsp_provider_extracts_symbol_information_response(tmp_path):
     )
     provider = LspSymbolProvider(command=("fake-lsp",), client=client)
 
-    symbols = provider.extract_symbols(source, repo_root=tmp_path)
+    symbols = asyncio.run(provider.extract_symbols(source, repo_root=tmp_path))
 
     assert len(symbols) == 1
     assert symbols[0].qualified_name == "VALUE"

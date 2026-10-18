@@ -11,8 +11,8 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def scan_code_maps_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
-    actions = scan_needed_code_maps(
+async def scan_code_maps_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
+    actions = await scan_needed_code_maps(
         conn,
         state_config(state),
         project_id=state_project_id(state),

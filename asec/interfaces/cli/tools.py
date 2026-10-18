@@ -88,10 +88,11 @@ def cmd_tool_approve(args: argparse.Namespace) -> None:
     print(f"approved {args.request_id}")
 
 
-def cmd_tool_run(args: argparse.Namespace) -> None:
+async def cmd_tool_run(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = run_tool_request(conn, config, args.request_id)
+    with conn:
+        result = await run_tool_request(conn, config, args.request_id)
+        conn.commit()
     print(json.dumps(result.__dict__, indent=2, sort_keys=True))
 
 

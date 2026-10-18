@@ -31,6 +31,7 @@ class WorkerResultCreate:
     failures: list[str] = field(default_factory=list)
     failure_records: list[dict[str, Any]] = field(default_factory=list)
     acceptance_criteria_coverage: list[str] = field(default_factory=list)
+    validation_obligations: list[dict[str, Any]] = field(default_factory=list)
     deliverables: list[dict[str, Any]] = field(default_factory=list)
     path_expansion_requests: list[dict[str, Any]] = field(default_factory=list)
     notes: str | None = None
@@ -51,6 +52,9 @@ class WorkerResultCreate:
         for index, deliverable in enumerate(self.deliverables):
             if not isinstance(deliverable, dict):
                 raise ValueError(f"deliverables[{index}] must be an object")
+        for index, obligation in enumerate(self.validation_obligations):
+            if not isinstance(obligation, dict):
+                raise ValueError(f"validation_obligations[{index}] must be an object")
         for index, request in enumerate(self.path_expansion_requests):
             if not isinstance(request, dict):
                 raise ValueError(f"path_expansion_requests[{index}] must be an object")

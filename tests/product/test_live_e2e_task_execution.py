@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -14,12 +15,13 @@ from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
 from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
-from asec.graph.main import run_main_tick
+from asec.graph.main import run_main_tick_async
 from asec.model_clients.codex_cli import CodexCliClient
+from asec.planning.parent_task_split import descendant_tasks_for_parent_split
 from asec.policies import policy_kind
 from asec.worker.models import WorkerReviewCreate
 from asec.worker.worker_dispatcher import get_sprint_worker_run
-from asec.worker.worker_teams import get_worker_team_task
+from asec.worker.worker_teams import get_worker_team_task, list_worker_team_tasks, list_worker_teams
 from asec.worker.worker_reviews import worker_review_for_run
 from asec.worker.workers import create_worker_review, get_worker_run, list_worker_runs
 
@@ -31,6 +33,10 @@ from tests.product.test_e2e_task_execution import (
 )
 
 
+def run_main_tick(*args, **kwargs):
+    return asyncio.run(run_main_tick_async(*args, **kwargs))
+
+
 pytestmark = pytest.mark.skipif(
     os.environ.get("ASEC_RUN_LIVE_MODEL_TESTS") != "1",
     reason="set ASEC_RUN_LIVE_MODEL_TESTS=1 to run real Codex CLI product E2E benchmarks",
@@ -40,8 +46,13 @@ pytestmark = pytest.mark.skipif(
 def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, config):
     _copy_worker_prompt(config)
     model = os.environ.get("ASEC_LIVE_E2E_MODEL") or os.environ.get("ASEC_CODEX_MODEL")
+    assert model and model.strip(), "set ASEC_LIVE_E2E_MODEL or ASEC_CODEX_MODEL to pin the live E2E model"
+    model = model.strip()
     timeout_seconds = float(os.environ.get("ASEC_LIVE_E2E_TIMEOUT_SECONDS", "900"))
+    heartbeat_seconds = float(os.environ.get("ASEC_LIVE_MODEL_HEARTBEAT_SECONDS", "30"))
     max_ticks = int(os.environ.get("ASEC_LIVE_E2E_MAX_TICKS", "16"))
+    max_workers = int(os.environ.get("ASEC_LIVE_E2E_MAX_WORKERS", "2"))
+    max_tool_rounds = int(os.environ.get("ASEC_LIVE_E2E_MAX_TOOL_ROUNDS", "5"))
     fixture_names = _live_fixture_names()
     benchmark_records = []
 
@@ -77,6 +88,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 config,
                 project_id=project_id,
                 dispatch_workers=True,
+                max_workers=max_workers,
                 client_factory=lambda: CodexCliClient(
                     model=model,
                     timeout_seconds=timeout_seconds,
@@ -86,18 +98,25 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                     timeout_seconds=timeout_seconds,
                 ),
                 isolate_worktrees=False,
-                max_tool_rounds=10,
+                max_tool_rounds=max_tool_rounds,
                 execute_metadata={
                     "mode": "live_product_e2e_benchmark",
                     "fixture": fixture_name,
                     "model": model,
                     "model_timeout_seconds": timeout_seconds,
+                    "model_heartbeat_seconds": heartbeat_seconds,
+                    **_live_model_tier_metadata(default_model=model),
                 },
             )
             conn.commit()
 
             if result.dispatch_result is not None:
-                assert result.dispatch_result.selected_task_ids in ([task_id], [])
+                selectable_task_ids = {task_id}
+                if fixture_name == "parent_worker_decomposition":
+                    selectable_task_ids.update(
+                        str(child["id"]) for child in descendant_tasks_for_parent_split(conn, task_id)
+                    )
+                assert set(result.dispatch_result.selected_task_ids).issubset(selectable_task_ids)
                 sprint_worker_run_ids.append(result.dispatch_result.sprint_worker_run_id)
                 task_results.extend(result.dispatch_result.task_results)
                 for item in result.dispatch_result.task_results:
@@ -107,18 +126,25 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 if completed.returncode == 0:
                     break
                 if worker_team_id is not None:
-                    apply_worker_team_review_decision(
-                        conn,
-                        config,
-                        worker_team_id=worker_team_id,
-                        actor="operator",
+                    asyncio.run(
+                        apply_worker_team_review_decision(
+                            conn,
+                            config,
+                            worker_team_id=worker_team_id,
+                            actor="operator",
+                        )
                     )
                     conn.commit()
                     continue
                 break
 
         assert task_results, "live graph ticks did not produce worker task results"
-        assert get_task(conn, task_id)["status"] == "needs_review"
+        if fixture_name == "parent_worker_decomposition":
+            assert get_task(conn, task_id)["status"] == "needs_review", _task_timeout_diagnostics(conn, task_id)
+        else:
+            assert get_task(conn, task_id)["status"] == "needs_review", _task_timeout_diagnostics(conn, task_id)
+        if fixture_name == "parent_worker_decomposition":
+            _assert_model_parent_worker_decomposition(conn, task_id)
         has_parent_validation = any(_worker_team_task_validation_scope(conn, item) == "parent" for item in task_results)
         has_successful_parent_validation = any(
             _worker_team_task_validation_scope(conn, item) == "parent"
@@ -142,12 +168,14 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         assert completed.returncode == 0, completed.stdout + completed.stderr
 
         if worker_team_id is not None:
-            apply_worker_team_review_decision(
-                conn,
-                config,
-                worker_team_id=worker_team_id,
-                decision="accept",
-                actor="operator",
+            asyncio.run(
+                apply_worker_team_review_decision(
+                    conn,
+                    config,
+                    worker_team_id=worker_team_id,
+                    decision="accept",
+                    actor="operator",
+                )
             )
         task_worker_run_ids = {
             str(item.worker_run_id)
@@ -201,6 +229,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         assert persisted["accepted_changes"]["code_changes"] >= 1
         assert persisted["accepted_changes"]["model_calls"] >= 1
         assert persisted["accepted_changes"]["tool_executions"] >= 1
+        worker_rounds = persisted["project_activity"]["worker_rounds"]
 
         benchmark_records.append(
             {
@@ -211,6 +240,9 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 "model_invocations": sum(len(item.model_invocation_ids) for item in task_results),
                 "tool_requests": sum(len(run["tool_request_ids"]) for run in worker_runs),
                 "changed_files": produced_files,
+                "worker_round_count": worker_rounds["round_count"],
+                "worker_round_tokens": worker_rounds["total_tokens"],
+                "max_worker_round_tokens": worker_rounds["max_round_tokens"],
             }
         )
 
@@ -228,10 +260,77 @@ def _live_fixture_names() -> list[str]:
     return [name.strip() for name in configured.split(",") if name.strip()]
 
 
+def _assert_model_parent_worker_decomposition(conn, task_id: str) -> None:
+    children = descendant_tasks_for_parent_split(conn, task_id)
+    if children:
+        assert len(children) >= 2, children
+        child_ids = {str(child["id"]) for child in children}
+        assert any(
+            any(dependency in child_ids for dependency in json.loads(child["dependencies"]))
+            for child in children
+        ), children
+        teams = [team for child in children for team in list_worker_teams(conn, task_id=str(child["id"]))]
+    else:
+        plan = conn.execute(
+            "SELECT id FROM engineering_team_plans WHERE task_id = ? ORDER BY created_at DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        assert plan is not None, "expected either recursive child tasks or a model package plan"
+        packages = conn.execute(
+            "SELECT title, dependencies, worker_team_id FROM engineering_team_plan_packages "
+            "WHERE engineering_team_plan_id = ? ORDER BY sequence",
+            (plan["id"],),
+        ).fetchall()
+        assert len(packages) >= 2, packages
+        package_titles = {str(package["title"]) for package in packages}
+        assert any(
+            any(dependency in package_titles for dependency in json.loads(package["dependencies"]))
+            for package in packages
+        ), packages
+        teams = [
+            team
+            for package in packages
+            if package["worker_team_id"] is not None
+            for team in list_worker_teams(conn, task_id=task_id)
+            if str(team["id"]) == str(package["worker_team_id"])
+        ]
+    assert teams, teams
+    assert all(
+        team["metadata"].get("decomposition_source") == "model_package"
+        for team in teams
+    ), teams
+
+
 def _worker_team_task_validation_scope(conn, task_result) -> str:
     if task_result.worker_team_task_id is None:
         return "parent"
     return str(get_worker_team_task(conn, task_result.worker_team_task_id)["metadata"].get("validation_scope") or "slice")
+
+
+def _task_timeout_diagnostics(conn, task_id: str) -> dict[str, object]:
+    task = get_task(conn, task_id)
+    teams = list_worker_teams(conn, task_id=task_id)
+    return {
+        "task_status": task["status"],
+        "worker_teams": [
+            {
+                "id": team["id"],
+                "status": team["status"],
+                "metadata_keys": sorted(team["metadata"].keys()),
+                "tasks": [
+                    {
+                        "id": team_task["id"],
+                        "title": team_task["title"],
+                        "status": team_task["status"],
+                        "worker_subloop_id": team_task["worker_subloop_id"],
+                        "blocker": team_task["blocker"],
+                    }
+                    for team_task in list_worker_team_tasks(conn, team["id"])
+                ],
+            }
+            for team in teams
+        ],
+    }
 
 
 def _assert_expected_live_artifacts(fixture_id: str, changed_files: list[str], target_repo) -> None:
@@ -256,6 +355,14 @@ def _run_specs(target_repo):
         capture_output=True,
         check=False,
     )
+
+
+def _live_model_tier_metadata(*, default_model: str) -> dict[str, str]:
+    return {
+        "model_fast": (os.environ.get("ASEC_MODEL_FAST") or default_model).strip(),
+        "model_balanced": (os.environ.get("ASEC_MODEL_BALANCED") or default_model).strip(),
+        "model_deep": (os.environ.get("ASEC_MODEL_DEEP") or default_model).strip(),
+    }
 
 
 def _repo_changed_files(target_repo) -> list[str]:

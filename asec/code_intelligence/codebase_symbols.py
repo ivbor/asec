@@ -13,9 +13,11 @@ from asec.model_clients.base import ModelClient, ModelRequest
 from asec.model_clients.errors import classify_model_response
 from asec.model_clients.invocations import create_model_invocation_result
 from asec.model_clients.models import ModelInvocationResultCreate
+from asec.model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
 from asec.runtime.config import Config
+from asec.tracing import TraceContext
 
 
 def persist_symbols(
@@ -42,7 +44,7 @@ def persist_symbols(
         parent_ids[symbol.qualified_name] = symbol_id
 
 
-def generate_model_symbol_descriptions(
+async def generate_model_symbol_descriptions(
     conn: DatabaseConnection,
     config: Config,
     codebase_map_id: str,
@@ -69,19 +71,37 @@ def generate_model_symbol_descriptions(
             skipped_cached.append(symbol["id"])
             continue
         prompt = _symbol_description_prompt(symbol)
-        response = model_client.complete(
-            ModelRequest(
-                prompt=prompt,
-                working_directory=str(Path(codebase_map["repo_path"]).resolve()),
-                metadata={
-                    "codebase_map_id": codebase_map_id,
-                    "symbol_id": symbol["id"],
-                    "symbol": symbol["qualified_name"],
-                },
-            )
+        invocation_id = str(uuid.uuid4())
+        trace_context = TraceContext(project_id=codebase_map["project_id"]).with_model_invocation(invocation_id)
+        request = ModelRequest(
+            prompt=prompt,
+            working_directory=str(Path(codebase_map["repo_path"]).resolve()),
+            metadata={
+                "codebase_map_id": codebase_map_id,
+                "symbol_id": symbol["id"],
+                "symbol": symbol["qualified_name"],
+            },
+        )
+        response = await complete_model_with_runtime_ledger(
+            conn,
+            config,
+            model_client,
+            request,
+            context=trace_context,
+            actor=actor,
+            role="code_intelligence_symbol_description",
+            operation="symbol_description_generation",
+            source="model.code_intelligence",
+            fallback_model="code-intelligence-client",
+            metadata={
+                "codebase_map_id": codebase_map_id,
+                "symbol_id": symbol["id"],
+                "symbol": symbol["qualified_name"],
+                "path": symbol["path"],
+            },
         )
         classification = classify_model_response(response)
-        invocation_id = create_model_invocation_result(
+        create_model_invocation_result(
             conn,
             config,
             ModelInvocationResultCreate(
@@ -107,6 +127,8 @@ def generate_model_symbol_descriptions(
                 },
             ),
             actor=actor,
+            trace_context=trace_context,
+            invocation_id=invocation_id,
         )
         if classification.error_class != "none":
             failed.append(

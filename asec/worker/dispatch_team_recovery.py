@@ -8,6 +8,7 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from asec.escalations import operational_blocked_escalation
 from ..runtime.config import Config
 from ..tools.locks import list_locks, release_locks
 from .storage.repositories import worker_dispatcher as dispatcher_repo
@@ -17,6 +18,7 @@ from .worker_subloops import (
     list_worker_attempts,
     reopen_worker_subloop_for_retry,
 )
+from .storage.repositories import worker_teams as team_repo
 from .worker_teams import complete_worker_team_task, list_worker_team_tasks, list_worker_teams, start_worker_team_task
 
 RESUMABLE_SUBLOOP_STATUSES = {"created", "running"}
@@ -27,6 +29,10 @@ def has_resumable_worker_team(conn: DatabaseConnection, task_id: str) -> bool:
     teams = list_worker_teams(conn, task_id=task_id)
     active_teams = [team for team in teams if team["status"] in {"created", "planning", "running"}]
     for team in active_teams:
+        if isinstance(team.get("metadata"), dict) and isinstance(team["metadata"].get("pending_replan"), dict):
+            return True
+        if list_worker_team_tasks(conn, team["id"], status="pending"):
+            return True
         for team_task in list_worker_team_tasks(conn, team["id"], status="running"):
             worker_subloop_id = team_task.get("worker_subloop_id")
             if worker_subloop_id and get_worker_subloop(conn, str(worker_subloop_id))["status"] in RESUMABLE_SUBLOOP_STATUSES:
@@ -65,12 +71,19 @@ def reconcile_terminal_running_team_tasks(
                 )
             if subloop is None:
                 if _is_stale_running_team_task(team_task.get("started_at")):
+                    blocker = "Recovered stale running team task; dispatch was interrupted before the worker subloop started"
+                    _attach_stale_recovery_escalation(
+                        conn,
+                        team_task=team_task,
+                        blocker=blocker,
+                        worker_subloop_id=None,
+                    )
                     complete_worker_team_task(
                         conn,
                         config,
                         worker_team_task_id=str(team_task["id"]),
                         status="blocked",
-                        blocker="Recovered stale running team task; dispatch was interrupted before the worker subloop started",
+                        blocker=blocker,
                         actor="team_lead",
                     )
                     _release_stale_dispatch_locks(conn, team_task)
@@ -90,6 +103,7 @@ def reconcile_terminal_running_team_tasks(
                     )
                     reconciled = True
                     continue
+                blocker = "Recovered stale worker subloop; dispatch was interrupted before the attempt completed"
                 complete_worker_subloop(
                     conn,
                     config,
@@ -103,8 +117,14 @@ def reconcile_terminal_running_team_tasks(
                     worker_team_task_id=str(team_task["id"]),
                     status="blocked",
                     worker_subloop_id=str(worker_subloop_id),
-                    blocker="Recovered stale worker subloop; dispatch was interrupted before the attempt completed",
+                    blocker=blocker,
                     actor="team_lead",
+                )
+                _attach_stale_recovery_escalation(
+                    conn,
+                    team_task=team_task,
+                    blocker=blocker,
+                    worker_subloop_id=str(worker_subloop_id),
                 )
                 _release_stale_dispatch_locks(conn, team_task)
                 reconciled = True
@@ -137,6 +157,31 @@ def reconcile_terminal_running_team_tasks(
         )
         reconciled = True
     return reconciled
+
+
+def _attach_stale_recovery_escalation(
+    conn: DatabaseConnection,
+    *,
+    team_task: dict[str, object],
+    blocker: str,
+    worker_subloop_id: str | None,
+) -> None:
+    metadata = dict(team_task.get("metadata") if isinstance(team_task.get("metadata"), dict) else {})
+    metadata["stale_recovery_escalation"] = operational_blocked_escalation(
+        reason=blocker,
+        created_by="team_lead",
+        evidence={
+            "worker_team_id": team_task.get("worker_team_id"),
+            "worker_team_task_id": team_task.get("id"),
+            "worker_subloop_id": worker_subloop_id,
+            "started_at": team_task.get("started_at"),
+        },
+    )
+    team_repo.update_worker_team_task_metadata(
+        conn,
+        worker_team_task_id=str(team_task["id"]),
+        metadata_json=json.dumps(metadata, sort_keys=True),
+    )
 
 
 def _retry_requested_attempt(attempts: list[dict[str, object]]) -> bool:

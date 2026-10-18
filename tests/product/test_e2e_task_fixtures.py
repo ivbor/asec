@@ -10,6 +10,7 @@ def test_e2e_task_fixtures_are_well_formed():
         "simple_bug": "simple_bugfix",
         "substantial_upgrade": "substantial_upgrade",
         "greenfield_from_scratch": "greenfield_from_client_description",
+        "parent_worker_decomposition": "parent_worker_decomposition",
     }
 
     for fixture_name, fixture_kind in expected.items():

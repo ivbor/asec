@@ -6,7 +6,7 @@ ASEC is a local supervised control plane for an agent-based software engineering
 
 The core product decision was to treat autonomy as a workflow-control problem, not as a single large prompt. ASEC wraps model calls, tools, repositories, graph execution, review gates, and operator decisions in deterministic Python services backed by local storage.
 
-At the current repository scale, the system includes roughly 395 Python source files, 42,700 lines of package code, 132 test files, and 34,700 lines of test code. It is still an MVP, but it has enough structure to execute supervised repository work and dogfood its own development workflow.
+At the current repository scale, the system includes roughly 461 Python source files, 55,900 lines of package code, 206 test files, and 47,100 lines of test code. The local core completion plan is finished: ASEC can now run as a single-user, self-hosted development control plane with CLI, API, MCP/A2A, GUI, task, worker, review, approval, trace, artifact, benchmark, and tool-capability loops sharing the same domain behavior.
 
 ## Problem
 
@@ -21,11 +21,11 @@ Modern coding agents can make useful local edits, but they usually lack the surr
 - merge-readiness and post-merge validation gates
 - failure triage that turns blocked work into actionable follow-up
 
-The initial product question was whether a local, supervised system could coordinate those responsibilities without pretending to be fully autonomous or production-safe.
+The initial product question was whether a local, supervised system could coordinate those responsibilities without pretending to be fully autonomous or production-safe. The completed core answers that question for a trusted local operator: the system can carry useful work through intake, planning, execution, evidence, review, and recovery while keeping production-hosted concerns deliberately outside the core boundary.
 
 ## Constraints
 
-The MVP deliberately narrowed the scope:
+The core deliberately narrowed the scope:
 
 - Run locally first.
 - Use SQLite by default, with an explicit PostgreSQL path for dev infrastructure.
@@ -34,6 +34,7 @@ The MVP deliberately narrowed the scope:
 - Use deterministic validation wherever possible before relying on model judgment.
 - Dogfood on the ASEC repository before using external app builds as benchmarks.
 - Avoid unsupervised production deployment.
+- Postpone paid-product concerns such as internet-facing operation, production identity, organizations, multi-user tenancy, billing, and hosted data-retention workflows.
 
 These constraints kept the project focused on supervised coordination instead of prematurely building a distributed platform.
 
@@ -67,9 +68,9 @@ The implementation is split into focused package domains:
 | `model_clients` | live and dry-run model adapters, invocation records, error classification |
 | `storage` | SQLite/PostgreSQL setup, migrations, database adapters |
 | `monitoring` and `tracing` | audit events, artifacts, runtime logs, trace context |
-| `interfaces` | CLI and future API/UI interaction surfaces |
+| `interfaces` | CLI, API, GUI, MCP, and A2A interaction surfaces |
 
-The current main graph advances local server ticks. Subgraphs model PM interviews, architecture council work, sprint planning, and worker-team execution. This makes long-running software delivery work resumable and auditable instead of hidden inside a single agent transcript.
+The current main graph advances local server ticks and run jobs. Subgraphs model PM interviews, architecture council work, sprint planning, and worker-team execution. This makes long-running software delivery work resumable and auditable instead of hidden inside a single agent transcript.
 
 ## Key Design Decisions
 
@@ -127,7 +128,7 @@ This supports the larger product thesis: agentic development becomes more practi
 
 ## Implementation
 
-The MVP is a Python package with a CLI entrypoint:
+The completed local core is a Python package with a CLI entrypoint:
 
 ```bash
 python -m asec init
@@ -139,7 +140,9 @@ python -m asec server tick --project-id <project-id>
 
 Local state is stored under `.asec/`. SQLite is the default backend. The Docker compose topology adds a dev container, Redis, PostgreSQL, and a logging sidecar, but the repository keeps local execution available without requiring the full stack.
 
-The Codex CLI adapter supports live worker execution. Repository writes are still expected to flow through ASEC tool requests, owned-path checks, and review gates. The runtime records model invocations, tool results, worker run records, audit artifacts, and runtime logs for later inspection.
+The Codex CLI adapter supports live worker execution. Repository writes are still expected to flow through ASEC tool requests, owned-path checks, and review gates. The runtime records model invocations, tool results, worker run records, audit artifacts, runtime logs, benchmark evidence, and tool-capability decisions for later inspection.
+
+The local operator can approach the same runtime through CLI commands, API routes, MCP/A2A adapters, and the local GUI. Those surfaces are adapters over the domain layer rather than separate implementations of the workflow.
 
 ## Verification
 
@@ -151,10 +154,11 @@ The test suite mirrors the package domains. It covers:
 - worker dispatch, worker teams, subloops, task intent, and workspace snapshots
 - engineering-lead review, failure triage, merge readiness, reconciliation, post-merge checks, and product validation
 - graph runner and server tick integration
-- CLI command handlers
+- CLI, API, MCP, A2A, and GUI adapter behavior
 - storage migrations and repository behavior
 - model-client invocation persistence and model-call output checks
 - prompt contracts and replay fixtures
+- gate markers that keep fast, core, product, GUI, provider, and backend suites understandable
 
 The main local verification command is:
 
@@ -170,9 +174,9 @@ docker compose exec -T asec python -m pytest --asec-db-backend=postgres
 
 ## Outcome
 
-ASEC has progressed from a conceptual `plan.md` graph into a dogfoodable supervised runtime. It can represent projects and tasks, refine requirements, generate planning artifacts, gate capabilities, supervise tool execution, dispatch worker runs, perform engineering-lead review, classify failures, propose follow-up work, evaluate merge readiness, and preserve runtime evidence.
+ASEC has progressed from a conceptual `plan.md` graph into a completed local supervised runtime. It can represent projects and tasks, refine requirements, generate planning artifacts, gate capabilities, supervise tool execution, dispatch worker runs, perform engineering-lead review, classify failures, propose follow-up work, evaluate merge readiness, preserve runtime evidence, expose inspection/control surfaces, run benchmark reports, and manage minimal tool-capability/plugin lifecycles.
 
-The most important outcome is not raw autonomy. It is that the repository now contains the operational scaffolding around autonomy: state, gates, ownership, persistence, review, and evidence.
+The most important outcome is not raw autonomy. It is that the repository now contains the operational scaffolding around autonomy: state, gates, ownership, persistence, review, evidence, interface parity, and explicit recovery paths.
 
 ## Lessons
 
@@ -184,25 +188,22 @@ The most important outcome is not raw autonomy. It is that the repository now co
 
 ## Current Limitations
 
-ASEC is still a supervised MVP:
+ASEC is still a supervised local system, not a hosted product:
 
-- the runtime loop is useful but slow
 - worker execution remains bounded and operator-mediated
-- architecture drift control is still evolving
-- the API/UI surfaces are not yet the primary interface
 - distributed execution and multi-host locking are not in scope
-- complex external app builds are better treated as benchmarks than as the first proof point
+- production authentication, authorization, tenancy, billing, and internet-facing hardening are intentionally postponed
+- hosted operations, data-retention workflows, organization controls, and provider billing governance remain future paid-product concerns
+- complex external app builds are treated as benchmark and validation scenarios, not as a reason to weaken the local trusted-operator boundary
 
 ## Next Steps
 
-The natural next phase is to tighten the loop between planning, worker execution, and review:
+The natural next phase is V3 productization beyond the completed local core:
 
-- improve worker subloops and retry behavior
-- strengthen task packaging and scope validation
-- continue migrating large domains toward service and repository boundaries
-- expand code-intelligence freshness and drift detection
-- make server ticks faster and easier to observe
-- add richer operator surfaces through API/UI interfaces
-- run benchmark projects only after the internal dogfood loop is consistently reliable
+- decide whether ASEC should become a paid hosted or multi-user product
+- design production identity, authorization, tenancy, internet-facing API/UI posture, and operational data policies before exposing remote surfaces
+- continue improving performance, code-intelligence freshness, architecture drift detection, and operator ergonomics inside the local product
+- expand benchmark scenarios to measure useful work, review quality, recovery behavior, and cost
+- keep postponed hosted-product work documented separately so it does not blur the local single-user architecture
 
-ASEC's direction is pragmatic: build a supervised software-delivery control plane first, then increase autonomy only where the surrounding evidence, review, and recovery mechanisms can support it.
+ASEC's direction remains pragmatic: the supervised software-delivery control plane exists first, and autonomy should increase only where the surrounding evidence, review, and recovery mechanisms can support it.

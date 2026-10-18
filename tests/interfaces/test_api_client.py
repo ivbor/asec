@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from asec.control.models import ProjectCreate, TaskCreate
@@ -12,15 +14,15 @@ from asec.runtime.app import AppContext
 def test_local_api_client_returns_success_body(config):
     client = LocalApiClient(AppContext(config))
 
-    assert client.health() == {"status": "ok"}
-    assert client.request("GET", "/health") == {"status": "ok"}
+    assert asyncio.run(client.health()) == {"status": "ok"}
+    assert asyncio.run(client.request("GET", "/health")) == {"status": "ok"}
 
 
 def test_local_api_client_raises_stable_error(config):
     client = LocalApiClient(AppContext(config))
 
     with pytest.raises(LocalApiError, match="route not found") as exc:
-        client.request("GET", "/missing")
+        asyncio.run(client.request("GET", "/missing"))
 
     assert exc.value.status == 404
     assert exc.value.code == "not_found"
@@ -30,21 +32,23 @@ def test_local_api_client_raises_stable_error(config):
 def test_local_api_client_exposes_common_public_workflow_helpers(conn, config):
     client = LocalApiClient(AppContext(config))
 
-    created = client.create_project({
-        "name": "Client Project",
-        "description": "Created by helper",
-        "repo_path": ".",
-    })
+    created = asyncio.run(
+        client.create_project({
+            "name": "Client Project",
+            "description": "Created by helper",
+            "repo_path": ".",
+        })
+    )
 
     assert created["project_id"]
-    assert any(project["id"] == created["project_id"] for project in client.projects()["projects"])
+    assert any(project["id"] == created["project_id"] for project in asyncio.run(client.projects())["projects"])
 
 
 def test_local_api_client_exposes_run_job_batch_helper(config):
     client = LocalApiClient(AppContext(config))
 
-    client.init()
-    assert client.execute_queued_runs({"max_ticks": 1}) == {"executed": [], "failed": []}
+    asyncio.run(client.init())
+    assert asyncio.run(client.execute_queued_runs({"max_ticks": 1})) == {"executed": [], "failed": []}
 
 
 def test_local_api_client_builds_query_strings_and_escapes_path_segments(conn, config):
@@ -64,9 +68,9 @@ def test_local_api_client_builds_query_strings_and_escapes_path_segments(conn, c
     conn.commit()
     client = LocalApiClient(AppContext(config))
 
-    task = client.task(task_id, project_id=project_id)
+    task = asyncio.run(client.task(task_id, project_id=project_id))
     with pytest.raises(LocalApiError) as missing:
-        client.task("missing/task", project_id=project_id)
+        asyncio.run(client.task("missing/task", project_id=project_id))
 
     assert task["task"]["id"] == task_id
     assert missing.value.status == 404

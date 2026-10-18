@@ -40,6 +40,52 @@ Fast examples:
 .venv/bin/python -m pytest tests/model_calls -q
 ```
 
+## Core Gates
+
+The suite is moving toward explicit gates. During the transition, markers are
+registered in `pyproject.toml` and broad markers are applied automatically from
+test paths in `tests/conftest.py`. Add explicit markers to individual tests when
+path-level classification is too coarse.
+
+Fast local gate:
+
+```bash
+.venv/bin/python -m pytest -m "unit or contract" -q
+```
+
+Core gate:
+
+```bash
+.venv/bin/python -m pytest -m "unit or contract or integration or replay_model or dry_run_model" -q
+```
+
+Product gate:
+
+```bash
+.venv/bin/python -m pytest -m product -q
+```
+
+GUI gate:
+
+```bash
+.venv/bin/python -m pytest -m gui -q
+```
+
+Provider gate:
+
+```bash
+ASEC_RUN_LIVE_MODEL_TESTS=1 .venv/bin/python -m pytest -m live_model
+```
+
+Backend gate:
+
+```bash
+docker compose exec -T asec python -m pytest --asec-db-backend=postgres -m postgres
+```
+
+Live model, backend, broad product, and other slow tests stay outside the fast
+local gate unless explicitly selected.
+
 ## Model-Call Tests
 
 These verify prompt text, known response records, mocked model-call paths, live model integrations, and model invocation persistence.

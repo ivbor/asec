@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import shutil
@@ -19,27 +20,10 @@ class CodexCliClient:
     sandbox: str = "read-only"
     runtime_dir: str | None = None
     timeout_seconds: int | float = 300
-    bypass_approvals_and_sandbox: bool = True
+    first_response_timeout_seconds: int | float = 120
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
-        command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
-        started = time.perf_counter()
-        try:
-            completed = _run_codex_command(
-                command,
-                prompt=prompt,
-                cwd=cwd,
-                env=env,
-                timeout=self.timeout_seconds,
-            )
-        except subprocess.TimeoutExpired as exc:
-            return _with_duration(_timeout_response(exc, self.model), started)
-        except KeyboardInterrupt:
-            return _with_duration(_interrupted_response(self.model), started)
-        return _with_duration(_completed_response(completed, self.model), started)
-
-    async def complete_async(self, request: ModelRequest) -> ModelResponse:
-        command, prompt, cwd, env, runtime_dir = self._request_execution_parts(request)
+    async def complete(self, request: ModelRequest) -> ModelResponse:
+        command, prompt, cwd, env, runtime_dir, effective_model = self._request_execution_parts(request)
         started = time.perf_counter()
         try:
             completed = await _run_codex_command_async(
@@ -47,47 +31,56 @@ class CodexCliClient:
                 prompt=prompt,
                 cwd=cwd,
                 env=env,
-                timeout=self.timeout_seconds,
+                timeout=self._effective_timeout_seconds(),
             )
         except subprocess.TimeoutExpired as exc:
-            return _with_duration(_timeout_response(exc, self.model), started)
+            return _with_duration(_timeout_response(exc, effective_model), started)
         except KeyboardInterrupt:
-            return _with_duration(_interrupted_response(self.model), started)
-        return _with_duration(_completed_response(completed, self.model), started)
+            return _with_duration(_interrupted_response(effective_model), started)
+        return _with_duration(_completed_response(completed, effective_model), started)
 
     def _request_execution_parts(
         self,
         request: ModelRequest,
-    ) -> tuple[list[str], str, Path, dict[str, str], Path]:
+    ) -> tuple[list[str], str, Path, dict[str, str], Path, str | None]:
         cwd = Path(request.working_directory or ".").resolve()
         runtime_dir = _runtime_dir(cwd, self.runtime_dir)
         env = _codex_subprocess_env(runtime_dir)
+        effective_model = _effective_model(request.model, self.model)
         command = [
             _resolve_executable(self.executable),
             "exec",
             "--ephemeral",
-            *self._model_args(),
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--skip-git-repo-check",
+            *self._model_args(effective_model),
             *self._permission_args(),
-            "--add-dir",
-            str(runtime_dir),
             "-",
         ]
         prompt = (
             f"{request.system_prompt}\n\n"
-            "Use the role instructions above and answer the evaluation request below.\n\n"
+            f"{_single_response_guardrail(self._effective_timeout_seconds())}"
+            f"{_reasoning_effort_section(request.reasoning_effort)}"
+            f"{_image_reference_section(request.images)}"
             f"{request.prompt}"
         )
-        return command, prompt, cwd, env, runtime_dir
+        return command, prompt, cwd, env, runtime_dir, effective_model
+
+    def _effective_timeout_seconds(self) -> float:
+        requested = float(self.timeout_seconds)
+        hard_limit = float(self.first_response_timeout_seconds)
+        if requested <= 0 or hard_limit <= 0:
+            raise ValueError("Codex response timeouts must be positive")
+        return min(requested, hard_limit)
 
     def _permission_args(self) -> list[str]:
-        if self.bypass_approvals_and_sandbox:
-            return ["--dangerously-bypass-approvals-and-sandbox"]
         return ["--sandbox", self.sandbox]
 
-    def _model_args(self) -> list[str]:
-        if self.model is None or not self.model.strip():
+    def _model_args(self, model: str | None) -> list[str]:
+        if model is None or not model.strip():
             return []
-        return ["--model", self.model.strip()]
+        return ["--model", model.strip()]
 
 
 def _runtime_dir(cwd: Path, configured: str | None) -> Path:
@@ -118,7 +111,25 @@ def _codex_subprocess_env(runtime_dir: Path) -> dict[str, str]:
     return env
 
 
-def _run_codex_command(
+async def _run_codex_command_async(
+    command: list[str],
+    *,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: int | float,
+) -> subprocess.CompletedProcess[str]:
+    return await asyncio.to_thread(
+        _run_codex_command_blocking,
+        command,
+        prompt=prompt,
+        cwd=cwd,
+        env=env,
+        timeout=timeout,
+    )
+
+
+def _run_codex_command_blocking(
     command: list[str],
     *,
     prompt: str,
@@ -131,53 +142,21 @@ def _run_codex_command(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
         cwd=cwd,
         env=env,
         start_new_session=True,
     )
     try:
-        stdout, stderr = process.communicate(prompt, timeout=timeout)
+        stdout_bytes, stderr_bytes = process.communicate(prompt.encode(), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _terminate_process_group(process)
-        stdout, stderr = _communicate_after_termination(process, exc)
-        raise subprocess.TimeoutExpired(
-            command,
-            timeout,
-            output=stdout or exc.output,
-            stderr=stderr or exc.stderr,
-        ) from exc
-    return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
-
-
-async def _run_codex_command_async(
-    command: list[str],
-    *,
-    prompt: str,
-    cwd: Path,
-    env: dict[str, str],
-    timeout: int | float,
-) -> subprocess.CompletedProcess[str]:
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=cwd,
-        env=env,
-        start_new_session=True,
-    )
-    try:
-        stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(prompt.encode()), timeout=timeout)
-    except TimeoutError as exc:
-        _terminate_async_process_group(process)
         try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(), timeout=5)
-        except TimeoutError:
+            stdout_bytes, stderr_bytes = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
             process.kill()
             try:
-                await asyncio.wait_for(process.wait(), timeout=1)
-            except (TimeoutError, ProcessLookupError):
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
                 pass
             stdout_bytes, stderr_bytes = b"", b""
         raise subprocess.TimeoutExpired(
@@ -191,7 +170,7 @@ async def _run_codex_command_async(
     return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
 
 
-def _terminate_process_group(process: subprocess.Popen[str]) -> None:
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -200,35 +179,15 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
         process.kill()
 
 
-def _communicate_after_termination(
-    process: subprocess.Popen[str],
-    timeout_error: subprocess.TimeoutExpired,
-) -> tuple[str, str]:
-    try:
-        return process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        kill = getattr(process, "kill", None)
-        if kill is not None:
-            kill()
-        wait = getattr(process, "wait", None)
-        if wait is not None:
-            try:
-                wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
-        return (
-            timeout_error.output or "",
-            timeout_error.stderr or "",
-        )
-
-
-def _terminate_async_process_group(process: asyncio.subprocess.Process) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-    except OSError:
-        process.kill()
+def _single_response_guardrail(timeout_seconds: float) -> str:
+    return (
+        "This is exactly one supervised model turn. Return the requested final response immediately.\n"
+        "Do not run shell commands, inspect or modify files, browse, use MCP/apps/skills, spawn subagents, "
+        "or enter an autonomous agent loop. The caller owns all tools and will provide tool results in a later turn.\n"
+        f"Hard deadline: emit the final response within {timeout_seconds:g} seconds.\n"
+        "Use only the supplied prompt and context. If that context is insufficient, return a precise blocker in the "
+        "requested response format.\n\n"
+    )
 
 
 def _timeout_response(exc: subprocess.TimeoutExpired, model: str | None = None) -> ModelResponse:
@@ -274,6 +233,36 @@ def _resolve_executable(executable: str) -> str:
     return resolved or executable
 
 
+def _effective_model(request_model: str | None, client_model: str | None) -> str | None:
+    if isinstance(request_model, str) and request_model.strip():
+        return request_model.strip()
+    if isinstance(client_model, str) and client_model.strip():
+        return client_model.strip()
+    return None
+
+
+def _reasoning_effort_section(reasoning_effort: str | None) -> str:
+    if not isinstance(reasoning_effort, str) or not reasoning_effort.strip():
+        return ""
+    effort = reasoning_effort.strip()
+    return (
+        f"Requested reasoning effort: {effort}.\n"
+        "If this adapter cannot set provider reasoning controls directly, treat this as the operator's effort "
+        "preference for this request.\n\n"
+    )
+
+
+def _image_reference_section(images: list[dict[str, object]]) -> str:
+    if not images:
+        return ""
+    return (
+        "Image/artifact references supplied with this request:\n"
+        f"{json.dumps(images, sort_keys=True)}\n\n"
+        "Use these paths or refs as visual inputs when the requested task depends on screenshots, overlays, diffs, "
+        "heatmaps, or design/reference images.\n\n"
+    )
+
+
 def _sanitized_path(path_value: str) -> str:
     parts = []
     for part in path_value.split(os.pathsep):
@@ -294,7 +283,7 @@ def _sanitized_path(path_value: str) -> str:
 
 def _timeout_stderr(exc: subprocess.TimeoutExpired) -> str:
     stderr = _decode_timeout_output(exc.stderr)
-    prefix = f"codex-cli model invocation timed out after {exc.timeout} seconds"
+    prefix = f"codex-cli model invocation timed out after {float(exc.timeout):g} seconds"
     return f"{prefix}\n{stderr}" if stderr else prefix
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from asec.cli import build_parser
@@ -10,6 +11,13 @@ from asec.worker.worker_teams import (
     create_worker_team_tasks,
 )
 from tests.worker.test_workers import create_ready_task_with_context
+
+
+_create_worker_team_parent_review_async = create_worker_team_parent_review
+
+
+def create_worker_team_parent_review(*args, **kwargs):
+    return asyncio.run(_create_worker_team_parent_review_async(*args, **kwargs))
 
 
 def test_worker_team_cli_shows_lists_and_completes_task(conn, config, capsys):

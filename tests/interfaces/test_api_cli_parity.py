@@ -75,9 +75,12 @@ def _debug_cli_commands() -> set[tuple[str, ...]]:
 
 CLI_TO_API_FIELD_ALIASES = {
     "acceptance": "acceptance_criteria",
+    "acceptance_criterion": "acceptance_criteria",
     "alternative": "alternatives_considered",
     "api_boundary": "api_boundaries",
     "assumption": "assumptions",
+    "capability": "capabilities",
+    "compatibility_json": "compatibility",
     "consequence": "consequences",
     "data": "data_model_expectations",
     "dependency": "dependencies",
@@ -95,9 +98,11 @@ CLI_TO_API_FIELD_ALIASES = {
     "requirement": "confirmed_requirements",
     "responsibility": "responsibilities",
     "risk": "risks",
+    "risk_note": "risk_notes",
     "security_assumption": "security_assumptions",
     "target_user": "target_users",
     "test": "test_expectations",
+    "test_expectation": "test_expectations",
     "workflow": "core_workflows",
 }
 
@@ -175,6 +180,16 @@ def test_api_route_table_matches_endpoint_metadata():
     endpoint_patterns = {(endpoint.method, endpoint.path) for endpoint in metadata.ENDPOINTS}
 
     assert route_patterns == endpoint_patterns
+
+
+def test_api_local_control_routes_are_declared_in_endpoint_metadata():
+    local_control = set(metadata.local_control_route_patterns())
+
+    assert local_control == {
+        ("POST", "/debug/cli"),
+        ("POST", "/a2a/v1/tasks/<task_id>/complete"),
+    }
+    assert local_control <= {(route.method, route.path) for route in api_routes.ROUTES}
 
 
 def test_api_post_schemas_cover_public_cli_arguments():

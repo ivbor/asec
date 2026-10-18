@@ -14,6 +14,7 @@ from asec.model_clients.errors import ModelErrorClassification, classify_model_r
 from tests.prompt_contracts.checks import evaluate_sprint_planner_prompt_file
 from tests.model_calls.paths import default_run_record_kind, fixture_dir as model_call_fixture_dir, record_dir, run_record_dir
 from tests.model_calls.record_storage import write_model_call_record
+from tests.model_calls.execution_helpers.model_client import complete_client
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,8 @@ def run_live(
         with transaction(conn):
             for fixture in load_fixtures(config, limit):
                 fixture_prompt = _fixture_prompt(fixture)
-                response = client.complete(
+                response = complete_client(
+                    client,
                     ModelRequest(
                         system_prompt=system_prompt,
                         prompt=fixture_prompt,

@@ -4,11 +4,11 @@ from asec.storage.types import DatabaseConnection
 
 import sqlite3
 
-from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
+from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map_async
 from asec.control.storage.repositories.tasks import get_task_sprint_id
 from asec.control.storage.repositories.tasks import list_tasks_for_main_tick
 from asec.control.states import transition_task, validate_worker_dispatch_readiness
-from asec.graph.main.action_helpers import failed_action, skipped_action
+from asec.graph.main.action_helpers import blocked_action, failed_action, skipped_action
 from asec.graph.main.results import MainTickActionResult
 from asec.review.engineering_lead import create_pm_clarification_from_worker_blocker, triage_worker_result
 from asec.review.code_audits import list_code_audit_triggers
@@ -21,7 +21,7 @@ from asec.worker.worker_subloops import (
 )
 
 
-def scan_needed_code_maps(
+async def scan_needed_code_maps(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -32,7 +32,7 @@ def scan_needed_code_maps(
     actions: list[MainTickActionResult] = []
     for code_map in maps:
         try:
-            result = scan_codebase_map(conn, config, code_map["id"], actor=actor)
+            result = await scan_codebase_map_async(conn, config, code_map["id"], actor=actor)
             actions.append(
                 MainTickActionResult(
                     action_type="code_map.scan",
@@ -110,11 +110,10 @@ def gate_pending_code_audit_triggers(
     actions: list[MainTickActionResult] = []
     for trigger in list_code_audit_triggers(conn, project_id=project_id, status="pending"):
         actions.append(
-            MainTickActionResult(
+            blocked_action(
                 action_type="code_audit.report.gate",
                 target_type="code_audit_trigger",
                 target_id=trigger["id"],
-                status="blocked",
                 summary="pending code audit trigger requires operator-created report",
                 metadata={
                     "project_id": trigger["project_id"],

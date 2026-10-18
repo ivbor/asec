@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from asec.code_intelligence import list_codebase_maps
 from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
-from asec.graph.main import run_main_tick
+from asec.graph.main import run_main_tick_async
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.worker.worker_dispatcher import get_sprint_worker_run
 from asec.worker.workers import get_worker_run
@@ -24,11 +25,15 @@ FIXTURE_ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "e2e_tasks"
 BENCHMARK_FIXTURE_ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "benchmark_tasks"
 
 
+def run_main_tick(*args, **kwargs):
+    return asyncio.run(run_main_tick_async(*args, **kwargs))
+
+
 class SingleTaskTeamLeadClient:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         payload = json.loads(request.prompt)
         parent = payload["parent_task"]
@@ -58,7 +63,7 @@ class FixtureSolvingWorkerClient:
         self.acceptance_criteria = acceptance_criteria
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         prompt = json.loads(request.prompt)
         tool_traces = prompt.get("tool_loop", {}).get("tool_traces", [])
@@ -92,7 +97,7 @@ class ClaimingWithoutEditWorkerClient:
         self.acceptance_criteria = acceptance_criteria
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(
             content=json.dumps(
@@ -542,6 +547,58 @@ def _solution_files(fixture_id: str) -> list[dict[str, str]]:
                             print(f"completed {args.task_id}")
                         else:
                             print(format_tasks(list_tasks(args.store, priority=args.priority, overdue=args.overdue)))
+
+
+                    if __name__ == "__main__":
+                        main()
+                    """
+                ).lstrip(),
+            },
+        ]
+    if fixture_id == "parent_worker_profile_cli":
+        return [
+            {
+                "path": "profile_store/core.py",
+                "content": textwrap.dedent(
+                    """
+                    from __future__ import annotations
+
+
+                    def normalize_profile(name: str, tags: list[str]) -> dict[str, object]:
+                        normalized_name = name.strip()
+                        if not normalized_name:
+                            raise ValueError("name must not be empty")
+                        normalized_tags = []
+                        for tag in tags:
+                            normalized = tag.strip().lower()
+                            if normalized and normalized not in normalized_tags:
+                                normalized_tags.append(normalized)
+                        return {"name": normalized_name, "tags": normalized_tags}
+                    """
+                ).lstrip(),
+            },
+            {
+                "path": "profile_store/__init__.py",
+                "content": "from .core import normalize_profile\n\n__all__ = ['normalize_profile']\n",
+            },
+            {
+                "path": "profile_store/__main__.py",
+                "content": textwrap.dedent(
+                    """
+                    from __future__ import annotations
+
+                    import argparse
+                    import json
+
+                    from .core import normalize_profile
+
+
+                    def main() -> None:
+                        parser = argparse.ArgumentParser()
+                        parser.add_argument("--name", required=True)
+                        parser.add_argument("--tag", action="append", default=[])
+                        args = parser.parse_args()
+                        print(json.dumps(normalize_profile(args.name, args.tag), sort_keys=True))
 
 
                     if __name__ == "__main__":

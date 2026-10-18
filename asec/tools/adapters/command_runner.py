@@ -5,50 +5,13 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import subprocess
 import time
 from pathlib import Path
 
 from asec.tools.results import ToolExecutionResult
 
 
-def run_command(
-    command: list[str],
-    cwd: Path,
-    timeout: int | None,
-    env: dict[str, str] | None = None,
-) -> ToolExecutionResult:
-    start = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env={**os.environ, **(env or {})},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        return _missing_dependency_result(exc, start)
-    except subprocess.TimeoutExpired as exc:
-        duration = int((time.monotonic() - start) * 1000)
-        stdout = _decode_timeout_output(exc.stdout)
-        stderr = _decode_timeout_output(exc.stderr)
-        return ToolExecutionResult(1, stdout, stderr, "command timed out", "timeout", duration)
-    duration = int((time.monotonic() - start) * 1000)
-    error_class = _command_error_class(completed.returncode, completed.stdout, completed.stderr, cwd)
-    return ToolExecutionResult(
-        completed.returncode,
-        completed.stdout,
-        completed.stderr,
-        "command completed" if completed.returncode == 0 else _command_summary(error_class),
-        error_class,
-        duration,
-    )
-
-
-async def run_command_async(
+async def run_command(
     command: list[str],
     cwd: Path,
     timeout: int | None,

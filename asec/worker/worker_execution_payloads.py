@@ -11,13 +11,14 @@ from typing import Any
 from ..runtime.config import Config
 from ..tools.allowlist import test_command_permanent_denial_reason
 from .storage.repositories import worker_execution as worker_execution_repo
+from .validation_obligations import task_validation_obligations
 
 
 def task_payload(conn: DatabaseConnection, task_id: str) -> dict[str, Any]:
     row = worker_execution_repo.get_task(conn, task_id)
     if row is None:
         raise ValueError(f"task not found: {task_id}")
-    return {
+    payload = {
         "id": row["id"],
         "project_id": row["project_id"],
         "repo_path": row["repo_path"],
@@ -32,6 +33,8 @@ def task_payload(conn: DatabaseConnection, task_id: str) -> dict[str, Any]:
         "test_expectations": json.loads(row["test_expectations"]),
         "metadata": _json_object_column(row, "metadata"),
     }
+    payload["validation_obligations"] = task_validation_obligations(payload)
+    return payload
 
 
 def context_bundle_payload(conn: DatabaseConnection, config: Config, context_bundle_id: str) -> dict[str, Any]:

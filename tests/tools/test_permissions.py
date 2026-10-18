@@ -43,6 +43,24 @@ def test_deployment_requires_approval():
     assert decision.approval_required
 
 
+def test_browser_automation_requires_approval():
+    decision = classify_tool("browser_automation", {"route": "/", "viewports": [375]})
+    assert decision.permission_class == "browser_automation"
+    assert decision.approval_required
+
+
+def test_frontend_plan_is_read_only():
+    decision = classify_tool("frontend_plan", {"plan_name": "pixel-perfect-analysis"})
+    assert decision.permission_class == "read_only"
+    assert not decision.approval_required
+
+
+def test_visual_analysis_is_read_only():
+    decision = classify_tool("visual_analysis", {"images": [{"kind": "reference_image", "path": "reference.png"}]})
+    assert decision.permission_class == "read_only"
+    assert not decision.approval_required
+
+
 def test_destructive_is_denied_by_default():
     decision = classify_tool("command", {"command": "rm -rf .asec"})
     assert decision.permission_class == "destructive"

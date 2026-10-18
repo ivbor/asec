@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from asec.storage.types import DatabaseConnection
 
+import asyncio
 import sqlite3
 from typing import Any
 
@@ -101,11 +102,11 @@ def apply_worker_team_review(
     decision: str | None = None,
     actor: str = "operator",
 ) -> dict[str, Any]:
-    result = apply_worker_team_review_decision(
+    result = asyncio.run(apply_worker_team_review_decision(
         conn,
         config,
         worker_team_id=worker_team_id,
         decision=decision,
         actor=actor,
-    )
+    ))
     return {"action": "apply_worker_team_review", **result}

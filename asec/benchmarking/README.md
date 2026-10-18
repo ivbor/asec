@@ -17,11 +17,29 @@ The snapshot currently includes:
 - worker-run totals grouped by status;
 - accepted runs with and without recorded code changes;
 - model and tool activity accumulated before acceptance;
+- worker model activity grouped by tool round and worker run;
+- model-selection calibration grouped by suggested tier, effort, and selected
+  model;
 - changed lines and average time to acceptance.
 
 Values are derived from worker-run records and accepted-change cost reports.
 Missing evidence remains represented by the underlying cost-report fields; the
 benchmark layer does not infer or silently replace unavailable measurements.
+
+Worker-round metrics are derived from model invocation metadata written during
+worker tool-loop execution. They expose round count, total worker-round tokens,
+maximum single-round tokens, and per-worker-run totals so live benchmark output
+can identify expensive worker turns without ad hoc database inspection.
+
+Model-selection calibration is derived from model invocation metadata written by
+the model-selection helper. It reports coverage for invocations with selection
+metadata, then groups observed tokens, duration, failures, and retryable errors
+by `model_tier`, `reasoning_effort`, and `selected_model`. It is an inspection
+report for tuning the deterministic selector, not an automatic policy update.
+The expected later evolution is an optional ML-based recommender once there is
+enough local history to learn from real outcomes. Until that data exists, and as
+the fallback even after ML is introduced, deterministic rules remain the source
+of truth for explainable model and effort selection.
 
 ## Execution
 

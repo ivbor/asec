@@ -151,6 +151,7 @@ def submit_worker_result(
         "failures": result.failures,
         "failure_records": result.failure_records,
         "acceptance_criteria_coverage": result.acceptance_criteria_coverage,
+        "validation_obligations": result.validation_obligations,
         "deliverables": result.deliverables,
         "path_expansion_requests": result.path_expansion_requests,
         "notes": result.notes,
@@ -212,8 +213,8 @@ def submit_worker_result(
     if (
         task is not None
         and task["status"] == "running"
-        and _worker_result_is_reviewable(result)
         and not _worker_team_has_remaining_tasks(conn, metadata)
+        and (not _is_worker_team_internal_run(metadata) or _worker_result_is_reviewable(result))
     ):
         transition_task(conn, config, task_id=row["task_id"], new_status="needs_review", actor=actor)
     return result_ref

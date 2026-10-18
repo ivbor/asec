@@ -1,6 +1,7 @@
-import subprocess
+import asyncio
 
 from asec.code_intelligence import CtagsSymbolProvider, symbol_provider_from_config
+from asec.code_intelligence.ctags import _CompletedCommand
 from asec.runtime.config import Config
 
 
@@ -35,13 +36,13 @@ def test_symbol_provider_from_config_loads_ctags_provider(tmp_path):
 
 
 def test_ctags_provider_reports_unavailable_when_command_is_missing(monkeypatch):
-    def fake_run(*args, **kwargs):
+    async def fake_run_command(*args, **kwargs):
         raise FileNotFoundError
 
-    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("asec.code_intelligence.ctags._run_command", fake_run_command)
     provider = CtagsSymbolProvider(command="missing-ctags")
 
-    assert provider.is_available() is False
+    assert asyncio.run(provider.is_available()) is False
 
 
 def test_ctags_provider_extracts_symbols_from_json_lines(tmp_path, monkeypatch):
@@ -49,10 +50,9 @@ def test_ctags_provider_extracts_symbols_from_json_lines(tmp_path, monkeypatch):
     source.write_text("class Worker:\n    def run(self):\n        pass\n", encoding="utf-8")
     calls = []
 
-    def fake_run(*args, **kwargs):
+    async def fake_run_command(*args, **kwargs):
         calls.append((args, kwargs))
-        return subprocess.CompletedProcess(
-            args=args[0],
+        return _CompletedCommand(
             returncode=0,
             stdout=(
                 '{"_type":"tag","name":"Worker","path":"module.py","kind":"class","line":1,"end":3}\n'
@@ -62,10 +62,10 @@ def test_ctags_provider_extracts_symbols_from_json_lines(tmp_path, monkeypatch):
             stderr="",
         )
 
-    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("asec.code_intelligence.ctags._run_command", fake_run_command)
     provider = CtagsSymbolProvider(command="ctags", timeout_seconds=4)
 
-    symbols = provider.extract_symbols(source, repo_root=tmp_path)
+    symbols = asyncio.run(provider.extract_symbols(source, repo_root=tmp_path))
 
     assert calls[0][1]["cwd"] == tmp_path
     assert calls[0][1]["timeout"] == 4

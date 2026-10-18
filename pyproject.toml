@@ -33,6 +33,18 @@ addopts = [
     "--strict-config",
     "--strict-markers",
 ]
+markers = [
+    "unit: deterministic domain or helper tests that do not require external services",
+    "contract: public contract tests for CLI/API/schema/prompt/adapter shape",
+    "integration: cross-domain workflow, graph, storage, or server interaction tests",
+    "product: useful-work, benchmark, and product acceptance scenario tests",
+    "slow: tests that are intentionally outside the fast local gate",
+    "live_model: tests that call a real model provider and must be explicitly selected",
+    "postgres: tests that require or specifically exercise PostgreSQL/container-backed behavior",
+    "gui: local GUI/browser rendering and control-room tests",
+    "replay_model: model-call tests using committed replay records",
+    "dry_run_model: model-call tests using deterministic fake model clients",
+]
 
 [tool.coverage.run]
 source = ["asec"]

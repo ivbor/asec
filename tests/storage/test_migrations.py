@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 import json
 
-from asec.storage.db import connect, init_db
+from asec.storage.db import SQLITE_BUSY_TIMEOUT_MS, connect, init_db
 from asec.storage.migration_steps.helpers import execute_schema_statement, schema_table_statement
 from asec.storage.migration_steps.prompt_registry import apply as apply_prompt_registry_migration
 from asec.storage.migration_steps.worker_review_policy import apply as apply_worker_review_policy_migration
@@ -37,7 +37,7 @@ def test_sqlite_connection_uses_recoverable_write_settings(config) -> None:
     conn = connect(config)
     try:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
-        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 30000
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == SQLITE_BUSY_TIMEOUT_MS
     finally:
         conn.close()
 
@@ -63,6 +63,33 @@ def test_api_run_jobs_schema_is_loaded_from_canonical_schema() -> None:
     assert statement.startswith("CREATE TABLE IF NOT EXISTS api_run_jobs")
     assert "request TEXT NOT NULL DEFAULT '{}'" in statement
     assert "results TEXT NOT NULL DEFAULT '[]'" in statement
+
+
+def test_custom_tool_capabilities_schema_is_loaded_from_canonical_schema() -> None:
+    statement = schema_table_statement("custom_tool_capabilities")
+
+    assert statement.startswith("CREATE TABLE IF NOT EXISTS custom_tool_capabilities")
+    assert "proposal_artifact_id TEXT NOT NULL" in statement
+    assert "execution_approval_status TEXT NOT NULL DEFAULT 'not_granted'" in statement
+
+
+def test_a2a_tasks_schema_is_loaded_from_canonical_schema() -> None:
+    statement = schema_table_statement("a2a_tasks")
+
+    assert statement.startswith("CREATE TABLE IF NOT EXISTS a2a_tasks")
+    assert "context_id TEXT NOT NULL" in statement
+    assert "response TEXT NOT NULL DEFAULT '{}'" in statement
+    assert "events TEXT NOT NULL DEFAULT '[]'" in statement
+    assert "push_notification TEXT NOT NULL DEFAULT '{}'" in statement
+
+    push_statement = schema_table_statement("a2a_push_notifications")
+    assert push_statement.startswith("CREATE TABLE IF NOT EXISTS a2a_push_notifications")
+    assert "target_url TEXT NOT NULL" in push_statement
+    assert "status TEXT NOT NULL DEFAULT 'pending'" in push_statement
+    assert "attempt_count INTEGER NOT NULL DEFAULT 0" in push_statement
+    assert "attempts TEXT NOT NULL DEFAULT '[]'" in push_statement
+    assert "last_error TEXT" in push_statement
+    assert "next_attempt_at TEXT" in push_statement
 
 
 def test_schema_statement_execution_uses_backend_client_hook() -> None:

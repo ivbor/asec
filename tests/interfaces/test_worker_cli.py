@@ -1,3 +1,5 @@
+import asyncio
+
 from asec.cli import build_parser
 
 
@@ -386,7 +388,7 @@ def test_worker_execute_rejects_permissive_model_sandbox_without_worktree_isolat
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:
@@ -409,7 +411,7 @@ def test_worker_execute_rejects_permissive_model_sandbox_without_execute_flag():
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:
@@ -434,7 +436,7 @@ def test_worker_dispatch_rejects_permissive_model_sandbox_without_worktree_isola
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:
@@ -458,7 +460,7 @@ def test_worker_dispatch_rejects_permissive_model_sandbox_without_execute_flag()
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:

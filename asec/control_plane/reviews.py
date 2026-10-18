@@ -41,7 +41,7 @@ def apply_worker_run_decision(
     }
 
 
-def apply_worker_team_review_decision(
+async def apply_worker_team_review_decision(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -63,7 +63,7 @@ def apply_worker_team_review_decision(
                 "worker_team_id": worker_team_id,
                 "reason": "worker team review decision was already applied",
             }
-    review = apply_worker_team_parent_review(
+    review = await apply_worker_team_parent_review(
         conn,
         config,
         worker_team_id=worker_team_id,

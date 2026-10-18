@@ -42,6 +42,7 @@ def triage_worker_result(
         "recommended_operator_decision": decision.recommended_operator_decision,
         "policy_outcome": decision.policy_outcome.to_dict(),
         "reason": decision.reason,
+        "failure_triage": decision.failure_triage,
         "repo_regression_benchmarks": get_project_regression_benchmarks(conn, subject["project_id"], config=config),
         "related_work_packet": packet,
     }

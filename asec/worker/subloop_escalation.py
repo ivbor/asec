@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from asec.escalations import operational_blocked_escalation
+from asec.failure_triage import triage_failure
 from asec.monitoring.artifacts import now
 from asec.worker.subloop_results import WorkerSubloopEscalationResult
 
@@ -30,6 +32,19 @@ def terminal_escalation_payload(subloop: dict[str, Any], latest_attempt: dict[st
         options = ["request_changes", "reject"]
         action = "operator_intervention"
         summary = "Subloop requires operator intervention before further execution."
+    reason = _terminal_reason(summary, latest_attempt)
+    escalation = operational_blocked_escalation(
+        reason=reason,
+        created_by="worker_subloop",
+        evidence={
+            "worker_subloop_id": subloop["id"],
+            "task_id": subloop["task_id"],
+            "project_id": subloop["project_id"],
+            "status": status,
+            "latest_attempt_id": latest_attempt["id"],
+            "worker_run_id": latest_attempt["worker_run_id"],
+        },
+    )
     return {
         "task_id": subloop["task_id"],
         "project_id": subloop["project_id"],
@@ -41,6 +56,8 @@ def terminal_escalation_payload(subloop: dict[str, Any], latest_attempt: dict[st
         "recommended_operator_decision": recommended_decision,
         "operator_decision_options": options,
         "summary": summary,
+        "failure_triage": triage_failure(reason).to_dict(),
+        "escalation": escalation,
         "escalated_at": now(),
     }
 
@@ -65,3 +82,13 @@ def escalation_result_from_metadata(
         summary=payload.get("summary", "Subloop terminal state is ready for top-level handling."),
         already_escalated=already_escalated,
     )
+
+
+def _terminal_reason(summary: str, latest_attempt: dict[str, Any]) -> str:
+    critique = str(latest_attempt.get("critique") or "").strip()
+    if critique:
+        return f"{summary} {critique}"
+    status = str(latest_attempt.get("status") or "").strip()
+    if status:
+        return f"{summary} latest attempt status: {status}"
+    return summary

@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from asec.cli import build_parser
@@ -68,7 +69,7 @@ def test_code_map_scan_cli_populates_map_and_prints_json(conn, config, capsys):
     parser = build_parser()
     args = parser.parse_args(["--root", str(config.root), "debug", "code-map", "scan", map_id, "--actor", "scanner"])
 
-    cmd_code_map_scan(args)
+    asyncio.run(cmd_code_map_scan(args))
 
     output = json.loads(capsys.readouterr().out)
     assert output["codebase_map_id"] == map_id

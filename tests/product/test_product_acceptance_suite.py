@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -10,15 +11,19 @@ from asec.monitoring.artifacts import read_artifact
 from asec.monitoring.storage.repositories.artifacts import get_artifact
 from asec.planning.pm import VALIDATION_QUESTION_BY_FIELD
 from asec.planning.requirements import get_requirements
-from asec.review.product_validation import ProductAcceptanceSuiteOptions, run_product_acceptance_suite
+from asec.review.product_validation import ProductAcceptanceSuiteOptions, run_product_acceptance_suite_async
 from asec.review.quality_benchmarks import regression_coverage_command_text
+
+
+def run_product_acceptance_suite(*args, **kwargs):
+    return asyncio.run(run_product_acceptance_suite_async(*args, **kwargs))
 
 
 class ProductSuiteWorkerClient:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         payload = json.loads(request.prompt)
         scenario_slug = _slug(payload["task"]["title"])
@@ -68,7 +73,7 @@ class ProductSuiteWorkerClient:
 
 
 class ProductSuiteTeamLeadClient:
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         payload = json.loads(request.prompt)
         parent = payload["parent_task"]
         return ModelResponse(

@@ -57,6 +57,27 @@ Return a single JSON object with this shape:
 }
 ```
 
+If the approved architecture/revision cannot be expressed as executable parent
+tasks with concrete requirements, acceptance, validation evidence, and ordered
+dependencies, return this instead:
+
+```json
+{
+  "status": "requires_further_parent_split",
+  "reason": "why the current parent scope is too broad, vague, or dependency-heavy",
+  "suggested_parent_tasks": [
+    {
+      "title": "",
+      "goal": "",
+      "owned_paths": [],
+      "acceptance_criteria": [],
+      "test_expectations": [],
+      "dependency_notes": []
+    }
+  ]
+}
+```
+
 ## Quality Bar
 
 1. Prefer 3-7 task candidates for a normal sprint.
@@ -78,6 +99,7 @@ Return a single JSON object with this shape:
 7. Prefer task candidates that a worker subloop can finish through local review/retry without returning to the full top-level loop after every small correction.
 8. Use `dependencies` only for titles of earlier task candidates in the same output when execution order is required.
 9. Put external prerequisites, assumptions, available services, mounted repositories, discovery outputs, or verification preconditions in `risk_notes` or acceptance criteria, not in `dependencies`.
+10. Do not create a task candidate unless its goal is concrete, its acceptance criteria name observable behavior, its test expectations name executable validation or concrete review evidence, and its dependencies can be resolved to earlier candidates.
 
 ## Do Not
 

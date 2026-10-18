@@ -103,6 +103,23 @@ def reported_list(reported_result: dict[str, Any], key: str) -> list[str]:
     return [str(item) for item in value]
 
 
+def reported_acceptance_coverage(reported_result: dict[str, Any]) -> list[str]:
+    value = reported_result.get("acceptance_criteria_coverage")
+    if not isinstance(value, list):
+        return []
+    coverage: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            coverage.append(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        criterion = item.get("criterion")
+        if isinstance(criterion, str) and criterion.strip():
+            coverage.append(criterion)
+    return coverage
+
+
 def reported_failure_records(reported_result: dict[str, Any]) -> list[dict[str, Any]]:
     value = reported_result.get("failure_records")
     if not isinstance(value, list):
@@ -148,6 +165,25 @@ def reported_deliverables(reported_result: dict[str, Any]) -> list[dict[str, Any
             }
         )
     return deliverables
+
+
+def reported_validation_obligations(reported_result: dict[str, Any]) -> list[dict[str, Any]]:
+    value = reported_result.get("validation_obligations")
+    if not isinstance(value, list):
+        return []
+    obligations: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        evidence = item.get("evidence", [])
+        obligations.append(
+            {
+                "id": str(item.get("id") or ""),
+                "status": str(item.get("status") or "unsatisfied"),
+                "evidence": [entry for entry in evidence if isinstance(entry, dict)] if isinstance(evidence, list) else [],
+            }
+        )
+    return [item for item in obligations if item["id"]]
 
 
 def reported_path_expansion_requests(reported_result: dict[str, Any]) -> list[dict[str, Any]]:

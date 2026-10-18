@@ -1,0 +1,29 @@
+{
+  "id": "benchmark_marketplace_ops_scaleout",
+  "kind": "benchmark_expensive_180k",
+  "title": "Build Marketplace Operations Scaleout Service",
+  "task": "Build a working marketplace operations service from the client's description. The system must ingest sellers, products, warehouses, inventory adjustments, promotions, orders, shipments, returns, settlement rules, payout holds, and fraud events from JSON files; validate referential integrity and duplicate identifiers; reserve inventory using deterministic warehouse selection; price carts with seller-specific promotions and marketplace fees; route fulfillments across warehouses; process returns and restocking rules; compute seller payout statements with holds and release dates; produce daily operations reports; expose a CLI with ingest, quote, order, fulfill, return, payout, and report commands; persist state in deterministic JSON; and document the architecture, data model, operational assumptions, and commands. Percent promotions discount the seller subtotal by percentage. Amount promotions subtract a fixed amount from that seller subtotal when the minimum subtotal is met. Tax and marketplace fees are computed on discounted seller net. Returns refund only eligible returnable items; non-returnable items are reported in not_restocked and do not contribute to refund_total, refunds, or net payable calculations. The CLI must support the positional forms used by the specs, including ingest PATH, quote DATE PRODUCT:QTY..., order ORDER_ID DATE PRODUCT:QTY..., fulfill ORDER_ID DATE, payout SELLER_ID DATE, and report DATE. This benchmark is intended to sit above the repaired 50k-token stress result and exercise multi-domain decomposition, cross-module validation, CLI integration, and parent acceptance validation.",
+  "owned_paths": ["marketplace_ops", "README.md"],
+  "acceptance_criteria": [
+    "JSON entities are validated with clear errors for missing references and duplicate identifiers",
+    "inventory reservations choose warehouses deterministically by available quantity, priority, and identifier",
+    "cart quotes apply seller promotions, marketplace fees, and taxes on discounted seller net with stable rounding",
+    "orders reserve inventory exactly once and fail cleanly when stock is insufficient",
+    "fulfillment plans split shipments across warehouses and preserve deterministic ordering",
+    "returns refund and restock only eligible returnable items while recording non-restocked return reasons",
+    "seller payout statements include sales, fees, refunds, holds, releases, and net payable",
+    "fraud holds delay payout release until the configured date",
+    "daily operations reports aggregate orders, gross sales, fees, refunds, held payouts, released payouts, and open shipments",
+    "CLI supports positional ingest, quote, order, fulfill, return, payout, and report commands",
+    "state persists deterministically as JSON",
+    "README documents architecture, data model, commands, and assumptions"
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "expected_token_band": {"min": 120000, "target": 180000, "max": 280000},
+    "size_label": "expensive_180k",
+    "purpose": "opt-in expensive benchmark above the repaired 50k live stress result",
+    "run_by_default": false,
+    "calibration_status": "uncalibrated"
+  }
+}

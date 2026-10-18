@@ -179,7 +179,7 @@ def _list_async_dispatch_jobs(
         params.append(status)
     rows = conn.execute(
         f"""
-        SELECT id, project_id, status, sprint_worker_run_id, error, created_at, started_at, completed_at, metadata
+        SELECT id, project_id, status, sprint_worker_run_id, dispatch_options, error, created_at, started_at, completed_at, metadata
         FROM async_dispatch_jobs
         WHERE status IN ('queued', 'running', 'failed')
         {project_filter}
@@ -195,6 +195,7 @@ def _list_async_dispatch_jobs(
             "project_id": row["project_id"],
             "status": row["status"],
             "sprint_worker_run_id": row["sprint_worker_run_id"],
+            "dispatch_options": json.loads(row["dispatch_options"]),
             "error": row["error"],
             "created_at": row["created_at"],
             "started_at": row["started_at"],

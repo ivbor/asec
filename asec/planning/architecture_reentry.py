@@ -4,13 +4,16 @@ from asec.storage.types import DatabaseConnection
 
 import json
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
 from asec.model_clients.errors import ModelErrorClassification, classify_model_response
 from asec.model_clients.invocation_events import record_model_call_invocation
+from asec.model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from asec.runtime.config import Config
+from asec.tracing import TraceContext
 
 from .architecture import get_latest_architecture_package
 from .architecture import list_architecture_decisions
@@ -44,7 +47,7 @@ class _Validation:
     failures: list[str]
 
 
-def decide_architecture_reentry(
+async def decide_architecture_reentry(
     conn: DatabaseConnection,
     config: Config,
     project_id: str,
@@ -89,7 +92,7 @@ def decide_architecture_reentry(
             )
         if review_client is None:
             return ArchitectureReentryDecision(should_run=False, reason="model_review_required", package_id=package_id)
-        return _review_reentry_with_model(conn, config, project_id, package_id, review_client)
+        return await _review_reentry_with_model(conn, config, project_id, package_id, review_client)
     return ArchitectureReentryDecision(should_run=False, reason="operator_approval_required", package_id=package_id)
 
 
@@ -115,7 +118,7 @@ def _has_architecture_review_requiring_changes(conn: DatabaseConnection, package
     return any(review["verdict"] in {"request_changes", "block"} for review in list_architecture_reviews(conn, package_id))
 
 
-def _review_reentry_with_model(
+async def _review_reentry_with_model(
     conn: DatabaseConnection,
     config: Config,
     project_id: str,
@@ -124,17 +127,30 @@ def _review_reentry_with_model(
 ) -> ArchitectureReentryDecision:
     system_prompt = (config.prompts_dir / "architecture_reentry_gate.md").read_text(encoding="utf-8")
     prompt = _reentry_prompt(conn, project_id, package_id)
-    response = client.complete(
-        ModelRequest(
-            system_prompt=system_prompt,
-            prompt=prompt,
-            working_directory=str(config.root),
-            metadata={"role": "architecture_reentry_gate", "model_call": "architecture_reentry_gate"},
-        )
+    invocation_id = str(uuid.uuid4())
+    trace_context = TraceContext(project_id=project_id).with_model_invocation(invocation_id)
+    request = ModelRequest(
+        system_prompt=system_prompt,
+        prompt=prompt,
+        working_directory=str(config.root),
+        metadata={"role": "architecture_reentry_gate", "model_call": "architecture_reentry_gate"},
+    )
+    response = await complete_model_with_runtime_ledger(
+        conn,
+        config,
+        client,
+        request,
+        context=trace_context,
+        actor="architecture_reentry_gate",
+        role="architecture_reentry_gate",
+        operation="architecture_reentry_gate",
+        source="model.architecture_reentry_gate",
+        fallback_model="architecture-reentry-gate-client",
+        metadata={"project_id": project_id, "package_id": package_id},
     )
     payload, validation = _parse_reentry_response(response.content)
     model_error = classify_model_response(response, validation=validation)
-    invocation_id = _record_reentry_invocation(
+    _record_reentry_invocation(
         conn,
         config,
         project_id=project_id,
@@ -142,6 +158,8 @@ def _review_reentry_with_model(
         prompt=prompt,
         response=response,
         model_error=model_error,
+        invocation_id=invocation_id,
+        trace_context=trace_context,
     )
     if model_error.error_class != "none":
         return ArchitectureReentryDecision(
@@ -239,6 +257,8 @@ def _record_reentry_invocation(
     prompt: str,
     response: ModelResponse,
     model_error: ModelErrorClassification,
+    invocation_id: str,
+    trace_context: TraceContext,
 ) -> str:
     return record_model_call_invocation(
         conn,
@@ -251,6 +271,8 @@ def _record_reentry_invocation(
         fixture_prompt=prompt,
         response=response,
         model_error=model_error,
+        model_invocation_id=invocation_id,
+        trace_context=trace_context,
     )
 
 

@@ -4,6 +4,7 @@ from asec.storage.types import DatabaseConnection
 
 import json
 import sqlite3
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,11 +14,14 @@ from asec.control.models import CapabilityCheckReportCreate
 from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
 from asec.model_clients.errors import ModelErrorClassification, classify_model_response
 from asec.model_clients.invocation_events import record_model_call_invocation
+from asec.model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from asec.runtime.config import Config
+from asec.tracing import TraceContext
 
 from .architecture import get_architecture_package
 from .architecture_versions import get_architecture_package_revision, list_architecture_package_revisions
 from .models import SprintPlanCreate, SprintTaskCandidateCreate
+from .parent_task_contract import validate_parent_task_contract
 from .sprint_plans import create_sprint_plan, list_sprint_plans
 from .sprint_tasks import create_sprint_task_candidate
 from .team_boundaries import list_team_boundaries
@@ -41,7 +45,7 @@ class _Validation:
     failures: list[str]
 
 
-def generate_sprint_plan_from_model(
+async def generate_sprint_plan_from_model(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -66,7 +70,7 @@ def generate_sprint_plan_from_model(
             blockers=["missing architecture package revision"],
         )
     package = get_architecture_package(conn, revision["architecture_package_id"])
-    response, invocation_id, payload, model_error = _call_sprint_planner(
+    response, invocation_id, payload, model_error = await _call_sprint_planner(
         conn,
         config,
         project_id=project_id,
@@ -123,7 +127,7 @@ def generate_sprint_plan_from_model(
     )
 
 
-def _call_sprint_planner(
+async def _call_sprint_planner(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -134,17 +138,30 @@ def _call_sprint_planner(
 ) -> tuple[ModelResponse, str, dict[str, Any], ModelErrorClassification]:
     system_prompt = (config.prompts_dir / "sprint_planner.md").read_text(encoding="utf-8")
     prompt = _sprint_prompt(conn, project_id=project_id, package_id=package_id, revision_id=revision_id)
-    response = client.complete(
-        ModelRequest(
-            system_prompt=system_prompt,
-            prompt=prompt,
-            working_directory=str(config.root),
-            metadata={"role": "sprint_planner", "model_call": "sprint_planning_runtime"},
-        )
+    invocation_id = str(uuid.uuid4())
+    trace_context = TraceContext(project_id=project_id).with_model_invocation(invocation_id)
+    request = ModelRequest(
+        system_prompt=system_prompt,
+        prompt=prompt,
+        working_directory=str(config.root),
+        metadata={"role": "sprint_planner", "model_call": "sprint_planning_runtime"},
+    )
+    response = await complete_model_with_runtime_ledger(
+        conn,
+        config,
+        client,
+        request,
+        context=trace_context,
+        actor="sprint_planner",
+        role="sprint_planner",
+        operation="sprint_planning_runtime",
+        source="model.sprint_planner",
+        fallback_model="sprint-planner-client",
+        metadata={"project_id": project_id, "package_id": package_id, "revision_id": revision_id},
     )
     payload, validation = _parse_sprint_response(response.content, project_id=project_id, package_id=package_id, revision_id=revision_id)
     model_error = classify_model_response(response, validation=validation)
-    invocation_id = record_model_call_invocation(
+    record_model_call_invocation(
         conn,
         config,
         test_name="sprint_planning_runtime",
@@ -155,6 +172,8 @@ def _call_sprint_planner(
         fixture_prompt=prompt,
         response=response,
         model_error=model_error,
+        model_invocation_id=invocation_id,
+        trace_context=trace_context,
     )
     return response, invocation_id, payload, model_error
 
@@ -204,6 +223,14 @@ def _parse_sprint_response(
     data, failures = _parse_json_object(content)
     if failures:
         return {"blockers": failures}, _Validation(False, failures)
+    if data.get("status") == "requires_further_parent_split":
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            reason = "sprint planner reported that candidate parents are too broad for executable task contracts"
+        return {"blockers": [f"requires_further_parent_split: {reason}"]}, _Validation(
+            False,
+            [f"requires_further_parent_split: {reason}"],
+        )
     failures.extend(_require_object(data, "sprint_plan"))
     failures.extend(_require_list_field(data, "task_candidates"))
     failures.extend(_require_object(data, "capability_review"))
@@ -228,6 +255,7 @@ def _parse_sprint_response(
         token_budget = plan.get("token_budget")
         if token_budget is not None and (not isinstance(token_budget, int) or token_budget < 1):
             failures.append("sprint_plan.token_budget must be a positive integer when provided")
+    prior_titles: set[str] = set()
     for index, task in enumerate(data.get("task_candidates", []), start=1):
         if not isinstance(task, dict):
             failures.append(f"task_candidates[{index}] must be an object")
@@ -237,6 +265,19 @@ def _parse_sprint_response(
                 failures.append(f"task_candidates[{index}].{key} is required")
         for key in ["owned_paths", "dependencies", "required_capabilities", "acceptance_criteria", "test_expectations", "risk_notes"]:
             failures.extend(_require_list_field(task, key, prefix=f"task_candidates[{index}]."))
+        if not any(failure.startswith(f"task_candidates[{index}].") for failure in failures):
+            contract = validate_parent_task_contract(
+                title=task["title"],
+                goal=task["goal"],
+                owned_paths=task["owned_paths"],
+                acceptance_criteria=task["acceptance_criteria"],
+                test_expectations=task["test_expectations"],
+                dependencies=task["dependencies"],
+                prior_dependency_titles=prior_titles,
+                allow_external_dependencies=False,
+            )
+            failures.extend(f"task_candidates[{index}].{issue}" for issue in contract.issues)
+            prior_titles.add(task["title"])
     return data, _Validation(not failures, failures)
 
 

@@ -13,7 +13,7 @@ class StaticClient:
         self.output = output
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(content=self.output, exit_code=0, model="static")
 
@@ -159,7 +159,7 @@ def test_follow_up_live_stepwise_records_outputs(tmp_path):
             self.output_items = output_items
             self.requests: list[ModelRequest] = []
 
-        def complete(self, request: ModelRequest) -> ModelResponse:
+        async def complete(self, request: ModelRequest) -> ModelResponse:
             self.requests.append(request)
             return ModelResponse(content=self.output_items.pop(0), exit_code=0, model="static")
 

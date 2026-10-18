@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from asec.storage.types import DatabaseConnection
 
-import sqlite3
 import json
 from typing import Any
 
@@ -10,6 +9,7 @@ from asec.control.projects import list_projects
 from asec.control.models import WorkflowGateCreate
 from asec.control.workflow_gates import ensure_workflow_gate
 from asec.graph import GraphRunResult, GraphState, NodeResult, run_graph
+from asec.graph.main.action_helpers import blocked_action
 from asec.graph.main.results import MainTickActionResult
 from asec.graph.subgraphs.architecture_council import build_architecture_council_graph
 from asec.graph.subgraphs.sprint_planning import build_sprint_planning_graph
@@ -24,11 +24,11 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def planning_subgraphs_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
+async def planning_subgraphs_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     actions: list[MainTickActionResult] = []
     for project_id in _target_project_ids(conn, state_project_id(state)):
         if _requirements_approved(conn, project_id):
-            actions.extend(_run_ready_project_subgraphs(conn, context, state, project_id))
+            actions.extend(await _run_ready_project_subgraphs(conn, context, state, project_id))
     append_actions(state, actions)
     return node_result("planning_subgraphs", actions)
 
@@ -43,7 +43,7 @@ def _requirements_approved(conn: DatabaseConnection, project_id: str) -> bool:
     return check_completeness(conn, project_id)["approval_status"] == "approved"
 
 
-def _run_ready_project_subgraphs(
+async def _run_ready_project_subgraphs(
     conn: DatabaseConnection,
     context: TraceContext,
     state: GraphState,
@@ -53,7 +53,7 @@ def _run_ready_project_subgraphs(
     approved_packages = [package for package in architecture_packages if package["status"] == "approved"]
     if _has_architecture_revision(conn, project_id) and not _has_sprint_plan(conn, project_id):
         return [
-            _run_subgraph_action(
+            await _run_subgraph_action(
                 conn,
                 context,
                 state,
@@ -63,7 +63,7 @@ def _run_ready_project_subgraphs(
                 summary="Sprint planning subgraph reached the approved-architecture handoff.",
             )
         ]
-    architecture_decision = decide_architecture_reentry(
+    architecture_decision = await decide_architecture_reentry(
         conn,
         state_config(state),
         project_id,
@@ -71,7 +71,7 @@ def _run_ready_project_subgraphs(
     )
     if architecture_decision.should_run:
         return [
-            _run_subgraph_action(
+            await _run_subgraph_action(
                 conn,
                 context,
                 state,
@@ -109,11 +109,10 @@ def _run_ready_project_subgraphs(
                 actor=state_actor(state),
             )
         return [
-            MainTickActionResult(
+            blocked_action(
                 action_type="architecture_council.review_required",
                 target_type="project",
                 target_id=project_id,
-                status="blocked",
                 summary="Architecture package requires operator review before sprint planning can proceed.",
                 metadata={
                     **architecture_decision.to_metadata(),
@@ -185,7 +184,7 @@ def _architecture_review_recommendation(metadata: dict[str, Any]) -> dict[str, A
     }
 
 
-def _run_subgraph_action(
+async def _run_subgraph_action(
     conn: DatabaseConnection,
     context: TraceContext,
     state: GraphState,
@@ -196,7 +195,7 @@ def _run_subgraph_action(
     summary: str,
     extra_state: dict[str, Any] | None = None,
 ) -> MainTickActionResult:
-    graph_result = run_graph(
+    graph_result = await run_graph(
         conn,
         graph_builder(),
         state=_subgraph_state(state, project_id, extra_state=extra_state),

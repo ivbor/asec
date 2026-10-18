@@ -10,6 +10,7 @@ from .team_specs import (
     DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
     DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
 )
+from .parent_contract_ledger import replan_contract_deficit
 
 
 MAX_REPLAN_ACCEPTED_TASKS = 8
@@ -32,6 +33,10 @@ def decomposition_prompt(task: sqlite3.Row, *, max_internal_tasks: int) -> str:
                 "slice. Keep every slice within the worker effort budget; if a slice would exceed it, split it "
                 "again, even when that creates more worker tasks. Prefer dependencies only for true ordering "
                 "constraints; independent slices should be parallel-safe."
+                " Every implementation slice must be test-owned: include focused_validation describing the narrow "
+                "test command or concrete evidence that proves only this slice, and parent_acceptance_owned listing "
+                "the parent acceptance criteria this slice truly owns. Parent end-to-end tests are final integration "
+                "validation and must not be the only feedback loop for broad multi-slice work."
                 " Use estimated_writes=0 for read-only analysis, mapping, inspection, validation, or report slices "
                 "that should not edit files. If the parent task requires implementation, refactor, cleanup, or code "
                 "changes, do not create pure find/locate/confirm/map slices. Discovery must be part of a worker "
@@ -46,6 +51,11 @@ def decomposition_prompt(task: sqlite3.Row, *, max_internal_tasks: int) -> str:
                 "write_definition": "distinct files a worker may create or modify",
             },
             "output_contract": {
+                "oversized_response": {
+                    "status": "requires_further_parent_split",
+                    "reason": "why the parent task cannot fit this worker-team budget",
+                    "suggested_parent_tasks": [_parent_split_contract()],
+                },
                 "internal_tasks": [
                     {
                         "title": "short task title",
@@ -57,6 +67,8 @@ def decomposition_prompt(task: sqlite3.Row, *, max_internal_tasks: int) -> str:
                         "assigned_role": "worker role",
                         "estimated_reads": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
                         "estimated_writes": 1,
+                        "focused_validation": ["narrow command or concrete evidence for this slice"],
+                        "parent_acceptance_owned": ["exact parent acceptance criterion this slice owns"],
                         "split_reason": "why this is small enough for one worker",
                         "parallel_group": "optional stable label for independent sibling work",
                     }
@@ -64,6 +76,7 @@ def decomposition_prompt(task: sqlite3.Row, *, max_internal_tasks: int) -> str:
             },
             "max_internal_tasks": max_internal_tasks,
             "parent_task": _task_payload(task),
+            "parent_acceptance_contract": _acceptance_contract(json.loads(task["acceptance_criteria"])),
         },
         indent=2,
         sort_keys=True,
@@ -86,7 +99,11 @@ def package_decomposition_prompt(
                 "for one worker under the effort budget. Preserve the parent objective and the package goal. "
                 "Use the coordination ledger for shared invariants and integration context, but keep every "
                 "worker task inside this package's owned_paths. Use estimated_writes=0 for read-only analysis, "
-                "mapping, inspection, validation, or report slices that should not edit files. If the package or "
+                "mapping, inspection, validation, or report slices that should not edit files. Every implementation "
+                "slice must be test-owned: include focused_validation describing the narrow test command or concrete "
+                "evidence that proves only this slice, and parent_acceptance_owned listing the package or parent "
+                "acceptance criteria this slice truly owns. Parent/package end-to-end tests are final integration "
+                "validation and must not be the only feedback loop for broad multi-slice work. If the package or "
                 "parent task requires implementation, refactor, cleanup, or code changes, do not create pure "
                 "find/locate/confirm/map slices. Discovery must be part of a worker slice that also decides and "
                 "either implements a bounded change or reports a structured blocker. Never create standalone "
@@ -100,6 +117,11 @@ def package_decomposition_prompt(
                 "write_definition": "distinct files a worker may create or modify",
             },
             "output_contract": {
+                "oversized_response": {
+                    "status": "requires_further_parent_split",
+                    "reason": "why this package cannot fit this worker-team budget",
+                    "suggested_parent_tasks": [_parent_split_contract()],
+                },
                 "internal_tasks": [
                     {
                         "title": "short worker task title",
@@ -111,6 +133,8 @@ def package_decomposition_prompt(
                         "assigned_role": package.get("team_lead_role", "worker"),
                         "estimated_reads": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
                         "estimated_writes": 1,
+                        "focused_validation": ["narrow command or concrete evidence for this slice"],
+                        "parent_acceptance_owned": ["exact package or parent acceptance criterion this slice owns"],
                         "split_reason": "why this is small enough for one worker",
                         "parallel_group": "optional stable label for independent sibling work",
                     }
@@ -118,6 +142,7 @@ def package_decomposition_prompt(
             },
             "max_internal_tasks": max_internal_tasks,
             "parent_task": _task_payload(task),
+            "parent_acceptance_contract": _acceptance_contract(json.loads(task["acceptance_criteria"])),
             "engineering_team_plan": {
                 "id": team_plan["id"],
                 "rationale": team_plan.get("rationale"),
@@ -159,6 +184,7 @@ def replan_decomposition_prompt(
         if str(task["id"]) in retry_ids
         and task["status"] in {"pending", "running", "blocked", "failed"}
     ][-MAX_REPLAN_STALLED_TASKS:]
+    repair_contract_deficit = replan_contract_deficit(review, [str(task["id"]) for task in stalled_tasks])
     return json.dumps(
         {
             "instruction": (
@@ -167,6 +193,11 @@ def replan_decomposition_prompt(
                 "smaller worker tasks that address the blockers and stay inside the parent owned_paths. "
                 "Prefer more small parallel-safe tasks over one broad retry. Do not include already-succeeded "
                 "tasks in the output."
+                " Replacement implementation tasks must restore test ownership: include focused_validation for the "
+                "specific failing behavior and parent_acceptance_owned for the exact parent criteria the replacement "
+                "owns. Use repair_contract_deficit as the authoritative list of parent acceptance IDs/texts this "
+                "replan must repair; do not re-own acceptance already assigned to healthy pending or succeeded tasks. "
+                "Do not expand into overlapping packages; split only by failing behavior ownership."
                 " Use estimated_writes=0 for read-only continuation slices that only need more focused inspection. "
                 "If the stalled parent requires implementation, refactor, cleanup, or code changes, do not replace "
                 "it with pure find/locate/confirm/map slices. Replacement tasks must include decide and "
@@ -180,6 +211,11 @@ def replan_decomposition_prompt(
                 "write_definition": "distinct files a worker may create or modify",
             },
             "output_contract": {
+                "oversized_response": {
+                    "status": "requires_further_parent_split",
+                    "reason": "why the remaining work cannot fit this retry budget",
+                    "suggested_parent_tasks": [_parent_split_contract()],
+                },
                 "internal_tasks": [
                     {
                         "title": "short replacement task title",
@@ -191,6 +227,8 @@ def replan_decomposition_prompt(
                         "assigned_role": worker_team.get("team_lead_role", "worker"),
                         "estimated_reads": DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
                         "estimated_writes": 1,
+                        "focused_validation": ["narrow command or concrete evidence for this replacement"],
+                        "parent_acceptance_owned": ["exact parent acceptance criterion this replacement owns"],
                         "split_reason": "why this replacement is smaller and retryable",
                         "parallel_group": "optional stable label for independent sibling retry work",
                     }
@@ -198,6 +236,8 @@ def replan_decomposition_prompt(
             },
             "max_internal_tasks": max_internal_tasks,
             "parent_task": _task_payload(task),
+            "parent_acceptance_contract": _acceptance_contract(json.loads(task["acceptance_criteria"])),
+            "repair_contract_deficit": repair_contract_deficit,
             "worker_team": {
                 "id": worker_team["id"],
                 "status": worker_team["status"],
@@ -226,6 +266,26 @@ def _task_payload(task: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _parent_split_contract() -> dict[str, Any]:
+    return {
+        "title": "bounded parent task title",
+        "goal": "concrete parent-level outcome",
+        "owned_paths": ["path/from/parent"],
+        "acceptance_criteria": ["observable behavior this child parent owns"],
+        "test_expectations": ["executable command or concrete evidence required before completion"],
+        "dependencies": ["optional prior suggested parent task title"],
+        "owner_role": "optional role for this child parent task",
+    }
+
+
+def _acceptance_contract(acceptance_criteria: list[str]) -> list[dict[str, str]]:
+    return [
+        {"id": f"AC{index}", "text": criterion}
+        for index, criterion in enumerate(acceptance_criteria, start=1)
+        if isinstance(criterion, str) and criterion.strip()
+    ]
+
+
 def _team_task_payload(team_task: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": team_task["id"],
@@ -252,6 +312,8 @@ def _compact_metadata(metadata: Any) -> dict[str, Any]:
         "replan_of_worker_team_id",
         "package_title",
         "parallel_group",
+        "validation_contract",
+        "validation_scope",
     }
     return {key: metadata[key] for key in allowed if key in metadata}
 
@@ -259,6 +321,13 @@ def _compact_metadata(metadata: Any) -> dict[str, Any]:
 def _replan_review_payload(review: dict[str, Any]) -> dict[str, Any]:
     return {
         key: review[key]
-        for key in ("policy_outcome", "recommended_action", "reason", "retry_internal_task_ids")
+        for key in (
+            "policy_outcome",
+            "recommended_action",
+            "reason",
+            "retry_internal_task_ids",
+            "validation_ownership",
+            "parent_contract_ledger",
+        )
         if key in review
     }

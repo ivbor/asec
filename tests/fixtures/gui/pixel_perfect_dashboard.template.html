@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pixel Perfect Dashboard Fixture</title>
+  <style>
+    :root { --bg:#f4f7fb; --side:#f3f6fa; --line:#cdd6e2; --soft:#d5deeb; --ink:#182233; --muted:#516079; --blue:#006fee; --green:#137a33; --teal:#007a70; --purple:#6d28d9; --purple-soft:#f1ebff; --red:#d9480f; --amber:#a36b00; }
+    * { box-sizing: border-box; }
+    html, body { margin:0; width:100%; min-height:100%; background:var(--bg); color:var(--ink); }
+    body { font:13px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .frame { width:100vw; min-height:100vh; display:grid; grid-template-columns:238px 1fr; background:var(--bg); }
+    .side { border-right:1px solid var(--line); background:var(--side); }
+    .brand { height:57px; display:flex; align-items:center; gap:10px; padding:0 22px; border-bottom:1px solid var(--line); background:#fff; }
+    .mark { width:28px; height:28px; border-radius:7px; display:grid; place-items:center; background:#24324d; color:white; font-weight:800; font-size:15px; }
+    .brand strong { display:block; font-size:14px; line-height:16px; }
+    .brand span { display:block; color:var(--muted); font-size:11px; }
+    .nav-label { margin:13px 0 8px 26px; color:var(--muted); font-size:10px; font-weight:800; text-transform:uppercase; }
+    .nav { display:grid; gap:5px; padding:0 13px; }
+    .nav a { height:36px; display:grid; grid-template-columns:22px 1fr auto; align-items:center; gap:9px; padding:0 12px; color:#101828; text-decoration:none; border-radius:6px; font-size:14px; }
+    .nav a.active { background:#d9e7fb; color:#004c9f; }
+    .ico { font-size:16px; color:#33445f; }
+    .badge { min-width:17px; height:17px; display:grid; place-items:center; border-radius:10px; background:#ede8ff; color:var(--purple); font-size:11px; font-weight:700; }
+    .main { min-width:0; background:#fff; }
+    .top { height:57px; display:flex; justify-content:flex-end; align-items:center; gap:8px; padding:0 18px; border-bottom:1px solid var(--line); background:#fff; }
+    .search { width:184px; height:32px; display:flex; align-items:center; gap:7px; padding:0 11px; border:1px solid var(--line); border-radius:6px; background:#f8fafc; color:var(--muted); }
+    .select, .small-btn { height:32px; display:flex; align-items:center; border:1px solid var(--line); border-radius:6px; background:#f8fafc; color:#1f2937; }
+    .select { width:130px; justify-content:space-between; padding:0 10px; }
+    .small-btn { width:32px; justify-content:center; color:#637189; }
+    .resume { height:32px; display:flex; align-items:center; gap:8px; padding:0 15px; border:0; border-radius:6px; background:var(--teal); color:white; font-weight:800; }
+    .hero { height:111px; padding:19px 73px; border-bottom:1px solid var(--line); background:#fff; }
+    .state-line { display:flex; gap:18px; align-items:center; margin-bottom:8px; color:var(--muted); font-size:11px; }
+    .state-line b { color:#111827; }
+    h1 { margin:0 0 6px; font-size:22px; line-height:29px; letter-spacing:0; }
+    .subline { display:flex; gap:18px; color:var(--muted); font-size:13px; }
+    .subline b { color:#111827; font-weight:500; }
+    .pipeline-block { height:122px; padding:17px 73px 13px; border-bottom:1px solid var(--line); background:#fff; }
+    .section-head { display:flex; justify-content:space-between; align-items:center; height:20px; margin-bottom:14px; }
+    h2 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+    .note { color:var(--muted); font-size:11px; }
+    .pipeline { display:grid; grid-template-columns:repeat(10, 1fr); }
+    .stage { position:relative; min-width:0; padding-top:16px; color:#172033; }
+    .stage:before { content:""; position:absolute; top:9px; left:10px; right:0; height:1px; background:#d4dce8; }
+    .stage:last-child:before { right:calc(100% - 10px); }
+    .dot { position:absolute; top:0; left:0; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; border:1px solid #cbd5e1; background:#fff; color:#64748b; font-size:12px; }
+    .done .dot { border-color:#b7c9d8; color:#516079; }
+    .current .dot { border:4px solid #c3cedd; background:#717f95; }
+    .stage b { display:block; margin-top:10px; font-size:11px; }
+    .stage span { display:block; color:var(--muted); font-size:11px; }
+    .current b, .current span { color:var(--blue); }
+    .workspace { height:518px; display:grid; grid-template-columns:1fr 362px; background:#fff; border-bottom:1px solid var(--line); }
+    .tree { margin-left:73px; }
+    .tree-head { height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; border-bottom:1px solid var(--line); }
+    .tree-head h2 { font-size:13px; }
+    table { width:100%; border-collapse:collapse; table-layout:fixed; }
+    th, td { height:40px; padding:0 14px; border-bottom:1px solid var(--soft); text-align:left; vertical-align:middle; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+    th { height:32px; background:#edf1f7; color:var(--muted); font-size:10px; font-weight:800; text-transform:uppercase; }
+    th:nth-child(1) { width:78%; } th:nth-child(2) { width:110px; } th:nth-child(3) { width:118px; }
+    .item { display:inline-flex; align-items:center; gap:8px; }
+    .indent-1 { margin-left:20px; } .indent-2 { margin-left:38px; } .indent-3 { margin-left:56px; } .indent-4 { margin-left:76px; } .indent-5 { margin-left:95px; }
+    .muted { color:var(--muted); font-size:11px; }
+    .status { font-weight:700; font-size:11px; }
+    .status:before { content:""; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--blue); vertical-align:middle; }
+    .green { color:var(--green); } .green:before { background:var(--green); }
+    .red { color:var(--red); } .red:before { background:var(--red); }
+    .amber { color:var(--amber); } .amber:before { background:var(--amber); }
+    .selected { background:#e4f2ff; box-shadow:inset 3px 0 0 var(--blue); }
+    .purple-dot { display:inline-block; width:6px; height:6px; margin-left:7px; border-radius:50%; background:var(--purple); vertical-align:middle; }
+    .decision { border-left:1px solid var(--line); background:#fff; }
+    .decision-head { height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 21px; border-bottom:1px solid #d7c9f7; background:var(--purple-soft); color:var(--purple); font-size:12px; font-weight:800; text-transform:uppercase; }
+    .decision-body { padding:19px 21px; }
+    .kicker { color:#5b21b6; font-size:10px; font-weight:800; text-transform:uppercase; margin-bottom:6px; }
+    h3 { margin:0 0 20px; font-size:16px; line-height:22px; }
+    .decision h4 { margin:0 0 5px; font-size:13px; }
+    .decision p { margin:0 0 17px; color:var(--muted); font-size:13px; line-height:20px; }
+    .deps { border:1px solid #c6d0de; border-radius:5px; background:#eef2f7; padding:12px; margin:4px 0 20px; }
+    .deps-title { display:flex; gap:9px; align-items:center; margin-bottom:11px; font-weight:800; }
+    .dep-row { display:flex; justify-content:space-between; margin:10px 0; font-size:11px; }
+    .ok { color:var(--green); } .policy { color:var(--purple); }
+    .actions { display:flex; gap:8px; margin-bottom:14px; }
+    button { height:32px; padding:0 13px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); font:inherit; font-weight:800; }
+    .approve { border-color:var(--teal); background:var(--teal); color:white; }
+    .inspect { color:#006fee; font-size:11px; font-weight:800; }
+    .evidence { height:129px; padding:15px 73px 0; background:#fff; }
+    .evidence-head { height:34px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; border-bottom:1px solid var(--line); }
+    .tabs { height:41px; display:flex; align-items:end; gap:1px; padding-left:24px; border-bottom:1px solid var(--line); }
+    .tab { height:41px; display:flex; align-items:center; padding:0 13px; color:#40506b; }
+    .tab.active { color:#006fee; border-bottom:2px solid #006fee; }
+    .bottom-cards { display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; padding:24px; color:var(--muted); }
+    .card { min-height:40px; border-left:2px solid #cbd5e1; padding-left:14px; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <aside class="side">
+      <div class="brand"><div class="mark">A</div><div><strong>ASEC</strong><span>Local Control Plane</span></div></div>
+      <div class="nav-label">Workspace</div>
+      <nav class="nav">
+        <a class="active"><span class="ico">⌁</span><span>Work</span></a>
+        <a><span class="ico">⌾</span><span>Approvals</span><span class="badge">2</span></a>
+        <a><span class="ico">⌘</span><span>Tools</span></a>
+        <a><span class="ico">▤</span><span>Evidence</span></a>
+        <a><span class="ico">◒</span><span>Benchmarks</span></a>
+        <a><span class="ico">⚙</span><span>Settings</span></a>
+      </nav>
+    </aside>
+    <main class="main">
+      <header class="top"><div class="search">⌕ <span>Search evidence</span><span style="margin-left:auto">⌘K</span></div><div class="select">Needs Approval <span>⌄</span></div><div class="small-btn">↻</div><div class="resume">▶ Resume</div></header>
+      <section class="hero"><div class="state-line"><b>● Needs Approval</b><span>RUN-2026-1048</span></div><h1>Implement visual diff heatmap for GUI validation</h1><div class="subline"><span><b>Stage:</b> Tool execution</span><span><b>Last event:</b> worker requested browser_automation</span><span>◷ 2 minutes ago</span></div></section>
+      <section class="pipeline-block"><div class="section-head"><h2>Pipeline</h2><span class="note">Current stage · 2 minutes ago</span></div><div class="pipeline"><div class="stage done"><div class="dot">✓</div><b>Intake</b><span>Done</span></div><div class="stage done"><div class="dot">✓</div><b>PM</b><span>Done</span></div><div class="stage done"><div class="dot">✓</div><b>Architecture</b><span>Done</span></div><div class="stage done"><div class="dot">✓</div><b>Planning</b><span>Done</span></div><div class="stage done"><div class="dot">✓</div><b>Dispatch</b><span>Done</span></div><div class="stage current"><div class="dot"></div><b>Workers</b><span>Current</span></div><div class="stage"><div class="dot"></div><b>Review</b><span>Waiting</span></div><div class="stage"><div class="dot"></div><b>Validation</b><span>Idle</span></div><div class="stage"><div class="dot"></div><b>Repair</b><span>Idle</span></div><div class="stage"><div class="dot"></div><b>Done</b><span>Idle</span></div></div></section>
+      <section class="workspace">
+        <div class="tree"><div class="tree-head"><h2>Work Tree</h2><span class="note">9 nodes · 22 evidence</span></div><table><thead><tr><th>Item</th><th>Type</th><th>Status</th></tr></thead><tbody><tr><td><span class="item">⌄ ⊞ <b>Visual diff heatmap</b></span></td><td class="muted">Top-level task</td><td><span class="status">Running</span></td></tr><tr><td><span class="item indent-1">⌄ ⌘ <b>Sprint 4 · GUI validation</b></span></td><td class="muted">Sprint plan</td><td><span class="status green">Accepted</span></td></tr><tr><td><span class="item indent-2">⌄ ◱ <b>Build pipeline progress</b></span></td><td class="muted">Engineering task</td><td><span class="status">Running</span></td></tr><tr><td><span class="item indent-3">⌄ ⇔ <b>frontend-validation</b></span></td><td class="muted">Worker team</td><td><span class="status">Running</span></td></tr><tr><td><span class="item indent-4">⊗ <b>Attempt 1</b></span></td><td class="muted">Attempt</td><td><span class="status red">Failed</span></td></tr><tr><td><span class="item indent-4">⌁ <b>Attempt 2</b></span></td><td class="muted">Attempt</td><td><span class="status">Running</span></td></tr><tr><td><span class="item indent-5">⌕ <b>frontend_plan</b></span></td><td class="muted">Tool request</td><td><span class="status green">Accepted</span></td></tr><tr><td><span class="item indent-5">▧ <b>visual_analysis</b></span></td><td class="muted">Tool request</td><td><span class="status green">Accepted</span></td></tr><tr class="selected"><td><span class="item indent-5">›_ <b>browser_automation</b><span class="purple-dot"></span></span></td><td class="muted">Tool request</td><td><span class="status amber">Waiting</span></td></tr></tbody></table></div>
+        <aside class="decision"><div class="decision-head"><span>⚠ Needs Your Decision</span><span class="note">1 pending</span></div><div class="decision-body"><div class="kicker">Tool execution · frontend-validation</div><h3>Run browser automation</h3><h4>Why this is needed</h4><p>Verify the GUI viewport, nonblank render, overlaps, and visual-diff heatmap.</p><h4>What happens next</h4><p>Produces screenshots, a DOM report, pixel metrics, and heatmap regions.</p><div class="deps"><div class="deps-title">⌘ Dependencies</div><div class="dep-row"><span>local_server</span><span class="ok">Available</span></div><div class="dep-row"><span>browser_runtime</span><span class="ok">Available</span></div><div class="dep-row"><span>policy</span><span class="policy">Explicit approval</span></div></div><div class="actions"><button class="approve">Approve</button><button>Reject</button><button>Request changes</button></div><div class="inspect">Inspect request arguments ›</div></div></aside>
+      </section>
+      <section class="evidence"><div class="evidence-head"><h2>Selected Evidence</h2><span class="note">browser_automation · 6 records</span></div><div class="tabs"><div class="tab active">Summary</div><div class="tab">Trace</div><div class="tab">Model</div><div class="tab">Tool</div><div class="tab">Artifact</div><div class="tab">Logs</div><div class="tab">Diff</div><div class="tab">Visual</div></div><div class="bottom-cards"><div class="card"><b>Selected node</b></div><div class="card"><b>Latest result</b></div><div class="card"><b>Policy</b></div></div></section>
+    </main>
+  </div>
+</body>
+</html>

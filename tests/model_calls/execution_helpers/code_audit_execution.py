@@ -12,6 +12,7 @@ from tests.model_calls.output_checks.code_audit_output_checks import CodeAuditCh
 from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
 from asec.model_clients.errors import ModelErrorClassification, classify_model_response
 from tests.prompt_contracts.checks import evaluate_engineering_lead_prompt_file
+from tests.model_calls.execution_helpers.model_client import complete_client
 from tests.model_calls.paths import default_run_record_kind, fixture_dir as model_call_fixture_dir, record_dir, run_record_dir
 from tests.model_calls.record_storage import write_model_call_record
 
@@ -109,7 +110,8 @@ def run_live(
         with transaction(conn):
             for fixture in load_fixtures(config, limit):
                 fixture_prompt = _fixture_prompt(fixture)
-                response = client.complete(
+                response = complete_client(
+                    client,
                     ModelRequest(
                         system_prompt=system_prompt,
                         prompt=fixture_prompt,

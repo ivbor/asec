@@ -69,7 +69,9 @@ def test_failure_report_records_phase7_workflow_failure_package(conn, config):
         "reason": "Merge readiness found a conflict in pkg/module.py.",
     }
     assert report["operator_attention_required"] == ["Review conflict before creating reconciliation work."]
-    assert report["metadata"] == {"conflict_paths": ["pkg/module.py"]}
+    assert report["metadata"]["conflict_paths"] == ["pkg/module.py"]
+    assert report["metadata"]["failure_triage"]["failure_class"] == "reconciliation_required"
+    assert report["metadata"]["failure_report_triage_mapping"]["failure_class"] == "merge_conflict"
     assert list_failure_reports(conn, worker_run_id=run_id)[0]["id"] == report_id
     assert list_failure_reports(conn, merge_readiness_check_id=check_id)[0]["id"] == report_id
     assert list_failure_reports(conn, failure_class="merge_conflict")[0]["id"] == report_id

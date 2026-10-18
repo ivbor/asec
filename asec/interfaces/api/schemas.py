@@ -62,7 +62,6 @@ RUN_PROPERTIES = {
     **EXECUTION_PROPERTIES,
     "max_ticks": {"type": "integer", "minimum": 1},
     "interval_seconds": {"type": "number", "exclusiveMinimum": 0},
-    "sync_worker_dispatch": BOOLEAN,
 }
 
 RUN_DRAIN_PROPERTIES = {
@@ -90,6 +89,114 @@ TASK_CREATE_PROPERTIES = {
     "acceptance_criteria": STRING_LIST,
     "required_capabilities": STRING_LIST,
     "test_expectations": STRING_LIST,
+}
+
+TOOL_GAP_PROPOSAL_PROPERTIES = {
+    "schema_version": INTEGER,
+    "status": STRING,
+    "project_id": STRING,
+    "task_id": STRING,
+    "tool_name": STRING,
+    "reason": STRING,
+    "capabilities": STRING_LIST,
+    "risk_notes": STRING_LIST,
+    "required_operator_decision": STRING,
+    "approval_id": STRING,
+    "approval_artifact_id": STRING,
+    "implementation_task_id": STRING,
+    "rejection_reason": STRING,
+}
+
+TOOL_GAP_RECORD_PROPERTIES = {
+    "id": STRING,
+    "project_id": STRING,
+    "task_id": STRING,
+    "tool_name": STRING,
+    "status": STRING,
+    "reason": STRING,
+    "capabilities": STRING_LIST,
+    "risk_notes": STRING_LIST,
+    "required_operator_decision": STRING,
+    "approval_id": STRING,
+    "approval_artifact_id": STRING,
+    "implementation_task_id": STRING,
+    "rejection_reason": STRING,
+    "created_at": STRING,
+    "updated_at": STRING,
+}
+
+TOOL_GAP_PROPOSE_PROPERTIES = {
+    "project_id": STRING,
+    "task_id": STRING,
+    "tool_name": STRING,
+    "reason": STRING,
+    "capabilities": STRING_LIST,
+    "risk_notes": STRING_LIST,
+}
+
+TOOL_GAP_APPROVE_PROPERTIES = {
+    "actor": STRING,
+    "approved_by": STRING,
+    "reason": STRING,
+    "owned_paths": STRING_LIST,
+    "acceptance_criteria": STRING_LIST,
+    "test_expectations": STRING_LIST,
+}
+
+TOOL_GAP_REJECT_PROPERTIES = {
+    "actor": STRING,
+    "rejected_by": STRING,
+    "reason": STRING,
+}
+
+TOOL_GAP_IMPLEMENTED_PROPERTIES = {
+    "actor": STRING,
+    "implemented_by": STRING,
+    "implementation_task_id": STRING,
+    "notes": STRING,
+}
+
+TOOL_GAP_ENABLE_PROPERTIES = {
+    "actor": STRING,
+    "enabled_by": STRING,
+    "reason": STRING,
+}
+
+TOOL_GAP_DISABLE_PROPERTIES = {
+    "actor": STRING,
+    "disabled_by": STRING,
+    "reason": STRING,
+}
+
+CUSTOM_TOOL_CAPABILITY_PROPERTIES = {
+    "id": STRING,
+    "project_id": STRING,
+    "capability_id": STRING,
+    "proposal_artifact_id": STRING,
+    "tool_name": STRING,
+    "lifecycle_status": STRING,
+    "entry_point": STRING,
+    "input_schema_ref": STRING,
+    "output_schema_ref": STRING,
+    "implementation_task_id": STRING,
+    "implementation_version": STRING,
+    "provenance": object_schema(),
+    "compatibility": object_schema(),
+    "disable_reason": STRING,
+    "execution_approval_status": STRING,
+    "created_at": STRING,
+    "updated_at": STRING,
+}
+
+CUSTOM_TOOL_CAPABILITY_UPDATE_PROPERTIES = {
+    "actor": STRING,
+    "updated_by": STRING,
+    "entry_point": STRING,
+    "input_schema_ref": STRING,
+    "output_schema_ref": STRING,
+    "implementation_version": STRING,
+    "compatibility": object_schema(),
+    "disable_reason": STRING,
 }
 
 
@@ -424,6 +531,16 @@ def request_schema_for(command: tuple[str, ...]) -> dict[str, Any] | None:
         ("server", "async-job", "retry"): object_schema(properties={"actor": STRING}),
         ("server", "async-job", "abandon"): object_schema(["reason"], {"reason": STRING, "actor": STRING}),
         ("server", "async-job", "recover"): object_schema(["reason"], {"reason": STRING, "actor": STRING}),
+        ("tool-gap", "propose"): object_schema(
+            ["project_id", "tool_name", "reason"],
+            {**TOOL_GAP_PROPOSE_PROPERTIES, "actor": STRING},
+        ),
+        ("tool-gap", "approve"): object_schema(properties={**TOOL_GAP_APPROVE_PROPERTIES, "actor": STRING}),
+        ("tool-gap", "reject"): object_schema(["reason"], {**TOOL_GAP_REJECT_PROPERTIES, "actor": STRING}),
+        ("tool-gap", "mark-implemented"): object_schema(properties={**TOOL_GAP_IMPLEMENTED_PROPERTIES, "actor": STRING}),
+        ("tool-gap", "enable"): object_schema(properties={**TOOL_GAP_ENABLE_PROPERTIES, "actor": STRING}),
+        ("tool-gap", "disable"): object_schema(properties={**TOOL_GAP_DISABLE_PROPERTIES, "actor": STRING}),
+        ("tool-gap", "registry", "update"): object_schema(properties=CUSTOM_TOOL_CAPABILITY_UPDATE_PROPERTIES),
     }
     return schemas.get(command, object_schema())
 
@@ -445,6 +562,23 @@ def query_parameters_for(command: tuple[str, ...]) -> tuple[ApiParameter, ...]:
         ),
         ("architecture", "adr", "list"): (
             ApiParameter("project_id", "query", False, STRING),
+        ),
+        ("tool-gap", "list"): (
+            ApiParameter("project_id", "query", False, STRING),
+            ApiParameter("status", "query", False, STRING),
+            ApiParameter("actor", "query", False, STRING),
+        ),
+        ("tool-gap", "show"): (
+            ApiParameter("actor", "query", False, STRING),
+        ),
+        ("tool-gap", "registry", "list"): (
+            ApiParameter("project_id", "query", False, STRING),
+            ApiParameter("tool_name", "query", False, STRING),
+            ApiParameter("lifecycle_status", "query", False, STRING),
+            ApiParameter("actor", "query", False, STRING),
+        ),
+        ("tool-gap", "registry", "show"): (
+            ApiParameter("actor", "query", False, STRING),
         ),
     }
     return parameters.get(command, ())
@@ -479,6 +613,55 @@ def array_response_schema(field_name: str) -> dict[str, Any]:
 
 def health_response_schema() -> dict[str, Any]:
     return object_schema(["status"], {"status": STRING})
+
+
+def a2a_agent_card_schema() -> dict[str, Any]:
+    return object_schema(
+        ["name", "description", "url", "version", "protocolVersion", "capabilities", "defaultInputModes", "defaultOutputModes", "skills"],
+        {
+            "name": STRING,
+            "description": STRING,
+            "url": STRING,
+            "version": STRING,
+            "protocolVersion": STRING,
+            "preferredTransport": STRING,
+            "capabilities": object_schema(),
+            "defaultInputModes": STRING_LIST,
+            "defaultOutputModes": STRING_LIST,
+            "skills": array_of(object_schema()),
+        },
+    )
+
+
+def a2a_task_schema() -> dict[str, Any]:
+    return object_schema(
+        ["id", "contextId", "status", "kind"],
+        {
+            "id": STRING,
+            "contextId": STRING,
+            "status": object_schema(["state"], {"state": STRING, "timestamp": STRING, "message": object_schema()}),
+            "history": array_of(object_schema()),
+            "artifacts": array_of(object_schema()),
+            "metadata": object_schema(),
+            "kind": STRING,
+        },
+    )
+
+
+def a2a_task_list_schema() -> dict[str, Any]:
+    return object_schema(["tasks"], {"tasks": array_of(a2a_task_schema())})
+
+
+def a2a_task_events_schema() -> dict[str, Any]:
+    return object_schema(["taskId", "events"], {"taskId": STRING, "events": array_of(object_schema())})
+
+
+def a2a_push_notification_list_schema() -> dict[str, Any]:
+    return object_schema(["pushNotifications"], {"pushNotifications": array_of(object_schema())})
+
+
+def a2a_json_rpc_response_schema() -> dict[str, Any]:
+    return object_schema(properties={"jsonrpc": STRING, "id": {}, "result": object_schema(), "error": object_schema()})
 
 
 def parity_response_schema() -> dict[str, Any]:
@@ -580,6 +763,87 @@ def architecture_revision_response_schema() -> dict[str, Any]:
         ["id", "architecture_package_id", "project_id", "version", "approval_id", "created_at"],
         ARCHITECTURE_REVISION_RESPONSE_PROPERTIES,
     )
+
+
+def tool_gap_proposal_schema() -> dict[str, Any]:
+    return object_schema(
+        ["schema_version", "status", "project_id", "tool_name", "reason", "capabilities", "risk_notes", "required_operator_decision"],
+        TOOL_GAP_PROPOSAL_PROPERTIES,
+    )
+
+
+def tool_gap_record_schema() -> dict[str, Any]:
+    return object_schema(
+        ["id", "project_id", "tool_name", "status", "reason", "capabilities", "risk_notes", "required_operator_decision", "created_at", "updated_at"],
+        TOOL_GAP_RECORD_PROPERTIES,
+    )
+
+
+def tool_gap_propose_response_schema() -> dict[str, Any]:
+    return object_schema(
+        ["artifact_id", "proposal", "duplicate"],
+        {"artifact_id": STRING, "proposal": tool_gap_proposal_schema(), "duplicate": BOOLEAN},
+    )
+
+
+def tool_gap_list_response_schema() -> dict[str, Any]:
+    return object_schema(["proposals"], {"proposals": array_of(tool_gap_record_schema())})
+
+
+def tool_gap_show_response_schema() -> dict[str, Any]:
+    return object_schema(["record", "proposal"], {"record": tool_gap_record_schema(), "proposal": tool_gap_proposal_schema()})
+
+
+def tool_gap_approval_response_schema() -> dict[str, Any]:
+    return object_schema(
+        ["approval_id", "approval_artifact_id", "task_id", "proposal"],
+        {
+            "approval_id": STRING,
+            "approval_artifact_id": STRING,
+            "task_id": STRING,
+            "proposal": tool_gap_proposal_schema(),
+            "idempotent": BOOLEAN,
+        },
+    )
+
+
+def tool_gap_reject_response_schema() -> dict[str, Any]:
+    return object_schema(
+        ["approval_id", "approval_artifact_id", "proposal"],
+        {"approval_id": STRING, "approval_artifact_id": STRING, "proposal": tool_gap_proposal_schema()},
+    )
+
+
+def tool_gap_record_response_schema() -> dict[str, Any]:
+    return object_schema(["record"], {"record": tool_gap_record_schema()})
+
+
+def custom_tool_capability_schema() -> dict[str, Any]:
+    return object_schema(
+        [
+            "id",
+            "project_id",
+            "capability_id",
+            "proposal_artifact_id",
+            "tool_name",
+            "lifecycle_status",
+            "implementation_version",
+            "provenance",
+            "compatibility",
+            "execution_approval_status",
+            "created_at",
+            "updated_at",
+        ],
+        CUSTOM_TOOL_CAPABILITY_PROPERTIES,
+    )
+
+
+def custom_tool_capability_list_response_schema() -> dict[str, Any]:
+    return object_schema(["custom_tools"], {"custom_tools": array_of(custom_tool_capability_schema())})
+
+
+def custom_tool_capability_response_schema() -> dict[str, Any]:
+    return object_schema(["custom_tool"], {"custom_tool": custom_tool_capability_schema()})
 
 
 def pagination_schema() -> dict[str, Any]:
@@ -861,6 +1125,17 @@ def response_schema_for(command: tuple[str, ...]) -> dict[str, Any]:
         ("architecture", "review", "list"): object_schema(["reviews"], {"reviews": array_of(architecture_review_response_schema())}),
         ("architecture", "boundary", "create"): id_response_schema("boundary_id"),
         ("architecture", "boundary", "list"): object_schema(["boundaries"], {"boundaries": array_of(team_boundary_response_schema())}),
+        ("tool-gap", "propose"): tool_gap_propose_response_schema(),
+        ("tool-gap", "list"): tool_gap_list_response_schema(),
+        ("tool-gap", "show"): tool_gap_show_response_schema(),
+        ("tool-gap", "approve"): tool_gap_approval_response_schema(),
+        ("tool-gap", "reject"): tool_gap_reject_response_schema(),
+        ("tool-gap", "mark-implemented"): tool_gap_record_response_schema(),
+        ("tool-gap", "enable"): tool_gap_record_response_schema(),
+        ("tool-gap", "disable"): tool_gap_record_response_schema(),
+        ("tool-gap", "registry", "list"): custom_tool_capability_list_response_schema(),
+        ("tool-gap", "registry", "show"): custom_tool_capability_response_schema(),
+        ("tool-gap", "registry", "update"): custom_tool_capability_response_schema(),
     }
     return schemas.get(command, object_schema())
 

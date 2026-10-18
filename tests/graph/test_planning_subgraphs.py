@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from asec.control.models import ProjectCreate
 from asec.control.projects import create_project
 from asec.graph import run_graph
@@ -31,7 +33,7 @@ def test_architecture_council_graph_matches_plan_topology(conn):
         "approval_gate_to_debate",
     ]
 
-    result = run_graph(conn, graph)
+    result = asyncio.run(run_graph(conn, graph))
 
     assert result.visited_nodes == [
         "pm_context_summary",
@@ -48,17 +50,19 @@ def test_architecture_council_routes_pm_ambiguity_to_pm_interview(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Architecture PM", "Needs architecture", "."))
     graph = build_architecture_council_graph()
 
-    result = run_graph(
-        conn,
-        graph,
-        state={
-            "config": config,
-            "project_id": project_id,
-            "architecture_questions_for_pm": [
-                "What data retention requirement should the architecture satisfy?",
-                "Is offline operation in scope for the first release?",
-            ],
-        },
+    result = asyncio.run(
+        run_graph(
+            conn,
+            graph,
+            state={
+                "config": config,
+                "project_id": project_id,
+                "architecture_questions_for_pm": [
+                    "What data retention requirement should the architecture satisfy?",
+                    "Is offline operation in scope for the first release?",
+                ],
+            },
+        )
     )
 
     assert result.visited_nodes == [
@@ -87,8 +91,8 @@ def test_architecture_council_pm_clarification_is_idempotent(conn, config):
         "architecture_questions_for_pm": ["Which security boundary must the architecture enforce?"],
     }
 
-    first = run_graph(conn, build_architecture_council_graph(), state=dict(state))
-    second = run_graph(conn, build_architecture_council_graph(), state=dict(state))
+    first = asyncio.run(run_graph(conn, build_architecture_council_graph(), state=dict(state)))
+    second = asyncio.run(run_graph(conn, build_architecture_council_graph(), state=dict(state)))
 
     assert first.state["architecture_pm_clarification_turn_ids"] == second.state["architecture_pm_clarification_turn_ids"]
     assert len(list_interview_turns(conn, project_id)) == 1
@@ -121,7 +125,7 @@ def test_sprint_planning_graph_matches_plan_topology(conn):
         "approval_to_candidate_tasks",
     ]
 
-    result = run_graph(conn, graph)
+    result = asyncio.run(run_graph(conn, graph))
 
     assert result.visited_nodes == [
         "review_project_goal",
@@ -140,17 +144,19 @@ def test_sprint_planning_routes_scope_ambiguity_to_pm_interview(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Sprint PM", "Needs sprint planning", "."))
     graph = build_sprint_planning_graph()
 
-    result = run_graph(
-        conn,
-        graph,
-        state={
-            "config": config,
-            "project_id": project_id,
-            "sprint_questions_for_pm": [
-                "Should migration tooling be included in this sprint or deferred?",
-                "Which workflow is the primary acceptance path for the first sprint?",
-            ],
-        },
+    result = asyncio.run(
+        run_graph(
+            conn,
+            graph,
+            state={
+                "config": config,
+                "project_id": project_id,
+                "sprint_questions_for_pm": [
+                    "Should migration tooling be included in this sprint or deferred?",
+                    "Which workflow is the primary acceptance path for the first sprint?",
+                ],
+            },
+        )
     )
 
     assert result.visited_nodes == [
@@ -180,8 +186,8 @@ def test_sprint_planning_pm_clarification_is_idempotent(conn, config):
         "sprint_questions_for_pm": ["Should code-audit hardening fit into the current sprint?"],
     }
 
-    first = run_graph(conn, build_sprint_planning_graph(), state=dict(state))
-    second = run_graph(conn, build_sprint_planning_graph(), state=dict(state))
+    first = asyncio.run(run_graph(conn, build_sprint_planning_graph(), state=dict(state)))
+    second = asyncio.run(run_graph(conn, build_sprint_planning_graph(), state=dict(state)))
 
     assert first.state["sprint_pm_clarification_turn_ids"] == second.state["sprint_pm_clarification_turn_ids"]
     assert len(list_interview_turns(conn, project_id)) == 1

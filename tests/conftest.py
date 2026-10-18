@@ -9,6 +9,7 @@ import pytest
 from asec.runtime import config as config_module
 from asec.runtime.config import Config
 from asec.storage.db import connect, init_db
+from tests.support.gate_markers import classify_test_item, relative_node_path
 
 
 POSTGRES_TEST_DATABASE = "asec_test"
@@ -26,6 +27,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     if config.getoption("--asec-db-backend") == "postgres" and not _inside_container():
         pytest.exit("Postgres test mode must be run inside the dev container with docker compose exec asec ...")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        path = _node_path(config, item)
+        names = classify_test_item(
+            path,
+            item.name,
+            postgres_backend=config.getoption("--asec-db-backend") == "postgres",
+        )
+        for name in sorted(names):
+            item.add_marker(getattr(pytest.mark, name))
 
 
 @pytest.fixture
@@ -83,3 +96,7 @@ def _reset_postgres_schema(config: Config) -> None:
         connection.commit()
     finally:
         connection.close()
+
+
+def _node_path(config: pytest.Config, item: pytest.Item) -> str:
+    return relative_node_path(config.rootpath, item.path)

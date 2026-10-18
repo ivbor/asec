@@ -1,16 +1,23 @@
 import asyncio
 import os
 import subprocess
+import sys
+import time
+from pathlib import Path
 
-from asec.model_clients.base import ModelRequest, ModelResponse, complete_model_async
-from asec.model_clients.codex_cli import CodexCliClient, _run_codex_command, _sanitized_path
+from asec.model_clients.base import ModelRequest, ModelResponse
+from asec.model_clients.codex_cli import CodexCliClient, _run_codex_command_async, _sanitized_path
 from asec.model_clients.dry_run import DryRunModelClient
 
 
-def test_codex_cli_client_uses_non_interactive_privileged_exec_by_default(monkeypatch, tmp_path):
+def complete(client, request: ModelRequest) -> ModelResponse:
+    return asyncio.run(client.complete(request))
+
+
+def test_codex_cli_client_uses_single_response_restricted_exec_by_default(monkeypatch, tmp_path):
     calls = []
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append(
             {
                 "command": command,
@@ -22,10 +29,10 @@ def test_codex_cli_client_uses_non_interactive_privileged_exec_by_default(monkey
         )
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex")
 
-    response = client.complete(
+    response = complete(client,
         ModelRequest(
             system_prompt="SYSTEM",
             prompt="FIXTURE",
@@ -40,18 +47,23 @@ def test_codex_cli_client_uses_non_interactive_privileged_exec_by_default(monkey
     assert calls[0]["command"][1:] == [
         "exec",
         "--ephemeral",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--add-dir",
-        str(tmp_path / ".asec" / "codex-cli"),
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
         "-",
     ]
     assert calls[0]["cwd"] == tmp_path
     assert "SYSTEM" in calls[0]["prompt"]
     assert "FIXTURE" in calls[0]["prompt"]
+    assert "exactly one supervised model turn" in calls[0]["prompt"]
+    assert "Do not run shell commands" in calls[0]["prompt"]
+    assert "Hard deadline: emit the final response within 120 seconds." in calls[0]["prompt"]
     assert calls[0]["env"]["TMPDIR"] == str(tmp_path / ".asec" / "codex-cli" / "tmp")
     assert calls[0]["env"]["XDG_RUNTIME_DIR"] == str(tmp_path / ".asec" / "codex-cli" / "runtime")
     assert calls[0]["env"]["XDG_CACHE_HOME"] == str(tmp_path / ".asec" / "codex-cli" / "cache")
-    assert calls[0]["timeout"] == 300
+    assert calls[0]["timeout"] == 120
     assert (tmp_path / ".asec" / "codex-cli" / "tmp").is_dir()
     assert (tmp_path / ".asec" / "codex-cli" / "runtime").is_dir()
     assert (tmp_path / ".asec" / "codex-cli" / "cache").is_dir()
@@ -60,71 +72,81 @@ def test_codex_cli_client_uses_non_interactive_privileged_exec_by_default(monkey
 def test_dry_run_model_client_is_explicit_prompt_echo():
     client = DryRunModelClient()
 
-    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE"))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE"))
 
     assert response.content == "[dry-run model request]\nFIXTURE"
     assert response.exit_code == 0
     assert response.model == "dry-run"
-
-
-def test_complete_model_async_uses_client_async_method():
-    class AsyncClient:
-        async def complete_async(self, request: ModelRequest) -> ModelResponse:
-            return ModelResponse(content=f"async:{request.prompt}", exit_code=0, model="async-fixture")
-
-    response = asyncio.run(complete_model_async(AsyncClient(), ModelRequest(prompt="FIXTURE")))
-
-    assert response.content == "async:FIXTURE"
-    assert response.model == "async-fixture"
-
-
-def test_complete_model_async_falls_back_to_sync_client():
-    class SyncClient:
-        def complete(self, request: ModelRequest) -> ModelResponse:
-            return ModelResponse(content=f"sync:{request.prompt}", exit_code=0, model="sync-fixture")
-
-    response = asyncio.run(complete_model_async(SyncClient(), ModelRequest(prompt="FIXTURE")))
-
-    assert response.content == "sync:FIXTURE"
-    assert response.model == "sync-fixture"
 
 
 def test_dry_run_model_client_supports_async_completion():
     client = DryRunModelClient()
 
-    response = asyncio.run(client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE")))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE"))
 
     assert response.content == "[dry-run model request]\nFIXTURE"
     assert response.exit_code == 0
     assert response.model == "dry-run"
 
 
-def test_codex_cli_client_allows_configured_sandbox_and_timeout_when_bypass_is_disabled(monkeypatch, tmp_path):
+def test_codex_cli_client_includes_image_references_in_prompt(monkeypatch, tmp_path):
     calls = []
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append({"prompt": prompt})
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
+    client = CodexCliClient(executable="codex")
+
+    complete(
+        client,
+        ModelRequest(
+            system_prompt="SYSTEM",
+            prompt="FIXTURE",
+            working_directory=str(tmp_path),
+            images=[
+                {
+                    "kind": "reference_image",
+                    "viewport": 375,
+                    "path": "artifacts/reference-375.png",
+                    "description": "target mobile frame",
+                }
+            ],
+        ),
+    )
+
+    assert "Image/artifact references supplied with this request" in calls[0]["prompt"]
+    assert "artifacts/reference-375.png" in calls[0]["prompt"]
+    assert "target mobile frame" in calls[0]["prompt"]
+
+
+def test_codex_cli_client_allows_configured_sandbox_and_timeout(monkeypatch, tmp_path):
+    calls = []
+
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append((command, timeout))
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(
         executable="codex",
         sandbox="workspace-write",
         timeout_seconds=12,
-        bypass_approvals_and_sandbox=False,
     )
 
-    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     command, timeout = calls[0]
     assert command[0].endswith("codex")
     assert command[1:] == [
             "exec",
             "--ephemeral",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--skip-git-repo-check",
             "--sandbox",
             "workspace-write",
-            "--add-dir",
-            str(tmp_path / ".asec" / "codex-cli"),
             "-",
         ]
     assert timeout == 12
@@ -151,7 +173,7 @@ def test_codex_cli_client_async_completion_uses_async_subprocess_runner(monkeypa
     client = CodexCliClient(executable="codex", timeout_seconds=9)
 
     response = asyncio.run(
-        client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+        client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
     )
 
     assert response.content == '{"ok": true}'
@@ -160,9 +182,11 @@ def test_codex_cli_client_async_completion_uses_async_subprocess_runner(monkeypa
     assert calls[0]["command"][1:] == [
         "exec",
         "--ephemeral",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--add-dir",
-        str(tmp_path / ".asec" / "codex-cli"),
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
         "-",
     ]
     assert calls[0]["cwd"] == tmp_path
@@ -177,7 +201,7 @@ def test_codex_cli_client_async_completion_classifies_timeout(monkeypatch, tmp_p
     client = CodexCliClient(executable="codex", timeout_seconds=7)
 
     response = asyncio.run(
-        client.complete_async(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+        client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
     )
 
     assert response.content == "partial"
@@ -187,13 +211,13 @@ def test_codex_cli_client_async_completion_classifies_timeout(monkeypatch, tmp_p
 
 
 def test_codex_cli_client_classifies_subprocess_timeout(monkeypatch, tmp_path):
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         raise subprocess.TimeoutExpired(command, timeout, output=b"partial", stderr=b"still running")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex", timeout_seconds=5)
 
-    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert response.content == "partial"
     assert response.exit_code == 124
@@ -205,96 +229,125 @@ def test_codex_cli_client_classifies_subprocess_timeout(monkeypatch, tmp_path):
 def test_codex_cli_client_can_pin_model(monkeypatch, tmp_path):
     calls = []
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex", model="gpt-5-codex")
 
-    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert response.model == "gpt-5-codex"
     assert calls[0][0].endswith("codex")
     assert calls[0][1:] == [
         "exec",
         "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
         "--model",
         "gpt-5-codex",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--add-dir",
-        str(tmp_path / ".asec" / "codex-cli"),
+        "--sandbox",
+        "read-only",
         "-",
     ]
+
+
+def test_codex_cli_client_allows_request_model_override_and_effort_note(monkeypatch, tmp_path):
+    calls = []
+
+    async def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append({"command": command, "prompt": prompt})
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
+    client = CodexCliClient(executable="codex", model="configured-model")
+
+    response = complete(
+        client,
+        ModelRequest(
+            system_prompt="SYSTEM",
+            prompt="FIXTURE",
+            working_directory=str(tmp_path),
+            model="request-model",
+            reasoning_effort="high",
+        ),
+    )
+
+    assert response.model == "request-model"
+    assert calls[0]["command"][1:8] == [
+        "exec",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--model",
+        "request-model",
+    ]
+    assert "Requested reasoning effort: high" in calls[0]["prompt"]
+
+
+def test_codex_cli_client_clamps_to_hard_first_response_deadline(monkeypatch, tmp_path):
+    calls = []
+
+    async def fake_run(command, *, prompt, cwd, env, timeout):
+        calls.append(timeout)
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
+    client = CodexCliClient(executable="codex", timeout_seconds=1800, first_response_timeout_seconds=45)
+
+    complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+
+    assert calls == [45]
+
+
+def test_codex_cli_watchdog_kills_a_hung_process_without_event_loop_timeout():
+    started = time.monotonic()
+
+    try:
+        asyncio.run(
+            _run_codex_command_async(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                prompt="",
+                cwd=Path.cwd(),
+                env=os.environ.copy(),
+                timeout=0.05,
+            )
+        )
+    except subprocess.TimeoutExpired:
+        pass
+    else:
+        raise AssertionError("expected watchdog timeout")
+
+    assert time.monotonic() - started < 2
 
 
 def test_codex_cli_client_resolves_executable_before_path_sanitization(monkeypatch, tmp_path):
     calls = []
     resolved = tmp_path / "bin" / "codex"
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append({"command": command, "env": env})
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
     monkeypatch.setattr("asec.model_clients.codex_cli.shutil.which", lambda executable: str(resolved))
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex")
 
-    client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert calls[0]["command"][0] == str(resolved)
     assert "/codex-path" not in calls[0]["env"]["PATH"]
 
 
-def test_run_codex_command_kills_process_group_on_timeout(monkeypatch, tmp_path):
-    calls = []
-
-    class FakeProcess:
-        pid = 12345
-        returncode = None
-
-        def kill(self):
-            calls.append({"kill": True})
-            self.returncode = -9
-
-        def wait(self, timeout=None):
-            calls.append({"wait": timeout})
-            return self.returncode
-
-        def communicate(self, prompt=None, timeout=None):
-            calls.append({"prompt": prompt, "timeout": timeout})
-            if timeout == 1:
-                raise subprocess.TimeoutExpired(["codex"], timeout, output="partial", stderr="still running")
-            self.returncode = -9
-            return "partial", "killed"
-
-    def fake_popen(command, **kwargs):
-        calls.append({"command": command, **kwargs})
-        return FakeProcess()
-
-    monkeypatch.setattr("subprocess.Popen", fake_popen)
-    monkeypatch.setattr("os.killpg", lambda pid, sig: calls.append({"killpg": pid, "signal": sig}))
-
-    try:
-        _run_codex_command(["codex"], prompt="PROMPT", cwd=tmp_path, env={}, timeout=1)
-    except subprocess.TimeoutExpired as exc:
-        assert exc.output == "partial"
-        assert exc.stderr == "killed"
-    else:
-        raise AssertionError("expected timeout")
-
-    assert calls[0]["stdin"] == subprocess.PIPE
-    assert calls[0]["start_new_session"] is True
-    assert {"prompt": "PROMPT", "timeout": 1} in calls
-    assert any(call.get("killpg") == 12345 for call in calls)
-
-
 def test_codex_cli_client_converts_nested_interrupt_to_model_failure(monkeypatch, tmp_path):
-    def interrupted_run(command, *, prompt, cwd, env, timeout):
+    async def interrupted_run(command, *, prompt, cwd, env, timeout):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", interrupted_run)
-    response = CodexCliClient(executable="codex").complete(
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", interrupted_run)
+    response = complete(CodexCliClient(executable="codex"),
         ModelRequest(system_prompt="SYSTEM", prompt="PROMPT", working_directory=str(tmp_path))
     )
 
@@ -303,7 +356,7 @@ def test_codex_cli_client_converts_nested_interrupt_to_model_failure(monkeypatch
 
 
 def test_codex_cli_client_adds_outer_sandbox_hint_for_read_only_init_failure(monkeypatch, tmp_path):
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         return subprocess.CompletedProcess(
             command,
             1,
@@ -311,10 +364,10 @@ def test_codex_cli_client_adds_outer_sandbox_hint_for_read_only_init_failure(mon
             stderr="Error: failed to initialize in-process app-server client: Read-only file system (os error 30)",
         )
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex", sandbox="danger-full-access")
 
-    response = client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    response = complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert response.exit_code == 1
     assert "parent process is still sandboxed read-only" in response.stderr
@@ -325,14 +378,14 @@ def test_codex_cli_client_allows_configured_runtime_dir(monkeypatch, tmp_path):
     calls = []
     runtime_dir = tmp_path / "runtime"
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append(env)
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex", runtime_dir=str(runtime_dir))
 
-    client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     assert calls[0]["TMPDIR"] == str(runtime_dir / "tmp")
     assert calls[0]["XDG_RUNTIME_DIR"] == str(runtime_dir / "runtime")
@@ -349,14 +402,14 @@ def test_codex_cli_client_drops_outer_session_runtime_flags(monkeypatch, tmp_pat
     ]:
         monkeypatch.setenv(name, "outer")
 
-    def fake_run(command, *, prompt, cwd, env, timeout):
+    async def fake_run(command, *, prompt, cwd, env, timeout):
         calls.append(env)
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
-    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command", fake_run)
+    monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
     client = CodexCliClient(executable="codex")
 
-    client.complete(ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
+    complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
     for name in [
         "CODEX_CI",

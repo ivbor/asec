@@ -642,6 +642,59 @@ CREATE TABLE IF NOT EXISTS capabilities (
     UNIQUE(project_id, name)
 );
 
+CREATE TABLE IF NOT EXISTS custom_tool_capabilities (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    capability_id TEXT NOT NULL,
+    proposal_artifact_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    lifecycle_status TEXT NOT NULL,
+    entry_point TEXT,
+    input_schema_ref TEXT,
+    output_schema_ref TEXT,
+    implementation_task_id TEXT,
+    implementation_version TEXT NOT NULL DEFAULT '0',
+    provenance TEXT NOT NULL DEFAULT '{}',
+    compatibility TEXT NOT NULL DEFAULT '{}',
+    disable_reason TEXT,
+    execution_approval_status TEXT NOT NULL DEFAULT 'not_granted',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(project_id, tool_name),
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    FOREIGN KEY(capability_id) REFERENCES capabilities(id),
+    FOREIGN KEY(proposal_artifact_id) REFERENCES artifacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS a2a_tasks (
+    id TEXT PRIMARY KEY,
+    context_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    request TEXT NOT NULL DEFAULT '{}',
+    response TEXT NOT NULL DEFAULT '{}',
+    events TEXT NOT NULL DEFAULT '[]',
+    push_notification TEXT NOT NULL DEFAULT '{}',
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS a2a_push_notifications (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    target_url TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    attempts TEXT NOT NULL DEFAULT '[]',
+    last_error TEXT,
+    next_attempt_at TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    FOREIGN KEY(task_id) REFERENCES a2a_tasks(id)
+);
+
 CREATE TABLE IF NOT EXISTS capability_check_reports (
     id TEXT PRIMARY KEY,
     sprint_plan_id TEXT NOT NULL,
@@ -954,6 +1007,24 @@ CREATE TABLE IF NOT EXISTS api_run_jobs (
     updated_at TEXT NOT NULL,
     completed_at TEXT,
     cancelled_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS tool_gap_proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    task_id TEXT,
+    tool_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    capabilities TEXT NOT NULL DEFAULT '[]',
+    risk_notes TEXT NOT NULL DEFAULT '[]',
+    required_operator_decision TEXT NOT NULL,
+    approval_id TEXT,
+    approval_artifact_id TEXT,
+    implementation_task_id TEXT,
+    rejection_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS artifacts (

@@ -10,6 +10,7 @@ The model clients domain owns LLM provider boundaries, response classification, 
 - `errors.py`: model-specific error classification and guidance.
 - `invocations.py`: durable invocation recording, artifacts, audit events, and trace events.
 - `invocation_events.py`: broker event shape for invocation publishing.
+- `selection.py`: task-description heuristics for model tier and reasoning-effort suggestions.
 - `token_usage.py`: deterministic token estimates used when providers do not report usage.
 
 ## Modules
@@ -21,12 +22,31 @@ The model clients domain owns LLM provider boundaries, response classification, 
 `base.py`
 
 - Defines provider-neutral model request, response, and client protocols.
+- `ModelRequest` supports request-level `model` and `reasoning_effort` fields so
+  callers can switch models per task when the configured provider supports it.
 
 `codex_cli.py`
 
-- Calls the Codex CLI subprocess.
-- Applies model-call timeout behavior.
+- Calls one ephemeral, read-only Codex CLI turn with local configuration and rules ignored.
+- Instructs Codex not to use tools or start an autonomous loop; ASEC remains the sole tool orchestrator.
+- Enforces a 120-second hard first-response deadline by killing the Codex process group from an OS-level watchdog.
 - Returns raw model output in the shared response shape.
+- Honors request-level `model` overrides with `--model`. Reasoning effort is
+  included as an operator preference in the prompt because the CLI adapter
+  cannot reliably expose the pure API reasoning-effort control.
+
+`selection.py`
+
+- Deduces `fast`/`balanced`/`deep` model tiers and `low`/`medium`/`high`
+  reasoning effort from task descriptions.
+- Accepts an optional tier-to-model mapping so callers can turn suggestions
+  into concrete per-request model switching.
+- Records explainable signal reasons rather than treating the heuristic as
+  hidden policy.
+- Uses deterministic rules as the current default and fallback. Once enough
+  invocation history exists, this domain is expected to introduce an optional ML
+  recommender trained or calibrated from local outcomes such as token cost,
+  duration, retries, failures, and review results.
 
 `dry_run.py`
 
@@ -42,6 +62,8 @@ The model clients domain owns LLM provider boundaries, response classification, 
 - Persists model invocation results.
 - Stores prompt, output, and stderr payloads as artifacts.
 - Emits audit and trace events for each invocation.
+- Preserves model-selection metadata so benchmarking can report whether chosen
+  tiers and efforts correlate with token cost, duration, failures, or retries.
 
 `token_usage.py`
 
@@ -72,4 +94,6 @@ Must not contain:
 
 ## Refactor Direction
 
-Keep provider implementations small and interchangeable. Error classes and invocation records should remain shared infrastructure for all future model providers.
+Keep provider implementations small and interchangeable. Error classes, model
+selection metadata, and invocation records should remain shared infrastructure
+for all future model providers.

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from asec.graph import run_graph
 from asec.graph.subgraphs.worker_team import build_worker_team_task_graph
 from asec.control.tasks import get_task
@@ -14,18 +16,20 @@ def test_worker_team_graph_executes_single_team_task_with_trace(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Task one")
     worker_client = PromptEditingClient(config.root)
 
-    result = run_graph(
-        conn,
-        build_worker_team_task_graph(),
-        state={
-            "config": config,
-            "task_id": task_id,
-            "worker_client": worker_client,
-            "team_lead_client": PromptDecompositionClient(),
-            "actor": "orchestrator",
-            "isolate_worktree": False,
-            "enforce_tool_loop": False,
-        },
+    result = asyncio.run(
+        run_graph(
+            conn,
+            build_worker_team_task_graph(),
+            state={
+                "config": config,
+                "task_id": task_id,
+                "worker_client": worker_client,
+                "team_lead_client": PromptDecompositionClient(),
+                "actor": "orchestrator",
+                "isolate_worktree": False,
+                "enforce_tool_loop": False,
+            },
+        )
     )
 
     dispatch_result = result.state["dispatch_task_result"]
@@ -60,18 +64,20 @@ def test_worker_team_graph_keeps_retry_inside_subgraph(conn, config):
     task_id = _ready_task(conn, config, "pkg", "Task one")
     worker_client = RetryThenPassClient(config.root)
 
-    result = run_graph(
-        conn,
-        build_worker_team_task_graph(),
-        state={
-            "config": config,
-            "task_id": task_id,
-            "worker_client": worker_client,
-            "team_lead_client": PromptDecompositionClient(),
-            "actor": "orchestrator",
-            "isolate_worktree": False,
-            "enforce_tool_loop": False,
-        },
+    result = asyncio.run(
+        run_graph(
+            conn,
+            build_worker_team_task_graph(),
+            state={
+                "config": config,
+                "task_id": task_id,
+                "worker_client": worker_client,
+                "team_lead_client": PromptDecompositionClient(),
+                "actor": "orchestrator",
+                "isolate_worktree": False,
+                "enforce_tool_loop": False,
+            },
+        )
     )
 
     dispatch_result = result.state["dispatch_task_result"]

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 
 from ...model_clients.codex_cli import CodexCliClient
-from ...graph.main import get_main_tick_status, run_main_loop, run_main_loop_async, run_main_tick
+from ...graph.main import get_main_tick_status, run_main_loop_async, run_main_tick_async
 from ...worker.async_dispatch_jobs import (
     abandon_async_dispatch_job,
     list_async_dispatch_jobs,
@@ -22,7 +21,6 @@ def register_server_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     server_tick.add_argument("--project-id")
     server_tick.add_argument("--actor", default="orchestrator")
     server_tick.add_argument("--dispatch-workers", action="store_true")
-    server_tick.add_argument("--async-worker-dispatch", action="store_true")
     server_tick.add_argument(
         "--execute-model",
         action="store_true",
@@ -42,17 +40,6 @@ def register_server_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     server_run.add_argument("--interval", type=float, default=30)
     server_run.add_argument("--max-ticks", type=int)
     server_run.add_argument("--dispatch-workers", action="store_true")
-    server_run.add_argument("--async-worker-dispatch", action="store_true")
-    server_run.add_argument(
-        "--background-async-worker-dispatch",
-        action="store_true",
-        help="Deprecated compatibility flag; server run uses background async dispatch by default when workers dispatch",
-    )
-    server_run.add_argument(
-        "--sync-worker-dispatch",
-        action="store_true",
-        help="Run dispatched workers synchronously in the server loop instead of the default background async path",
-    )
     server_run.add_argument(
         "--execute-model",
         action="store_true",
@@ -95,11 +82,11 @@ def register_server_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     server_job_recover.set_defaults(func=cmd_server_async_job_recover)
 
 
-def cmd_server_tick(args: argparse.Namespace) -> None:
+async def cmd_server_tick(args: argparse.Namespace) -> None:
     _validate_server_model_sandbox(args)
     config, connection_scope = conn_from_args(args)
     with connection_scope as conn:
-        result = run_main_tick(
+        result = await run_main_tick_async(
             conn,
             config,
             project_id=args.project_id,
@@ -114,7 +101,7 @@ def cmd_server_tick(args: argparse.Namespace) -> None:
             max_tool_rounds=args.max_tool_rounds,
             enforce_tool_loop=not args.allow_direct_edits,
             isolate_worktrees=not args.no_worktree_isolation,
-            async_worker_dispatch=args.async_worker_dispatch,
+            async_worker_dispatch=bool(args.dispatch_workers),
             execute_metadata={
                 "mode": "server_tick",
                 "model_timeout_seconds": args.model_timeout_seconds,
@@ -123,12 +110,12 @@ def cmd_server_tick(args: argparse.Namespace) -> None:
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
 
 
-def cmd_server_run(args: argparse.Namespace) -> None:
+async def cmd_server_run(args: argparse.Namespace) -> None:
     _validate_server_model_sandbox(args)
     config, connection_scope = conn_from_args(args)
     with connection_scope as conn:
-        background_async_worker_dispatch = _effective_background_async_worker_dispatch(args)
-        async_worker_dispatch = args.async_worker_dispatch or background_async_worker_dispatch
+        background_async_worker_dispatch = bool(args.dispatch_workers)
+        async_worker_dispatch = background_async_worker_dispatch
         common_kwargs = {
             "project_id": args.project_id,
             "actor": args.actor,
@@ -150,17 +137,12 @@ def cmd_server_run(args: argparse.Namespace) -> None:
                 "model_timeout_seconds": args.model_timeout_seconds,
             },
         }
-        if background_async_worker_dispatch:
-            results = asyncio.run(
-                run_main_loop_async(
-                    conn,
-                    config,
-                    **common_kwargs,
-                    background_async_worker_dispatch=True,
-                )
-            )
-        else:
-            results = run_main_loop(conn, config, **common_kwargs)
+        results = await run_main_loop_async(
+            conn,
+            config,
+            **common_kwargs,
+            background_async_worker_dispatch=background_async_worker_dispatch,
+        )
     print(json.dumps([result.to_dict() for result in results], indent=2, sort_keys=True))
 
 
@@ -249,12 +231,6 @@ def _server_client_factory(args: argparse.Namespace):
 
 
 def _validate_server_model_sandbox(args: argparse.Namespace) -> None:
-    if getattr(args, "sync_worker_dispatch", False) and getattr(args, "async_worker_dispatch", False):
-        raise SystemExit("--sync-worker-dispatch cannot be combined with --async-worker-dispatch")
-    if getattr(args, "sync_worker_dispatch", False) and getattr(args, "background_async_worker_dispatch", False):
-        raise SystemExit("--sync-worker-dispatch cannot be combined with --background-async-worker-dispatch")
-    if getattr(args, "background_async_worker_dispatch", False) and not args.dispatch_workers:
-        raise SystemExit("background async worker dispatch requires --dispatch-workers")
     if getattr(args, "dispatch_workers", False) and not getattr(args, "project_id", None):
         raise SystemExit("worker dispatch requires --project-id")
     if args.dispatch_workers and args.model_sandbox != "read-only" and args.no_worktree_isolation:
@@ -262,11 +238,3 @@ def _validate_server_model_sandbox(args: argparse.Namespace) -> None:
             "server live workers requires worktree isolation when the Codex model sandbox is not read-only; "
             "enable worktree isolation or use read-only model sandbox"
         )
-
-
-def _effective_background_async_worker_dispatch(args: argparse.Namespace) -> bool:
-    return bool(
-        getattr(args, "dispatch_workers", False)
-        and not getattr(args, "sync_worker_dispatch", False)
-        and hasattr(args, "background_async_worker_dispatch")
-    )

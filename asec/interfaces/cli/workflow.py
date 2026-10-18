@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ...graph.main import run_main_loop
+from ...graph.main import run_main_loop_async
 from ...model_clients.codex_cli import CodexCliClient
 from ...storage.db import transaction
 from asec.control.models import ProjectCreate, TaskCreate
@@ -131,7 +131,7 @@ def register_workflow_commands(sub: argparse._SubParsersAction[argparse.Argument
     requirements_history.set_defaults(func=cmd_requirements_history)
 
 
-def cmd_execute(args: argparse.Namespace) -> None:
+async def cmd_execute(args: argparse.Namespace) -> None:
     if args.max_ticks < 1:
         raise SystemExit("--max-ticks must be at least 1")
     if args.interval <= 0:
@@ -171,7 +171,7 @@ def cmd_execute(args: argparse.Namespace) -> None:
                 ),
                 actor=args.actor,
             )
-        results = run_main_loop(
+        results = await run_main_loop_async(
             conn,
             config,
             project_id=project_id,

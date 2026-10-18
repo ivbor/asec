@@ -56,7 +56,7 @@ class Config:
     database: DatabaseSelection
 
     @classmethod
-    def from_root(cls, root: str | Path | None = None) -> "Config":
+    def from_root(cls, root: str | Path | None = None, *, database_backend: str | None = None) -> "Config":
         project_root = Path(root or ".").resolve()
         state_dir = project_root / ".asec"
         settings_path = state_dir / "config.toml"
@@ -70,7 +70,7 @@ class Config:
             prompts_dir=prompts_dir,
             settings_path=settings_path,
             settings=_load_settings(settings_path),
-            database=select_database(db_path),
+            database=select_database(db_path, requested_backend=database_backend),
         )
 
     def with_root(self, root: str | Path) -> "Config":
@@ -114,8 +114,8 @@ def _resolve_prompts_dir(project_root: Path) -> Path:
     return package_prompts_dir
 
 
-def select_database(sqlite_path: Path) -> DatabaseSelection:
-    requested_backend = os.environ.get(DATABASE_BACKEND_ENV, "auto").strip().lower()
+def select_database(sqlite_path: Path, *, requested_backend: str | None = None) -> DatabaseSelection:
+    requested_backend = (requested_backend or os.environ.get(DATABASE_BACKEND_ENV, "postgresql")).strip().lower()
     if requested_backend not in {"auto", "sqlite", "postgres", "postgresql"}:
         raise ValueError(f"unsupported {DATABASE_BACKEND_ENV}: {requested_backend}")
     if requested_backend == "sqlite":

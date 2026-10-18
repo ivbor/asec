@@ -1,4 +1,5 @@
 import json
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,11 @@ from asec.monitoring.artifacts import read_artifact
 from asec.monitoring import logging_service
 from asec.tools.models import ToolRequestCreate
 from asec.monitoring.runtime_logs import RuntimeLogCreate, get_runtime_log, list_runtime_logs, record_runtime_log, summarize_arguments
-from asec.tools.executor import create_tool_request, run_tool_request
+from asec.tools.executor import create_tool_request, run_tool_request as run_tool_request_call
+
+
+def run_tool_request(*args, **kwargs):
+    return asyncio.run(run_tool_request_call(*args, **kwargs))
 
 
 def test_runtime_log_records_compact_row_and_payload_artifact(conn, config):

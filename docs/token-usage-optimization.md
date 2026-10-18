@@ -58,18 +58,50 @@ slow and expensive:
 These are benchmark targets, not pass/fail claims from completed live runs. The
 stress fixture is explicitly opt-in because it is expensive.
 
-Latest ladder run after compact routing, Python package layout contracts,
-deterministic parent validation, focused parent-validation repair, and
-continuation reuse:
+Live benchmark execution uses the async worker-team dispatcher. The benchmark
+harness defaults to two worker branches per tick and can be tuned with
+`ASEC_LIVE_BENCHMARK_MAX_WORKERS`; the product E2E live harness uses
+`ASEC_LIVE_E2E_MAX_WORKERS`. Keep the worker count in benchmark notes because it
+changes both elapsed time and token shape for large decomposed tasks.
+
+Long-running live benchmark tasks should use explicit cost/runtime budgets:
+`ASEC_LIVE_BENCHMARK_MAX_SECONDS`, `ASEC_LIVE_BENCHMARK_MAX_TOKENS`, and
+`ASEC_LIVE_BENCHMARK_MAX_TICK_TOKENS`. Tick count is only logged as a scheduler
+cycle number; it is not used as a benchmark budget because a tick can represent
+very different amounts of model work.
+
+Latest live ladder observations after async dispatcher migration and benchmark
+harness diagnostics:
 
 | Fixture | Result | Model calls | Tokens | Tool executions | Band Status |
 | --- | --- | ---: | ---: | ---: | --- |
-| `notes_search_upgrade` | specs passed | 1 | 9,843 | 3 | within 7k-20k |
-| `config_merge_upgrade` | specs passed | 7 | 59,516 | 10 | within 45k-100k |
-| `workflow_rules_engine` | specs passed | 11 | 124,365 | 27 | within 90k-160k |
-| `audit_log_upgrade` | specs passed | 19 | 210,555 | 36 | within 90k-220k |
-| `plugin_registry_service` | specs passed | 42 | 465,609 | 77 | within 350k-650k |
-| `enterprise_billing_stress` | specs passed | 48 | 589,001 | 101 | within 450k-750k |
+| `notes_search_upgrade` | specs passed | 1 | 9,083 | 3 | within 7k-20k |
+| `config_merge_upgrade` | specs passed | 8 | 70,541 | 14 | within 45k-100k |
+| `workflow_rules_engine` | specs passed | 22 | 268,193 | 65 | over 90k-160k |
+| `audit_log_upgrade` | specs passed | 20 | 185,550 | 31 | within 90k-220k |
+| `plugin_registry_service` | specs passed with two-worker harness | 71 | 862,360 | 131 | over 350k-650k |
+| `enterprise_billing_stress` | specs passed separately | 28 | 311,269 | 60 | under 450k-750k |
+
+`plugin_registry_service` exposed two issues. First, the expensive ladder was
+accidentally running with the main-tick default of one worker, so a large
+decomposed task could consume all 24 ticks while the parent remained `running`.
+The harness now reports worker count, defaults live benchmark fixtures to two
+workers, and prints worker-team diagnostics when a task fails to reach
+`needs_review`. Second, the passing two-worker run required a parent-validation
+repair replan and exceeded the old large-task band, so its decomposition/replan
+shape needs optimization before the band should be treated as stable.
+
+Initial cost controls added after that run:
+
+1. Parent-validation repair retries now continue through one focused same-slice
+   repair task when the parent-review policy already classified the failure as
+   `implementation_repair`, `validation_only`, or `same_slice`. This avoids a
+   first retry model replan that previously expanded one failed validation into
+   multiple extra repair tasks.
+2. Worker-team memory packets now include at most three accepted prior results,
+   cap long evidence lists, and truncate long evidence text while keeping
+   `result_ref` traceability. This limits prompt growth for later slices in
+   large worker teams.
 
 Historical calibration notes: the first two early rungs
 previously collapsed to the same compact fast path, so `csv_stats_cli` was

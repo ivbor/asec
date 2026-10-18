@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import shlex
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -13,7 +14,7 @@ from asec.code_intelligence.adapters.base import ExtractedSymbol
 
 
 class LspClient(Protocol):
-    def document_symbols(self, path: Path, *, repo_root: Path) -> object:
+    async def document_symbols(self, path: Path, *, repo_root: Path) -> object:
         ...
 
 
@@ -24,14 +25,14 @@ class LspSymbolProvider:
     client: LspClient | None = None
     name: str = "lsp"
 
-    def is_available(self) -> bool:
+    async def is_available(self) -> bool:
         if self.client is not None:
             return True
         return bool(self.command and shutil.which(self.command[0]))
 
-    def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
+    async def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
         client = self.client or StdioLspClient(command=self.command, timeout_seconds=self.timeout_seconds)
-        payload = client.document_symbols(path, repo_root=repo_root)
+        payload = await client.document_symbols(path, repo_root=repo_root)
         return _symbols_from_lsp(payload)
 
 
@@ -40,19 +41,19 @@ class StdioLspClient:
     command: tuple[str, ...]
     timeout_seconds: float = 10.0
 
-    def document_symbols(self, path: Path, *, repo_root: Path) -> object:
-        process = subprocess.Popen(
-            list(self.command),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+    async def document_symbols(self, path: Path, *, repo_root: Path) -> object:
+        process = await asyncio.create_subprocess_exec(
+            *self.command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             cwd=repo_root,
         )
         try:
             root_uri = repo_root.resolve().as_uri()
             document_uri = path.resolve().as_uri()
             text = path.read_text(encoding="utf-8")
-            _send_message(
+            await _send_message(
                 process,
                 {
                     "jsonrpc": "2.0",
@@ -65,9 +66,9 @@ class StdioLspClient:
                     },
                 },
             )
-            _read_response(process, 1)
-            _send_message(process, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
-            _send_message(
+            await _read_response(process, 1, timeout=self.timeout_seconds)
+            await _send_message(process, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+            await _send_message(
                 process,
                 {
                     "jsonrpc": "2.0",
@@ -82,7 +83,7 @@ class StdioLspClient:
                     },
                 },
             )
-            _send_message(
+            await _send_message(
                 process,
                 {
                     "jsonrpc": "2.0",
@@ -91,17 +92,19 @@ class StdioLspClient:
                     "params": {"textDocument": {"uri": document_uri}},
                 },
             )
-            response = _read_response(process, 2)
-            _send_message(process, {"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
-            _read_response(process, 3)
-            _send_message(process, {"jsonrpc": "2.0", "method": "exit", "params": None})
+            response = await _read_response(process, 2, timeout=self.timeout_seconds)
+            await _send_message(process, {"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
+            await _read_response(process, 3, timeout=self.timeout_seconds)
+            await _send_message(process, {"jsonrpc": "2.0", "method": "exit", "params": None})
             return response.get("result")
         finally:
+            process.terminate()
             try:
-                process.terminate()
-                process.wait(timeout=1)
-            except subprocess.SubprocessError:
+                await asyncio.wait_for(process.wait(), timeout=1)
+            except TimeoutError:
                 process.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    await process.wait()
 
 
 def lsp_symbol_provider_from_config(config: Config) -> LspSymbolProvider | None:
@@ -182,34 +185,34 @@ def _line(range_payload: dict[str, Any] | None, key: str) -> int | None:
     return None
 
 
-def _send_message(process: subprocess.Popen[bytes], message: dict[str, Any]) -> None:
+async def _send_message(process: asyncio.subprocess.Process, message: dict[str, Any]) -> None:
     if process.stdin is None:
         raise ValueError("LSP process stdin is not available")
     body = json.dumps(message, separators=(",", ":")).encode("utf-8")
     process.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
-    process.stdin.flush()
+    await process.stdin.drain()
 
 
-def _read_response(process: subprocess.Popen[bytes], expected_id: int) -> dict[str, Any]:
+async def _read_response(process: asyncio.subprocess.Process, expected_id: int, *, timeout: float) -> dict[str, Any]:
     while True:
-        payload = _read_message(process)
+        payload = await asyncio.wait_for(_read_message(process), timeout=timeout)
         if payload.get("id") == expected_id:
             if "error" in payload:
                 raise ValueError(f"LSP request {expected_id} failed: {payload['error']}")
             return payload
 
 
-def _read_message(process: subprocess.Popen[bytes]) -> dict[str, Any]:
+async def _read_message(process: asyncio.subprocess.Process) -> dict[str, Any]:
     if process.stdout is None:
         raise ValueError("LSP process stdout is not available")
     headers = b""
     while b"\r\n\r\n" not in headers:
-        chunk = process.stdout.read(1)
+        chunk = await process.stdout.read(1)
         if not chunk:
             raise ValueError("LSP process closed before sending a response")
         headers += chunk
     content_length = _content_length(headers.decode("ascii", errors="replace"))
-    body = process.stdout.read(content_length)
+    body = await process.stdout.read(content_length)
     if len(body) != content_length:
         raise ValueError("LSP process closed before sending full response")
     payload = json.loads(body.decode("utf-8"))

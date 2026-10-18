@@ -9,6 +9,51 @@ def test_local_dashboard_is_api_backed_and_contains_no_runtime_commands():
     dashboard = render_dashboard()
 
     assert "ASEC Control Plane" in dashboard
+    assert 'class="app-shell"' in dashboard
+    assert 'class="sidebar"' in dashboard
+    assert 'class="side-nav"' in dashboard
+    assert 'data-perspective="work"' in dashboard
+    assert 'data-perspective="approvals"' in dashboard
+    assert '<nav class="tabs"' not in dashboard
+    assert 'class="run-header"' in dashboard
+    assert 'id="run-title"' in dashboard
+    assert "Pipeline" in dashboard
+    assert "Work Tree" in dashboard
+    assert "Needs Your Decision" in dashboard
+    assert "Selected Evidence" in dashboard
+    assert "Search evidence" in dashboard
+    assert "--color-bg: #f3f6fa" in dashboard
+    assert "--color-accent: #006fee" in dashboard
+    assert 'id="pipeline-progress"' in dashboard
+    assert "renderPipeline" in dashboard
+    assert "renderApprovals" in dashboard
+    assert "renderWorkTree" in dashboard
+    assert "renderRunHeader" in dashboard
+    assert "renderSelectedEvidence" in dashboard
+    assert "openPipelineGraph" in dashboard
+    assert "data-pipeline-graph" in dashboard
+    assert "toggleTreeNode" in dashboard
+    assert "renderTreeRows" in dashboard
+    assert "orderTreeRows" in dashboard
+    assert "visibleTreeRows" in dashboard
+    assert "visible /" in dashboard
+    assert "evidence-root" in dashboard
+    assert "collapse-button" in dashboard
+    assert "formatLocalTime" in dashboard
+    assert "filteredEvidence" in dashboard
+    assert "recordMeta" in dashboard
+    assert "data-node-created" in dashboard
+    assert "data-node-updated" in dashboard
+    assert "time-cell" in dashboard
+    assert "planned total" in dashboard
+    assert "ready total" in dashboard
+    assert "worker item(s) listed" in dashboard
+    assert "Tool request" in dashboard
+    assert "Attempt" in dashboard
+    assert "evidenceCardsForTab" in dashboard
+    assert "Model evidence not exposed" in dashboard
+    assert "Tool evidence not exposed" in dashboard
+    assert "No visual evidence" in dashboard
     assert "/control-plane/status" in dashboard
     assert "/control-plane/queue" in dashboard
     assert "/control-plane/evidence" in dashboard
@@ -18,10 +63,9 @@ def test_local_dashboard_is_api_backed_and_contains_no_runtime_commands():
     assert "/control-plane/benchmarks" in dashboard
     assert "renderBenchmarks" in dashboard
     assert 'id="benchmarks"' in dashboard
-    assert 'data-tab="status"' in dashboard
-    assert 'data-tab="controls"' in dashboard
-    assert 'data-panel="queue"' in dashboard
-    assert dashboard.index('<nav class="tabs"') < dashboard.index('<p id="error"')
+    assert 'data-perspective-panel="work"' in dashboard
+    assert 'data-perspective-panel="tools"' in dashboard
+    assert dashboard.index('<nav class="side-nav"') < dashboard.index('<p id="error"')
     assert "Loading execution graph..." in dashboard
     assert "graph-scope-menu" in dashboard
     assert "scope-details" in dashboard
@@ -38,10 +82,7 @@ def test_local_dashboard_is_api_backed_and_contains_no_runtime_commands():
     assert "applyJobAction" in dashboard
     assert "/control-plane/unblock/async-jobs/" in dashboard
     assert "inspectEvidence" in dashboard
-    assert "task-status" in dashboard
-    assert "job-status" in dashboard
     assert "queuePath" in dashboard
-    assert "queue-next" in dashboard
     assert "evidence-next" in dashboard
     assert "/control-plane/artifacts/" in dashboard
     assert "/control-plane/traces/" in dashboard

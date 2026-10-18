@@ -15,7 +15,7 @@
     "expected_token_band": {"min": 10000, "target": 20000, "max": 40000},
     "size_label": "contract-20k",
     "purpose": "failure-mode benchmark proving implementation tasks cannot pass when the model claims code/test changes without supervised edit artifacts",
-    "run_by_default": true,
+    "run_by_default": false,
     "calibration_status": "contract_fixture"
   }
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
@@ -7,12 +8,14 @@ from asec.runtime.app import AppContext
 
 from . import parsing
 from . import debug as debug_handlers
-from . import public_architecture, public_inspection, public_server, public_workflow
-from .errors import ApiError
+from . import public_a2a, public_architecture, public_inspection, public_server, public_tool_gap, public_workflow
+from .auth import enforce_api_authorization
+from .errors import ApiError, Forbidden
 from .metadata import (
     DEBUG_CLI_API_PARITY,
     PUBLIC_CLI_API_EXCEPTIONS,
     PUBLIC_CLI_API_PARITY,
+    local_control_route_patterns,
     openapi_document,
     parity_document,
 )
@@ -33,43 +36,43 @@ def _parity(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], 
 
 
 def _app(handler: Callable[[AppContext], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app)
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app))
 
     return call
 
 
 def _query(handler: Callable[[AppContext, dict[str, list[str]]], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app, query)
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app, query))
 
     return call
 
 
 def _body(handler: Callable[[AppContext, dict[str, Any]], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app, body)
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app, body))
 
     return call
 
 
 def _param(param_name: str, handler: Callable[[AppContext, str], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app, params[param_name])
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app, params[param_name]))
 
     return call
 
 
 def _param_query(param_name: str, handler: Callable[[AppContext, str, dict[str, list[str]]], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app, params[param_name], query)
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app, params[param_name], query))
 
     return call
 
 
 def _param_body(param_name: str, handler: Callable[[AppContext, str, dict[str, Any]], ApiResponse]) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return handler(app, params[param_name], body)
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await _maybe_await(handler(app, params[param_name], body))
 
     return call
 
@@ -130,8 +133,28 @@ def _worker_team_unblock(action: str) -> RouteHandler:
     return call
 
 
+def _tool_gap_action(action: str) -> RouteHandler:
+    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        proposal_id = params["proposal_artifact_id"]
+        if action == "approve":
+            return public_tool_gap.approve_tool_gap(app, proposal_id, body)
+        if action == "reject":
+            return public_tool_gap.reject_tool_gap(app, proposal_id, body)
+        if action == "mark-implemented":
+            return public_tool_gap.mark_tool_gap_implemented(app, proposal_id, body)
+        if action == "enable":
+            return public_tool_gap.enable_tool_gap(app, proposal_id, body)
+        if action == "disable":
+            return public_tool_gap.disable_tool_gap(app, proposal_id, body)
+        raise ValueError(f"unknown tool-gap action: {action}")
+
+    return call
+
+
 ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("GET", "/health", _health),
+    RouteDefinition("GET", "/.well-known/agent.json", _app(public_a2a.agent_card)),
+    RouteDefinition("GET", "/a2a/v1/card", _app(public_a2a.agent_card)),
     RouteDefinition("GET", "/openapi.json", _openapi),
     RouteDefinition("GET", "/api/parity", _parity),
     RouteDefinition("GET", "/control-plane/status", _query(public_inspection.status)),
@@ -140,7 +163,16 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("GET", "/control-plane/graph", _query(public_inspection.graph)),
     RouteDefinition("GET", "/control-plane/benchmarks", _query(public_inspection.benchmarks)),
     RouteDefinition("GET", "/control-plane/projects", _app(public_workflow.projects)),
+    RouteDefinition("GET", "/a2a/v1/tasks", _query(public_a2a.list_tasks)),
+    RouteDefinition("GET", "/a2a/v1/tasks/<task_id>", _param("task_id", public_a2a.get_task)),
+    RouteDefinition("GET", "/a2a/v1/tasks/<task_id>/events", _param("task_id", public_a2a.task_events)),
+    RouteDefinition("GET", "/a2a/v1/tasks/<task_id>/stream", _param("task_id", public_a2a.task_event_stream)),
+    RouteDefinition("GET", "/a2a/v1/push-notifications", _query(public_a2a.list_push_notifications)),
     RouteDefinition("GET", "/control-plane/async-jobs", _query(public_server.async_jobs)),
+    RouteDefinition("GET", "/control-plane/custom-tool-capabilities", _query(public_tool_gap.list_custom_tool_capabilities)),
+    RouteDefinition("GET", "/control-plane/custom-tool-capabilities/<registry_id>", _param("registry_id", public_tool_gap.show_custom_tool_capability)),
+    RouteDefinition("GET", "/control-plane/tool-gaps", _query(public_tool_gap.list_tool_gaps)),
+    RouteDefinition("GET", "/control-plane/tool-gaps/<proposal_artifact_id>", _param("proposal_artifact_id", public_tool_gap.show_tool_gap)),
     RouteDefinition("GET", "/control-plane/architecture/packages", _query(public_architecture.architecture_packages)),
     RouteDefinition("GET", "/control-plane/architecture/packages/latest", _query(public_architecture.latest_architecture_package)),
     RouteDefinition("GET", "/control-plane/architecture/packages/<package_id>", _param("package_id", public_architecture.architecture_package)),
@@ -164,9 +196,19 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("GET", "/control-plane/runs/<run_id>", _param("run_id", public_server.get_run_job_route)),
     RouteDefinition("POST", "/control-plane/runs/<run_id>/execute", _param_body("run_id", public_server.execute_run_job_route)),
     RouteDefinition("POST", "/control-plane/runs/<run_id>/cancel", _param("run_id", public_server.cancel_run_job_route)),
+    RouteDefinition("POST", "/a2a/v1/rpc", _body(public_a2a.rpc)),
+    RouteDefinition("POST", "/a2a/v1/message:send", _body(public_a2a.send_message)),
+    RouteDefinition("POST", "/a2a/v1/tasks/<task_id>/complete", _param_body("task_id", public_a2a.complete_task)),
     RouteDefinition("POST", "/control-plane/init", _app(public_workflow.init_storage)),
     RouteDefinition("POST", "/control-plane/projects", _body(public_workflow.create_project_route)),
     RouteDefinition("POST", "/control-plane/tasks", _body(public_workflow.create_task_route)),
+    RouteDefinition("POST", "/control-plane/tool-gaps", _body(public_tool_gap.propose_tool_gap)),
+    RouteDefinition("POST", "/control-plane/tool-gaps/<proposal_artifact_id>/approve", _tool_gap_action("approve")),
+    RouteDefinition("POST", "/control-plane/tool-gaps/<proposal_artifact_id>/reject", _tool_gap_action("reject")),
+    RouteDefinition("POST", "/control-plane/tool-gaps/<proposal_artifact_id>/mark-implemented", _tool_gap_action("mark-implemented")),
+    RouteDefinition("POST", "/control-plane/tool-gaps/<proposal_artifact_id>/enable", _tool_gap_action("enable")),
+    RouteDefinition("POST", "/control-plane/tool-gaps/<proposal_artifact_id>/disable", _tool_gap_action("disable")),
+    RouteDefinition("POST", "/control-plane/custom-tool-capabilities/<registry_id>", _param_body("registry_id", public_tool_gap.update_custom_tool_capability)),
     RouteDefinition("POST", "/control-plane/tasks/<task_id>/transition", _task_action("transition")),
     RouteDefinition("POST", "/control-plane/tasks/<task_id>/replace-scope", _task_action("replace-scope")),
     RouteDefinition("POST", "/control-plane/architecture/packages", _body(public_architecture.create_architecture_package_route)),
@@ -190,14 +232,21 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("POST", "/debug/cli", _body(debug_handlers.debug_cli)),
 )
 
-
-def handle_api_request(app: AppContext, request: ApiRequest) -> ApiResponse:
+async def handle_api_request_async(app: AppContext, request: ApiRequest) -> ApiResponse:
     parsed = urlparse(request.target)
     path_parts = [part for part in parsed.path.split("/") if part]
     query = parse_qs(parsed.query)
     method = request.method.upper()
     try:
-        return _dispatch(app, method, path_parts, query, parsing.json_body(request.body))
+        local_control_route = _is_local_control_route(method, path_parts)
+        enforce_api_authorization(
+            app,
+            method=method,
+            path_parts=path_parts,
+            headers=request.headers,
+            local_control_route=local_control_route,
+        )
+        return await _dispatch(app, method, path_parts, query, parsing.json_body(request.body))
     except ApiError as exc:
         return _error(exc.status, str(exc), code=exc.code)
     except ValueError as exc:
@@ -210,22 +259,37 @@ def handle_api_request(app: AppContext, request: ApiRequest) -> ApiResponse:
         return _error(500, "internal server error", code="internal_error")
 
 
-def _dispatch(
+async def _dispatch(
     app: AppContext,
     method: str,
     path_parts: list[str],
     query: dict[str, list[str]],
     body: dict[str, Any],
 ) -> ApiResponse:
-    response = dispatch_route(ROUTES, app, method, path_parts, query, body)
+    if _is_local_control_route(method, path_parts) and not app.local_control_enabled:
+        raise Forbidden("local control route is disabled for this API server")
+    response = await dispatch_route(ROUTES, app, method, path_parts, query, body)
     if response is not None:
         return response
     return _error(404, "route not found")
 
 
 def _error(status: int, message: str, *, code: str | None = None) -> ApiResponse:
-    code = code or ("not_found" if status == 404 else "invalid_request")
+    code = code or ("not_found" if status == 404 else "forbidden" if status == 403 else "invalid_request")
     return ApiResponse(status, {"error": {"code": code, "message": message}})
+
+
+async def _maybe_await(value: Any) -> ApiResponse:
+    if inspect.isawaitable(value):
+        value = await value
+    return value
+
+
+def _is_local_control_route(method: str, path_parts: list[str]) -> bool:
+    for route_method, route_path in local_control_route_patterns():
+        if RouteDefinition(route_method, route_path, _health).match(method, path_parts) is not None:
+            return True
+    return False
 
 
 def _is_not_found_value_error(exc: ValueError) -> bool:

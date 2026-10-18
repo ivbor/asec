@@ -126,6 +126,9 @@ def get_requirements(conn: DatabaseConnection, project_id: str) -> sqlite3.Row:
 def check_completeness(conn: DatabaseConnection, project_id: str) -> dict[str, Any]:
     row = get_requirements(conn, project_id)
     missing = [field for field in REQUIREMENT_FIELDS if not _json_list(row[field])]
+    open_questions = _json_list(row["open_questions"])
+    if open_questions:
+        missing.append("open_questions")
     return {
         "complete": not missing,
         "missing": missing,

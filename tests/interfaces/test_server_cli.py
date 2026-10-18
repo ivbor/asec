@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from asec.cli import build_parser
@@ -20,7 +21,6 @@ def test_server_cli_is_registered():
             "--actor",
             "orchestrator",
             "--dispatch-workers",
-            "--async-worker-dispatch",
             "--execute-model",
             "--execute-planning-models",
             "--model-sandbox",
@@ -72,7 +72,9 @@ def test_server_cli_is_registered():
     assert tick_args.func.__name__ == "cmd_server_tick"
     assert tick_args.project_id == "project-1"
     assert tick_args.dispatch_workers is True
-    assert tick_args.async_worker_dispatch is True
+    assert not hasattr(tick_args, "async_worker_dispatch")
+    assert not hasattr(tick_args, "background_async_worker_dispatch")
+    assert not hasattr(tick_args, "sync_worker_dispatch")
     assert tick_args.execute_model is True
     assert tick_args.execute_planning_models is True
     assert tick_args.model_sandbox == "danger-full-access"
@@ -86,9 +88,9 @@ def test_server_cli_is_registered():
     assert run_args.interval == 0.25
     assert run_args.max_ticks == 3
     assert run_args.execute_model is False
-    assert run_args.async_worker_dispatch is False
-    assert run_args.background_async_worker_dispatch is False
-    assert run_args.sync_worker_dispatch is False
+    assert not hasattr(run_args, "async_worker_dispatch")
+    assert not hasattr(run_args, "background_async_worker_dispatch")
+    assert not hasattr(run_args, "sync_worker_dispatch")
     assert run_args.execute_planning_models is True
     assert run_args.model_sandbox == "workspace-write"
     assert run_args.model == "codex-mini-latest"
@@ -130,7 +132,7 @@ def test_server_cli_rejects_permissive_model_sandbox_without_worktree_isolation(
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:
@@ -153,7 +155,7 @@ def test_server_cli_rejects_permissive_model_sandbox_without_execute_model_flag(
     )
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "worktree isolation" in str(exc)
     else:
@@ -193,16 +195,17 @@ def test_server_status_includes_product_validation(conn, config, capsys):
     assert by_id["refactor_large_module"]["satisfied"] is True
 
 
-def test_server_run_rejects_background_async_without_worker_dispatch():
+def test_server_run_rejects_removed_background_async_flag(capsys):
     parser = build_parser()
-    args = parser.parse_args(["server", "run", "--background-async-worker-dispatch"])
 
     try:
-        args.func(args)
-    except SystemExit as exc:
-        assert "requires --dispatch-workers" in str(exc)
+        parser.parse_args(["server", "run", "--background-async-worker-dispatch"])
+    except SystemExit:
+        error_output = capsys.readouterr().err
     else:
         raise AssertionError("expected SystemExit")
+
+    assert "--background-async-worker-dispatch" in error_output
 
 
 def test_server_run_rejects_worker_dispatch_without_project_id():
@@ -210,23 +213,33 @@ def test_server_run_rejects_worker_dispatch_without_project_id():
     args = parser.parse_args(["server", "run", "--dispatch-workers"])
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "requires --project-id" in str(exc)
     else:
         raise AssertionError("expected SystemExit")
 
 
-def test_server_run_rejects_sync_and_async_dispatch_combination():
+def test_server_run_rejects_sync_worker_dispatch_option(capsys):
     parser = build_parser()
-    args = parser.parse_args(["server", "run", "--dispatch-workers", "--async-worker-dispatch", "--sync-worker-dispatch"])
 
     try:
-        args.func(args)
-    except SystemExit as exc:
-        assert "cannot be combined" in str(exc)
+        parser.parse_args(["server", "run", "--dispatch-workers", "--async-worker-dispatch", "--sync-worker-dispatch"])
+    except SystemExit:
+        error_output = capsys.readouterr().err
     else:
         raise AssertionError("expected SystemExit")
+
+    assert "--sync-worker-dispatch" in error_output
+
+    try:
+        parser.parse_args(["server", "run", "--help"])
+    except SystemExit:
+        help_output = capsys.readouterr().out
+    else:
+        raise AssertionError("expected SystemExit")
+
+    assert "--sync-worker-dispatch" not in help_output
 
 
 def test_server_tick_passes_planning_model_factories_when_enabled(monkeypatch):
@@ -255,14 +268,14 @@ def test_server_tick_passes_planning_model_factories_when_enabled(monkeypatch):
         def to_dict(self):
             return {"actions": []}
 
-    def fake_run_main_tick(conn, config, **kwargs):
+    async def fake_run_main_tick(conn, config, **kwargs):
         captured.update(kwargs)
         return FakeResult()
 
     monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
-    monkeypatch.setattr(server_cli, "run_main_tick", fake_run_main_tick)
+    monkeypatch.setattr(server_cli, "run_main_tick_async", fake_run_main_tick)
 
-    args.func(args)
+    asyncio.run(args.func(args))
 
     assert captured["client_factory"] is None
     assert captured["team_lead_client_factory"] is None
@@ -282,7 +295,6 @@ def test_server_tick_passes_async_worker_dispatch_and_tool_loop_policy(monkeypat
             "--project-id",
             "project-1",
             "--dispatch-workers",
-            "--async-worker-dispatch",
             "--allow-direct-edits",
             "--model-sandbox",
             "read-only",
@@ -301,14 +313,14 @@ def test_server_tick_passes_async_worker_dispatch_and_tool_loop_policy(monkeypat
         def to_dict(self):
             return {"actions": []}
 
-    def fake_run_main_tick(conn, config, **kwargs):
+    async def fake_run_main_tick(conn, config, **kwargs):
         captured.update(kwargs)
         return FakeResult()
 
     monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
-    monkeypatch.setattr(server_cli, "run_main_tick", fake_run_main_tick)
+    monkeypatch.setattr(server_cli, "run_main_tick_async", fake_run_main_tick)
 
-    args.func(args)
+    asyncio.run(args.func(args))
 
     assert captured["dispatch_workers"] is True
     assert captured["async_worker_dispatch"] is True
@@ -349,14 +361,10 @@ def test_server_run_uses_background_async_loop_by_default_for_worker_dispatch(mo
         captured.update(kwargs)
         return [FakeResult()]
 
-    def fake_run_main_loop(conn, config, **kwargs):
-        raise AssertionError("sync loop should not run")
-
     monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
     monkeypatch.setattr(server_cli, "run_main_loop_async", fake_run_main_loop_async)
-    monkeypatch.setattr(server_cli, "run_main_loop", fake_run_main_loop)
 
-    args.func(args)
+    asyncio.run(args.func(args))
 
     assert captured["dispatch_workers"] is True
     assert captured["async_worker_dispatch"] is True
@@ -364,7 +372,7 @@ def test_server_run_uses_background_async_loop_by_default_for_worker_dispatch(mo
     assert isinstance(captured["client_factory"](), CodexCliClient)
 
 
-def test_server_run_sync_worker_dispatch_opt_out_uses_sync_loop(monkeypatch):
+def test_server_run_without_worker_dispatch_uses_async_loop(monkeypatch):
     parser = build_parser()
     args = parser.parse_args(
         [
@@ -372,8 +380,6 @@ def test_server_run_sync_worker_dispatch_opt_out_uses_sync_loop(monkeypatch):
             "run",
             "--project-id",
             "project-1",
-            "--dispatch-workers",
-            "--sync-worker-dispatch",
             "--model-sandbox",
             "read-only",
             "--max-ticks",
@@ -393,22 +399,18 @@ def test_server_run_sync_worker_dispatch_opt_out_uses_sync_loop(monkeypatch):
         def to_dict(self):
             return {"actions": []}
 
-    def fake_run_main_loop(conn, config, **kwargs):
+    async def fake_run_main_loop_async(conn, config, **kwargs):
         captured.update(kwargs)
         return [FakeResult()]
 
-    async def fake_run_main_loop_async(conn, config, **kwargs):
-        raise AssertionError("async loop should not run")
-
     monkeypatch.setattr(server_cli, "conn_from_args", lambda _args: ("config", FakeConnection()))
-    monkeypatch.setattr(server_cli, "run_main_loop", fake_run_main_loop)
     monkeypatch.setattr(server_cli, "run_main_loop_async", fake_run_main_loop_async)
 
-    args.func(args)
+    asyncio.run(args.func(args))
 
-    assert captured["dispatch_workers"] is True
+    assert captured["dispatch_workers"] is False
     assert captured["async_worker_dispatch"] is False
-    assert isinstance(captured["client_factory"](), CodexCliClient)
+    assert captured["client_factory"] is None
 
 
 def test_server_async_jobs_filters_by_project_and_status(monkeypatch, capsys):

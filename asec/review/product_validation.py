@@ -107,7 +107,7 @@ def collect_product_scenario_run(
     )
 
 
-def run_product_acceptance_suite(
+async def run_product_acceptance_suite_async(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -115,7 +115,7 @@ def run_product_acceptance_suite(
     client_factory: Any,
     team_lead_client_factory: Any,
 ) -> ProductAcceptanceSuiteResult:
-    from asec.graph.main import run_main_tick
+    from asec.graph.main import run_main_tick_async
 
     options.validate()
     project_id = options.project_id or create_project(
@@ -140,7 +140,7 @@ def run_product_acceptance_suite(
         options.sprint_planner_client_factory,
     )
     tick_results.append(
-        run_main_tick(
+        await run_main_tick_async(
             conn,
             config,
             project_id=project_id,
@@ -157,7 +157,7 @@ def run_product_acceptance_suite(
             if check_completeness(conn, project_id)["complete"] or applied_count == 0:
                 break
             tick_results.append(
-                run_main_tick(
+                await run_main_tick_async(
                     conn,
                     config,
                     project_id=project_id,
@@ -176,7 +176,7 @@ def run_product_acceptance_suite(
     planning_tick_count = 2 if any(factory is not None for factory in planning_factories) or options.pm_answers else 1
     for _ in range(planning_tick_count - 1):
         tick_results.append(
-            run_main_tick(
+            await run_main_tick_async(
                 conn,
                 config,
                 project_id=project_id,
@@ -224,7 +224,7 @@ def run_product_acceptance_suite(
         conn.commit()
         task_ids.append(task_id)
         tick_results.append(
-            run_main_tick(
+            await run_main_tick_async(
                 conn,
                 config,
                 project_id=project_id,
@@ -234,7 +234,7 @@ def run_product_acceptance_suite(
         conn.commit()
         if dispatch_task:
             tick_results.append(
-                run_main_tick(
+                await run_main_tick_async(
                     conn,
                     config,
                     project_id=project_id,
@@ -250,7 +250,7 @@ def run_product_acceptance_suite(
                 )
             )
         else:
-            tick_results.append(run_main_tick(conn, config, project_id=project_id, actor=options.actor))
+            tick_results.append(await run_main_tick_async(conn, config, project_id=project_id, actor=options.actor))
         conn.commit()
         after_snapshot = _repository_snapshot(Path(options.repo_path))
         repository_evidence[scenario.id] = _changed_snapshot_paths(before_snapshot, after_snapshot)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from asec.failure_triage import triage_failure
 from asec.policies import PolicyOutcome, worker_triage_policy_outcome
 
 from .related_work import clean_list
@@ -14,6 +15,7 @@ class WorkerTriageDecision:
     recommended_operator_decision: str | None
     reason: str
     policy_outcome: PolicyOutcome
+    failure_triage: dict[str, Any]
 
     @classmethod
     def create(
@@ -31,6 +33,7 @@ class WorkerTriageDecision:
                 recommended_action=recommended_action,
                 reason=reason,
             ),
+            failure_triage=triage_failure(reason).to_dict(),
         )
 
 
@@ -152,12 +155,14 @@ def decide_worker_triage(
         )
     if result.get("blocker_report") is not None:
         if _is_unclear_requirements_blocker(result):
-            return WorkerTriageDecision.create(
+            return _decision_with_triage(
                 recommended_action="request_pm_clarification",
                 recommended_operator_decision="request_changes",
                 reason="worker-team blocker describes unclear product or requirements context",
+                blocker_report=result.get("blocker_report"),
             )
         return _blocker_triage(
+            result=result,
             related_work_packet=related_work_packet,
             existing_follow_up=existing_follow_up,
             sprint_plan_id=sprint_plan_id,
@@ -212,6 +217,12 @@ def decide_worker_triage(
             recommended_operator_decision="request_changes",
             reason="worker is blocked by supervised tool policy or allowlist configuration",
         )
+    if failure_classification.tool_contract_error and _has_passing_code_validation(result):
+        return WorkerTriageDecision.create(
+            recommended_action="implementation_review",
+            recommended_operator_decision=None,
+            reason="worker corrected supervised tool request issues and provided passing code validation",
+        )
     if failure_classification.tool_contract_error:
         return WorkerTriageDecision.create(
             recommended_action="request_tool_contract_correction",
@@ -245,6 +256,7 @@ def decide_worker_triage(
 
 def _blocker_triage(
     *,
+    result: dict[str, Any],
     related_work_packet: dict[str, Any],
     existing_follow_up: dict[str, Any] | None,
     sprint_plan_id: str | None,
@@ -253,26 +265,74 @@ def _blocker_triage(
     if existing_follow_up is not None or superseding is not None:
         follow_up = existing_follow_up or superseding
         if _follow_up_is_completed(follow_up):
-            return WorkerTriageDecision.create(
+            return _decision_with_triage(
                 recommended_action="recheck_blocker_after_follow_up_completion",
                 recommended_operator_decision="request_changes",
                 reason="linked blocker follow-up is complete; re-check the original blocker before suggesting new work",
+                blocker_report=result.get("blocker_report"),
             )
-        return WorkerTriageDecision.create(
+        return _decision_with_triage(
             recommended_action="blocked_by_existing_follow_up",
             recommended_operator_decision="request_changes",
             reason="related-work relevancy found an unresolved follow-up that blocks retrying this worker result",
+            blocker_report=result.get("blocker_report"),
         )
     if sprint_plan_id is not None:
-        return WorkerTriageDecision.create(
+        return _decision_with_triage(
             recommended_action="create_follow_up_candidate",
             recommended_operator_decision="request_changes",
             reason="structured blocker report includes follow-up evidence and a sprint plan is available",
+            blocker_report=result.get("blocker_report"),
         )
-    return WorkerTriageDecision.create(
+    return _decision_with_triage(
         recommended_action="needs_follow_up_candidate",
         recommended_operator_decision="request_changes",
         reason="structured blocker report needs an engineering-lead follow-up proposal",
+        blocker_report=result.get("blocker_report"),
+    )
+
+
+def _decision_with_triage(
+    *,
+    recommended_action: str,
+    recommended_operator_decision: str | None,
+    reason: str,
+    blocker_report: Any,
+) -> WorkerTriageDecision:
+    decision = WorkerTriageDecision.create(
+        recommended_action=recommended_action,
+        recommended_operator_decision=recommended_operator_decision,
+        reason=reason,
+    )
+    if not isinstance(blocker_report, dict):
+        return decision
+    blocker_type = str(blocker_report.get("blocker_type") or "").strip() or None
+    evidence = {
+        "blocker_report": blocker_report,
+        "blocked_on": blocker_report.get("blocked_on"),
+        "recommended_repair": blocker_report.get("recommended_repair"),
+    }
+    triage = triage_failure(
+        " ".join(
+            str(item)
+            for item in [
+                blocker_type or "",
+                blocker_report.get("blocked_on") or "",
+                blocker_report.get("why_worker_cannot_continue") or "",
+                blocker_report.get("recommended_repair") or "",
+                reason,
+            ]
+            if item
+        ),
+        blocker_type=blocker_type,
+        evidence=evidence,
+    )
+    return WorkerTriageDecision(
+        recommended_action=decision.recommended_action,
+        recommended_operator_decision=decision.recommended_operator_decision,
+        reason=decision.reason,
+        policy_outcome=decision.policy_outcome,
+        failure_triage=triage.to_dict(),
     )
 
 
@@ -306,6 +366,18 @@ def _needs_implementation_review(result: dict[str, Any]) -> bool:
         or _is_verified_no_change_result(result)
         or _has_structured_deliverables(result)
         or _has_path_expansion_requests(result)
+    )
+
+
+def _has_passing_code_validation(result: dict[str, Any]) -> bool:
+    changed_files = result.get("changed_files")
+    tests_run = result.get("tests_run")
+    return (
+        isinstance(changed_files, list)
+        and bool(changed_files)
+        and result.get("test_status") == "passed"
+        and isinstance(tests_run, list)
+        and bool(tests_run)
     )
 
 

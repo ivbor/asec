@@ -40,6 +40,7 @@ def get_main_tick_status(
         pending_code_audit_triggers=count_code_audit_triggers(conn, project_id=project_id, status="pending"),
         queued_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="queued"),
         running_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="running"),
+        completed_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="completed"),
         failed_async_dispatch_jobs=count_async_dispatch_jobs(conn, project_id=project_id, status="failed"),
         product_validation=(
             collect_product_scenario_run(conn, config, project_id=project_id).to_dict() if config is not None else None

@@ -22,7 +22,7 @@ from ...review.post_merge import create_post_merge_validation, get_post_merge_va
 from ...review.product_validation import (
     ProductAcceptanceSuiteOptions,
     collect_product_scenario_run,
-    run_product_acceptance_suite,
+    run_product_acceptance_suite_async,
 )
 from ...review.reconciliation import create_reconciliation_proposal_from_failure_report
 from .arguments import add_metadata_argument
@@ -327,7 +327,7 @@ def cmd_product_validation_collect(args: argparse.Namespace) -> None:
     print(json.dumps(scenario_run.to_dict(), indent=2, sort_keys=True))
 
 
-def cmd_product_validation_run(args: argparse.Namespace) -> None:
+async def cmd_product_validation_run(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     planning_factory = (
         lambda: CodexCliClient(
@@ -345,7 +345,7 @@ def cmd_product_validation_run(args: argparse.Namespace) -> None:
             raise ValueError("--pm-answers-file must contain a JSON object")
         pm_answers = payload
     with conn:
-        result = run_product_acceptance_suite(
+        result = await run_product_acceptance_suite_async(
             conn,
             config,
             options=ProductAcceptanceSuiteOptions(

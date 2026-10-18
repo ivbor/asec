@@ -7,4 +7,7 @@ SUPPORTED_TOOLS = {
     "write_file",
     "edit_file",
     "code_intelligence_query",
+    "frontend_plan",
+    "browser_automation",
+    "visual_analysis",
 }

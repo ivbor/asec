@@ -40,7 +40,7 @@ def classify_local_review_failure(failure: str, result: dict[str, Any]) -> Local
             matched_reason = "analysis_result_without_focused_tests"
         elif "test gap" in text or "tests are missing" in text:
             matched_reason = "analysis_result_reports_test_gap"
-    if matched_reason is None and not has_changed_files:
+    if matched_reason is None:
         schema_or_supervision_marker = any(
             marker in text for marker in ["schema_invalid", "tool_contract_error", "supervisor", "read_file"]
         )
@@ -251,12 +251,14 @@ def _implementation_review(worker_run_id: str, triage: dict[str, Any]) -> Worker
             tests_reviewed=[],
             architecture_alignment="Retry required before implementation evidence can be reviewed",
         )
-    if _can_defer_validation_failures(validation_scope=validation_scope, changed_files=changed_files, failures=failures):
+    if _can_defer_validation_failures(subject=subject, validation_scope=validation_scope, changed_files=changed_files, failures=failures):
+        ownership_note = _validation_ownership_note(subject)
         return WorkerReviewCreate(
             worker_run_id=worker_run_id,
             verdict="approve",
             findings=[
                 "Worker changed files for an intermediate slice; parent-suite failures are deferred to final validation",
+                ownership_note,
                 triage["reason"],
             ],
             tests_reviewed=tests_run or ["parent validation deferred until dependent slices complete"],
@@ -426,10 +428,51 @@ def _is_deferred_parent_validation_failure(failure: str) -> bool:
     )
 
 
-def _can_defer_validation_failures(*, validation_scope: str, changed_files: list[Any], failures: list[str]) -> bool:
+def _can_defer_validation_failures(
+    *,
+    subject: dict[str, Any],
+    validation_scope: str,
+    changed_files: list[Any],
+    failures: list[str],
+) -> bool:
     if validation_scope not in {"slice", "deferred_parent"}:
         return False
-    return bool(changed_files) and bool(failures) and all(_is_deferred_parent_validation_failure(failure) for failure in failures)
+    if not (changed_files and failures and all(_is_deferred_parent_validation_failure(failure) for failure in failures)):
+        return False
+    contract = _subject_validation_contract(subject)
+    if not contract:
+        return True
+    return bool(_string_list(contract.get("parent_acceptance_owned")))
+
+
+def _validation_ownership_note(subject: dict[str, Any]) -> str:
+    contract = _subject_validation_contract(subject)
+    owned = _string_list(contract.get("parent_acceptance_owned")) if contract else []
+    if not owned:
+        return "Deferred parent-suite failures without explicit validation ownership metadata; final validation must re-check ownership."
+    return "Deferred parent-suite failures under validation_contract.parent_acceptance_owned: " + "; ".join(owned)
+
+
+def _subject_validation_contract(subject: dict[str, Any]) -> dict[str, Any]:
+    for metadata_key in ["worker_run_metadata", "task_metadata", "metadata"]:
+        metadata = subject.get(metadata_key)
+        if not isinstance(metadata, dict):
+            continue
+        contract = metadata.get("validation_contract")
+        if isinstance(contract, dict):
+            return contract
+        team_task_metadata = metadata.get("worker_team_task_metadata")
+        if isinstance(team_task_metadata, dict):
+            contract = team_task_metadata.get("validation_contract")
+            if isinstance(contract, dict):
+                return contract
+    return {}
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
 
 
 def _can_accept_deferred_no_change_verification(

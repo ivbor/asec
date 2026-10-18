@@ -14,10 +14,10 @@ Expected shape:
 - `server tick/run --execute-planning-models` is the explicit operator switch for live
   architecture-council, engineering-lead, and sprint-planning model calls.
 - `server run --dispatch-workers` uses the background async worker dispatcher by default.
-  Use `--sync-worker-dispatch` only when the old synchronous loop is needed.
-- `server tick --dispatch-workers --async-worker-dispatch` explicitly selects the async worker
-  dispatcher for a one-shot tick; supervised tool execution remains enabled unless
-  `--allow-direct-edits` is set.
+- `server tick --dispatch-workers` uses immediate async worker dispatch for a one-shot
+  tick; supervised tool execution remains enabled unless `--allow-direct-edits` is set.
+- Direct synchronous dispatch is kept in the debug worker dispatch command and in the
+  lower-level runtime/API compatibility path, not as a public server CLI flag.
 
 Cleanup direction:
 

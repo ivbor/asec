@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import asyncio
 import json
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -13,10 +13,10 @@ from asec.code_intelligence.adapters.base import ExtractedSymbol
 class SymbolProvider(Protocol):
     name: str
 
-    def is_available(self) -> bool:
+    async def is_available(self) -> bool:
         ...
 
-    def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
+    async def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
         ...
 
 
@@ -26,21 +26,15 @@ class CtagsSymbolProvider:
     timeout_seconds: float = 10.0
     name: str = "ctags"
 
-    def is_available(self) -> bool:
+    async def is_available(self) -> bool:
         try:
-            result = subprocess.run(
-                [self.command, "--version"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_seconds,
-            )
-        except (FileNotFoundError, subprocess.SubprocessError):
+            result = await _run_command([self.command, "--version"], timeout=self.timeout_seconds)
+        except (FileNotFoundError, TimeoutError):
             return False
         return result.returncode == 0
 
-    def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
-        result = subprocess.run(
+    async def extract_symbols(self, path: Path, *, repo_root: Path) -> list[ExtractedSymbol]:
+        result = await _run_command(
             [
                 self.command,
                 "--output-format=json",
@@ -50,9 +44,6 @@ class CtagsSymbolProvider:
                 "-",
                 str(path),
             ],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=self.timeout_seconds,
             cwd=repo_root,
         )
@@ -72,6 +63,33 @@ def symbol_provider_from_config(config: Config) -> SymbolProvider | None:
     if not isinstance(timeout_seconds, int | float):
         raise ValueError("ctags setting timeout_seconds must be a number")
     return CtagsSymbolProvider(command=command, timeout_seconds=float(timeout_seconds))
+
+
+@dataclass(frozen=True)
+class _CompletedCommand:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+async def _run_command(command: list[str], *, timeout: float, cwd: Path | None = None) -> _CompletedCommand:
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise
+    return _CompletedCommand(
+        returncode=process.returncode or 0,
+        stdout=stdout.decode("utf-8", errors="replace") if stdout else "",
+        stderr=stderr.decode("utf-8", errors="replace") if stderr else "",
+    )
 
 
 def _parse_json_lines(output: str) -> list[dict[str, Any]]:

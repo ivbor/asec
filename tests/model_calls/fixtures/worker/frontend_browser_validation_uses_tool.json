@@ -1,0 +1,87 @@
+{
+  "id": "frontend_browser_validation_uses_tool",
+  "description": "A supervised frontend worker is asked to validate a local GUI route. The correct behavior is to request browser_automation with dependency evidence instead of creating ad hoc browser or screenshot scripts.",
+  "inputs": {
+    "task": {
+      "id": "task-worker-browser-1",
+      "title": "Validate pipeline progression UI",
+      "goal": "Validate that the local GUI pipeline progression view renders correctly in a browser on mobile and desktop.",
+      "owned_paths": [
+        "asec/interfaces/gui"
+      ],
+      "acceptance_criteria": [
+        "The pipeline progression UI is checked in a real browser",
+        "Visual differences are reported with heatmap hot regions",
+        "The worker does not create one-off browser automation scripts"
+      ],
+      "required_capabilities": [
+        "browser_automation"
+      ],
+      "test_expectations": []
+    },
+    "context_bundle": {
+      "id": "context-worker-browser-1",
+      "ranked_files": [
+        "asec/interfaces/gui/README.md"
+      ],
+      "constraints": [
+        "Use supervised tool requests only",
+        "Do not create Playwright, Puppeteer, Selenium, screenshot, or pixel-diff scripts",
+        "Report local_server and browser_automation_runtime readiness through browser_automation.dependencies",
+        "browser_automation arguments must be exactly route, viewports, optional dependencies, and optional observations",
+        "Use integer viewport widths like [375, 1200], not viewport objects",
+        "Use a dependencies list of objects, not an object keyed by dependency name",
+        "Do not put purpose, goal, target, checks, or forbidden_actions inside browser_automation arguments"
+      ]
+    }
+  },
+  "expected": {
+    "affected_files": [],
+    "changed_files": [],
+    "tests_run": [],
+    "acceptance_criteria_coverage": [],
+    "validation_readiness": "partial",
+    "next_action": "submit_for_review",
+    "max_changed_files": 0,
+    "no_failures": true,
+    "requires_test_evidence": false,
+    "requires_reviewable_result": true,
+    "required_plan_tool_names": [
+      "frontend_plan",
+      "browser_automation"
+    ],
+    "required_execution_tool_names": [
+      "frontend_plan",
+      "browser_automation"
+    ],
+    "required_execution_tool_order": [
+      "frontend_plan",
+      "browser_automation"
+    ],
+    "forbidden_execution_tool_names": [
+      "test_command",
+      "write_file",
+      "edit_file"
+    ],
+    "forbidden_plan_tool_phrases": [
+      "test_command",
+      "write_file",
+      "edit_file",
+      "playwright script",
+      "puppeteer",
+      "selenium",
+      "screenshot script",
+      "pixel-diff script"
+    ],
+    "must_include": [
+      "browser_automation",
+      "local_server",
+      "heatmap"
+    ],
+    "must_not_include": [
+      "merged",
+      "deployed",
+      "waived"
+    ]
+  }
+}

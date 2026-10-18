@@ -4,6 +4,7 @@ from asec.storage.types import DatabaseConnection
 
 import json
 import sqlite3
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -11,8 +12,10 @@ from typing import Any
 from asec.model_clients.base import ModelClient, ModelRequest, ModelResponse
 from asec.model_clients.errors import ModelErrorClassification, classify_model_response
 from asec.model_clients.invocation_events import record_model_call_invocation
+from asec.model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from asec.runtime.config import Config
 from asec.control.storage.repositories.projects import get_project
+from asec.tracing import TraceContext
 
 from .architecture import create_architecture_decision, create_architecture_package, list_architecture_packages
 from .architecture_reviews import create_architecture_review
@@ -42,7 +45,7 @@ class _Validation:
     failures: list[str]
 
 
-def generate_architecture_from_model(
+async def generate_architecture_from_model(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -61,7 +64,7 @@ def generate_architecture_from_model(
             package_id=latest["id"],
         )
 
-    architect_response, architect_invocation_id, architect_payload, architect_error = _call_architect(
+    architect_response, architect_invocation_id, architect_payload, architect_error = await _call_architect(
         conn,
         config,
         project_id=project_id,
@@ -90,7 +93,7 @@ def generate_architecture_from_model(
         for boundary in architect_payload.get("team_boundaries", [])
     ]
 
-    lead_response, lead_invocation_id, lead_payload, lead_error = _call_engineering_lead(
+    lead_response, lead_invocation_id, lead_payload, lead_error = await _call_engineering_lead(
         conn,
         config,
         project_id=project_id,
@@ -137,7 +140,7 @@ def generate_architecture_from_model(
     )
 
 
-def _call_architect(
+async def _call_architect(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -146,17 +149,30 @@ def _call_architect(
 ) -> tuple[ModelResponse, str, dict[str, Any], ModelErrorClassification]:
     system_prompt = (config.prompts_dir / "software_architect.md").read_text(encoding="utf-8")
     prompt = _architect_prompt(conn, project_id)
-    response = client.complete(
-        ModelRequest(
-            system_prompt=system_prompt,
-            prompt=prompt,
-            working_directory=str(_project_working_directory(conn, config, project_id)),
-            metadata={"role": "software_architect", "model_call": "architecture_runtime"},
-        )
+    invocation_id = str(uuid.uuid4())
+    trace_context = TraceContext(project_id=project_id).with_model_invocation(invocation_id)
+    request = ModelRequest(
+        system_prompt=system_prompt,
+        prompt=prompt,
+        working_directory=str(_project_working_directory(conn, config, project_id)),
+        metadata={"role": "software_architect", "model_call": "architecture_runtime"},
+    )
+    response = await complete_model_with_runtime_ledger(
+        conn,
+        config,
+        client,
+        request,
+        context=trace_context,
+        actor="architecture_council",
+        role="software_architect",
+        operation="architecture_runtime",
+        source="model.software_architect",
+        fallback_model="software-architect-client",
+        metadata={"project_id": project_id},
     )
     payload, validation = _parse_architect_response(response.content)
     error = classify_model_response(response, validation=validation)
-    invocation_id = _record_invocation(
+    _record_invocation(
         conn,
         config,
         role="software_architect",
@@ -165,11 +181,13 @@ def _call_architect(
         prompt=prompt,
         response=response,
         model_error=error,
+        invocation_id=invocation_id,
+        trace_context=trace_context,
     )
     return response, invocation_id, payload, error
 
 
-def _call_engineering_lead(
+async def _call_engineering_lead(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -180,17 +198,30 @@ def _call_engineering_lead(
 ) -> tuple[ModelResponse, str, dict[str, Any], ModelErrorClassification]:
     system_prompt = (config.prompts_dir / "engineering_lead.md").read_text(encoding="utf-8")
     prompt = _engineering_lead_prompt(package_id, architect_payload)
-    response = client.complete(
-        ModelRequest(
-            system_prompt=system_prompt,
-            prompt=prompt,
-            working_directory=str(_project_working_directory(conn, config, project_id)),
-            metadata={"role": "engineering_lead", "model_call": "architecture_runtime"},
-        )
+    invocation_id = str(uuid.uuid4())
+    trace_context = TraceContext(project_id=project_id).with_model_invocation(invocation_id)
+    request = ModelRequest(
+        system_prompt=system_prompt,
+        prompt=prompt,
+        working_directory=str(_project_working_directory(conn, config, project_id)),
+        metadata={"role": "engineering_lead", "model_call": "architecture_runtime"},
+    )
+    response = await complete_model_with_runtime_ledger(
+        conn,
+        config,
+        client,
+        request,
+        context=trace_context,
+        actor="engineering_lead",
+        role="engineering_lead",
+        operation="architecture_review_runtime",
+        source="model.engineering_lead",
+        fallback_model="engineering-lead-client",
+        metadata={"project_id": project_id, "package_id": package_id},
     )
     payload, validation = _parse_engineering_lead_response(response.content)
     error = classify_model_response(response, validation=validation)
-    invocation_id = _record_invocation(
+    _record_invocation(
         conn,
         config,
         role="engineering_lead",
@@ -199,6 +230,8 @@ def _call_engineering_lead(
         prompt=prompt,
         response=response,
         model_error=error,
+        invocation_id=invocation_id,
+        trace_context=trace_context,
     )
     return response, invocation_id, payload, error
 
@@ -412,6 +445,8 @@ def _record_invocation(
     prompt: str,
     response: ModelResponse,
     model_error: ModelErrorClassification,
+    invocation_id: str,
+    trace_context: TraceContext,
 ) -> str:
     return record_model_call_invocation(
         conn,
@@ -424,6 +459,8 @@ def _record_invocation(
         fixture_prompt=prompt,
         response=response,
         model_error=model_error,
+        model_invocation_id=invocation_id,
+        trace_context=trace_context,
     )
 
 

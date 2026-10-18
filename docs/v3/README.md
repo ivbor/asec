@@ -1,8 +1,15 @@
 # V3 Production Roadmap
 
-V3 starts after the local GUI and control plane are usable. Its purpose is to
-make ASEC suitable for remote operation by multiple users against production
-repositories and client data.
+V3 starts after the local GUI and control plane are usable and after the
+project intentionally targets a paid hosted or multi-user product. Its purpose
+is to make ASEC suitable for remote operation by multiple users against
+production repositories and client data.
+
+Until that paid-product decision is made, authentication, RBAC, organizations,
+tenant isolation, quotas, throttling, production deployment, and internet-facing
+API/MCP/A2A/GUI exposure are postponed. They are tracked here so they are not
+accidentally mixed into the local single-user core. See
+`docs/core-completion-plan.md` for the local core finish line.
 
 ## Documents
 

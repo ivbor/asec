@@ -61,7 +61,7 @@ def sprint_task_candidate_create(
         "acceptance_criteria": ["candidate can be persisted and listed"],
         "test_expectations": ["pytest tests/test_sprint_tasks.py"],
         "team_boundary_id": team_boundary_id,
-        "dependencies": ["sprint plan exists"],
+        "dependencies": [],
         "required_capabilities": ["sqlite"],
         "risk_notes": ["plan task id list can drift"],
     }
@@ -100,7 +100,7 @@ def test_sprint_task_candidate_can_be_created_and_listed(conn, config):
     assert row["team_boundary_id"] == boundary_id
     assert row["status"] == "draft"
     assert json.loads(row["owned_paths"]) == ["asec/sprint_tasks.py"]
-    assert json.loads(row["dependencies"]) == ["sprint plan exists"]
+    assert json.loads(row["dependencies"]) == []
     assert json.loads(row["required_capabilities"]) == ["sqlite"]
     assert json.loads(row["acceptance_criteria"]) == ["candidate can be persisted and listed"]
     assert json.loads(row["test_expectations"]) == ["pytest tests/test_sprint_tasks.py"]
@@ -157,6 +157,33 @@ def test_sprint_task_candidate_rejects_missing_team_boundary(conn, config):
             conn,
             config,
             sprint_task_candidate_create(plan_id, project_id, team_boundary_id="missing"),
+        )
+
+
+def test_sprint_task_candidate_rejects_vague_parent_acceptance(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+
+    with pytest.raises(ValueError, match="parent contract is incomplete"):
+        create_sprint_task_candidate(
+            conn,
+            config,
+            sprint_task_candidate_create(plan_id, project_id, acceptance_criteria=["done"]),
+        )
+
+
+def test_sprint_task_candidate_rejects_validation_unrelated_to_acceptance(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+
+    with pytest.raises(ValueError, match="test_expectations must either be executable commands"):
+        create_sprint_task_candidate(
+            conn,
+            config,
+            sprint_task_candidate_create(
+                plan_id,
+                project_id,
+                acceptance_criteria=["candidate can be persisted and listed"],
+                test_expectations=["manual review confirms unrelated billing screens"],
+            ),
         )
 
 
@@ -240,6 +267,23 @@ def test_sprint_task_promotion_resolves_candidate_title_dependencies(conn, confi
     assert json.loads(get_task(conn, second_task_id)["dependencies"]) == [first_task_id]
 
 
+def test_sprint_task_promotion_rejects_unresolved_parent_dependency(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+    create_sprint_task_candidate(
+        conn,
+        config,
+        sprint_task_candidate_create(
+            plan_id,
+            project_id,
+            dependencies=["Prepare missing API"],
+        ),
+    )
+    approve_plan_for_promotion(conn, config, project_id, plan_id)
+
+    with pytest.raises(ValueError, match="dependency must reference"):
+        promote_sprint_task_candidates(conn, config, plan_id, actor="planner")
+
+
 def test_sprint_task_promotion_rejects_placeholder_owned_paths(conn, config):
     project_id, _, plan_id = make_sprint_plan(conn, config)
     create_sprint_task_candidate(
@@ -261,7 +305,6 @@ def test_sprint_task_promotion_rejects_placeholder_owned_paths(conn, config):
 @pytest.mark.parametrize(
     ("owned_path", "message"),
     [
-        ("", "owned path must be a non-empty string"),
         ("/tmp/outside.py", "owned path must be repo-relative"),
         ("../outside.py", "path is outside project root"),
         (".", "owned path must not target the whole repo"),
@@ -283,6 +326,22 @@ def test_sprint_task_promotion_rejects_invalid_owned_path_scope(conn, config, ow
 
     with pytest.raises(ValueError, match=message):
         promote_sprint_task_candidates(conn, config, plan_id, actor="planner")
+
+
+def test_sprint_task_candidate_rejects_empty_owned_path_at_parent_contract_gate(conn, config):
+    project_id, _, plan_id = make_sprint_plan(conn, config)
+
+    with pytest.raises(ValueError, match="owned_paths must identify"):
+        create_sprint_task_candidate(
+            conn,
+            config,
+            sprint_task_candidate_create(
+                plan_id,
+                project_id,
+                owned_paths=[""],
+                dependencies=[],
+            ),
+        )
 
 
 def test_sprint_task_candidate_promotion_requires_approved_plan(conn, config):

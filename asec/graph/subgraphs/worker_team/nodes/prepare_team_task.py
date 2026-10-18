@@ -11,8 +11,8 @@ from asec.worker.dispatch_team_tasks import prepare_worker_team_slice
 from .common import state_actor, state_client, state_config, state_plan, state_task_id
 
 
-def prepare_team_task_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
-    worker_team_id, team_task = prepare_worker_team_slice(
+async def prepare_team_task_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
+    worker_team_id, team_task = await prepare_worker_team_slice(
         conn,
         state_config(state),
         task_id=state_task_id(state),

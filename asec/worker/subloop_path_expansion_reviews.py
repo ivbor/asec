@@ -13,7 +13,7 @@ from asec.worker.path_expansions import review_path_expansion_request
 from asec.worker.storage.repositories.path_expansions import list_pending_path_expansion_ids_for_worker_run
 
 
-def review_pending_path_expansions(
+async def review_pending_path_expansions(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -25,7 +25,7 @@ def review_pending_path_expansions(
     if not rows:
         return None
     reviewed = [
-        review_path_expansion_request(conn, config, row["id"], actor=actor, team_lead_client=team_lead_client)
+        await review_path_expansion_request(conn, config, row["id"], actor=actor, team_lead_client=team_lead_client)
         for row in rows
     ]
     operator_required = [request for request in reviewed if request["status"] == "operator_required"]

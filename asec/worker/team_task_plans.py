@@ -19,6 +19,7 @@ def worker_team_task_plan(
     team_memory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     metadata = team_task.get("metadata", {})
+    prompt_metadata = _prompt_metadata(metadata)
     estimated_writes = metadata.get("estimated_writes")
     raw_task_intent = metadata.get("task_intent")
     if not isinstance(raw_task_intent, dict):
@@ -33,6 +34,8 @@ def worker_team_task_plan(
         )
     task_intent = classify_task_intent_metadata(raw_task_intent)
     verification_only = bool(metadata.get("verification_only"))
+    validation_scope = str(metadata.get("validation_scope") or "slice")
+    validation_contract = metadata.get("validation_contract") if isinstance(metadata.get("validation_contract"), dict) else {}
     implementation_pressure = bool(metadata.get("implementation_pressure")) or task_intent.requires_implementation
     discovery_only = task_intent.discovery_only
     max_read_file_requests = metadata.get("max_read_file_requests")
@@ -52,7 +55,7 @@ def worker_team_task_plan(
             "owned_paths": team_task["owned_paths"],
             "acceptance_criteria": team_task["acceptance_criteria"],
             "test_expectations": team_task["test_expectations"],
-            "metadata": metadata,
+            "metadata": prompt_metadata,
         },
         "worker_effort_budget": {
             "estimated_reads": metadata.get("estimated_reads"),
@@ -62,13 +65,23 @@ def worker_team_task_plan(
             "max_read_file_requests": max_read_file_requests,
             "split_reason": metadata.get("split_reason"),
             "parallel_group": metadata.get("parallel_group"),
+            "validation_contract": validation_contract,
             "rules": [
                 "Treat estimated_reads as the maximum distinct source files/modules this slice should inspect.",
                 "Treat estimated_writes as the maximum distinct files this slice should modify.",
+                "Use validation_contract.primary_validation as the primary feedback loop for this slice.",
+                "Treat validation_contract.parent_validation as final integration or diagnostic evidence, not proof that this slice owns every parent failure.",
+                "When parent validation reports failures outside validation_contract.parent_acceptance_owned, preserve the exact failure evidence and report a blocker for re-ownership instead of broadening this slice.",
                 "Read-only analysis/report slices may use max_read_file_requests focused raw reads without expanding edit scope.",
                 "If the slice cannot be completed within this budget, stop with a blocker requesting a narrower split.",
                 "For verification-only slices, inspect and verify the prior changed files; do not repeat the implementation.",
+                (
+                    "For deferred-parent slices, prefer focused validation for this slice. If a broad parent suite "
+                    "fails on behavior outside this slice and there is no slice-local edit to make, report the "
+                    "out-of-scope parent failure with inspected evidence instead of rerunning the same parent suite."
+                ),
             ],
+            "validation_scope": validation_scope,
         },
         "team_lead_instruction": (
             "Execute only this internal team task. Do not attempt the whole parent task unless this slice "
@@ -98,3 +111,29 @@ def worker_team_task_plan(
             ],
         },
     }
+
+
+def _prompt_metadata(metadata: Any) -> dict[str, Any]:
+    if not isinstance(metadata, dict):
+        return {}
+    result = dict(metadata)
+    if isinstance(result.get("repair_failure"), str):
+        result["repair_failure"] = _truncate_text(result["repair_failure"], 400)
+    retry_policy = result.get("retry_policy")
+    if isinstance(retry_policy, dict):
+        result["retry_policy"] = {
+            key: retry_policy[key]
+            for key in ("blocker_type", "mode", "reason")
+            if key in retry_policy
+        }
+    prior_changed_files = result.get("prior_changed_files")
+    if isinstance(prior_changed_files, list):
+        result["prior_changed_files"] = [str(path) for path in prior_changed_files[:8]]
+    return result
+
+
+def _truncate_text(value: str, limit: int) -> str:
+    text = " ".join(value.split())
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit - 3].rstrip()}..."

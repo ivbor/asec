@@ -15,12 +15,12 @@ from asec.tracing import TraceContext
 from ..common import planning_node_result
 
 
-def software_architect_proposal_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
+async def software_architect_proposal_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     architect_client = _client_from_state(state, "architecture_client_factory")
     if architect_client is None:
         return planning_node_result("software_architect_proposal")
     lead_client = _client_from_state(state, "engineering_lead_client_factory") or architect_client
-    result = generate_architecture_from_model(
+    result = await generate_architecture_from_model(
         conn,
         _config_from_state(state),
         project_id=_project_id_from_state(state),

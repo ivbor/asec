@@ -11,8 +11,8 @@ from asec.tracing import TraceContext
 from .common import append_actions, node_result, state_actor, state_config, state_project_id
 
 
-def review_worker_results_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
-    actions = review_submitted_worker_results(
+async def review_worker_results_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
+    actions = await review_submitted_worker_results(
         conn,
         state_config(state),
         project_id=state_project_id(state),

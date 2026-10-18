@@ -21,7 +21,7 @@ from .worker_reviews import worker_review_for_run
 from .workers import create_worker_review
 
 
-def review_worker_subloop_attempt(
+async def review_worker_subloop_attempt(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -63,7 +63,7 @@ def review_worker_subloop_attempt(
                 actor=actor,
             )
         return existing_review["review_id"]
-    path_expansion_review = review_pending_path_expansions(
+    path_expansion_review = await review_pending_path_expansions(
         conn,
         config,
         worker_run_id=attempt["worker_run_id"],

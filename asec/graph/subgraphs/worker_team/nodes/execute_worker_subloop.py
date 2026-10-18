@@ -11,13 +11,13 @@ from asec.worker.direct_validation import (
     run_direct_parent_validation_subloop,
 )
 from asec.worker.team_evidence import worker_team_memory_packet
-from asec.worker.worker_subloops import run_worker_subloop_until_terminal
+from asec.worker.worker_subloops import run_worker_subloop_until_terminal_async
 from asec.worker.worker_teams import worker_team_task_plan
 
 from .common import state_actor, state_bool, state_client, state_config, state_int, state_plan, state_task_id
 
 
-def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
+async def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext, state: GraphState) -> NodeResult:
     team_task = state.get("worker_team_task")
     if not isinstance(team_task, dict):
         raise ValueError("execute worker subloop node requires prepared worker team task")
@@ -34,7 +34,7 @@ def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext,
         ),
     )
     if can_execute_direct_parent_validation(team_task):
-        result = run_direct_parent_validation_subloop(
+        result = await run_direct_parent_validation_subloop(
             conn,
             config,
             task_id=state_task_id(state),
@@ -46,7 +46,7 @@ def execute_worker_subloop_node(conn: DatabaseConnection, context: TraceContext,
             review_actor="team_lead",
         )
     else:
-        result = run_worker_subloop_until_terminal(
+        result = await run_worker_subloop_until_terminal_async(
             conn,
             config,
             task_id=state_task_id(state),

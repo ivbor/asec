@@ -1,4 +1,5 @@
 import json
+import asyncio
 
 from asec.cli import build_parser
 from asec.control.projects import list_projects
@@ -56,7 +57,7 @@ def test_execute_cli_creates_project_task_and_runs_graph_prepare_only(conn, conf
         ]
     )
 
-    args.func(args)
+    asyncio.run(args.func(args))
 
     output = json.loads(capsys.readouterr().out)
     assert output["task_status"] == "ready"

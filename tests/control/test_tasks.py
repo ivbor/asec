@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from asec.control.capabilities import upsert_capability
@@ -12,8 +14,12 @@ from asec.control.projects import create_project
 from asec.review.reviews import create_review
 from asec.control.states import transition_task, validate_worker_dispatch_readiness
 from asec.control.tasks import create_task, get_task
-from asec.tools.executor import create_tool_request, run_tool_request
+from asec.tools.executor import create_tool_request, run_tool_request as run_tool_request_call
 from asec.tools.models import ToolRequestCreate
+
+
+def run_tool_request(*args, **kwargs):
+    return asyncio.run(run_tool_request_call(*args, **kwargs))
 
 
 def make_project(conn, config):

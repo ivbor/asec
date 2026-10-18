@@ -10,6 +10,7 @@ EXPECTED_FIXTURES = {
     "config_merge_upgrade": ("benchmark_intermediate_70k", 45000, 70000, 100000),
     "workflow_rules_engine": ("benchmark_intermediate_120k", 90000, 120000, 160000),
     "audit_log_upgrade": ("benchmark_intermediate_140k", 90000, 140000, 220000),
+    "marketplace_ops_scaleout": ("benchmark_expensive_180k", 120000, 180000, 280000),
     "plugin_registry_service": ("benchmark_large_500k", 350000, 500000, 650000),
     "enterprise_billing_stress": ("benchmark_stress_600k", 450000, 600000, 750000),
 }
@@ -53,8 +54,16 @@ def test_benchmark_task_token_ladder_covers_intermediate_and_stress_ranges():
     assert any(band["min"] <= 70000 <= band["max"] for band in bands)
     assert any(band["min"] <= 120000 <= band["max"] for band in bands)
     assert any(band["min"] <= 140000 <= band["max"] for band in bands)
+    assert any(band["min"] <= 180000 <= band["max"] for band in bands)
     assert any(band["min"] <= 500000 <= band["max"] for band in bands)
     assert any(band["min"] <= 600000 <= band["max"] for band in bands)
+
+
+def test_expensive_scaleout_fixture_is_opt_in_until_calibrated():
+    task = json.loads((FIXTURE_ROOT / "marketplace_ops_scaleout" / "task.json").read_text(encoding="utf-8"))
+
+    assert task["benchmark"]["run_by_default"] is False
+    assert task["benchmark"]["calibration_status"] == "uncalibrated"
 
 
 def test_expensive_stress_fixture_is_not_run_by_default():
@@ -69,4 +78,5 @@ def test_supervised_edit_contract_fixture_requires_changed_file_evidence():
 
     assert "supervised edit" in task["task"]
     assert "changed_files records widget_status/core.py" in task["acceptance_criteria"]
+    assert task["benchmark"]["run_by_default"] is False
     assert task["benchmark"]["calibration_status"] == "contract_fixture"

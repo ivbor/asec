@@ -9,6 +9,7 @@ The tools domain owns supervised tool requests, permission classification, lock 
 - `tool_runner.py`: run admitted requests with gates, locks, logging, traces, and result persistence.
 - `execution.py`: dispatch built-in tool behavior.
 - `adapters/`: one file per concrete built-in tool.
+- `dependency_graph.py`: declares required tool dependencies, optional providers, and dependency resolution results.
 - `permissions.py`, `schemas.py`, `registry.py`, and `locks.py`: request classification and coordination.
 - `storage/repositories/`: persistence entrypoints for this domain.
 
@@ -25,6 +26,12 @@ The tools domain owns supervised tool requests, permission classification, lock 
 `registry.py`
 
 - Lists supported tool names and their execution metadata.
+
+`dependency_graph.py`
+
+- Models tool prerequisites as inspectable nodes and edges.
+- Resolves reported dependency state into blocked or satisfied execution readiness.
+- Supports provider relationships such as `container_runtime` or `local_process_server` satisfying `local_server`.
 
 `permissions.py`
 
@@ -64,6 +71,8 @@ The tools domain owns supervised tool requests, permission classification, lock 
 - Contains one file per built-in tool: `dry_run.py`, `read_file.py`, `list_files.py`, `write_file.py`, `edit_file.py`, `git_status.py`, `test_command.py`, and `code_intelligence_query.py`.
 - Keeps concrete filesystem, subprocess, and code-intelligence query behavior out of the lifecycle coordinator.
 - Provides `command_runner.py` for subprocess-backed tool adapters.
+- Provides `browser_automation.py` for approval-gated GUI validation using dependency-graph readiness, screenshot/diff/heatmap artifact contracts, and per-viewport scoring.
+- Provides `visual_analysis.py` for read-only interpretation of supplied visual evidence into repair-oriented findings.
 - Keeps navigation outputs bounded; for example `list_files.py` skips runtime/vendor/cache directories and truncates large listings.
 
 `results.py`
@@ -114,3 +123,12 @@ Must not contain:
 ## Refactor Direction
 
 Keep tool contracts and execution adapters modular so future interfaces can use the same supervised tool lifecycle without going through CLI-specific code. New tool-domain SQL should be added to `tools/storage/sql/`, not to global storage.
+
+Frontend tool integration is checked through concrete worker fixtures rather
+than generic availability alone. The current picture-to-frontend fixture,
+`frontend_from_reference_image_tool_chain`, is a tool-choice harness: it
+requires `frontend_plan` followed by `visual_analysis` before edits or browser
+validation. A real frontend implementation or repair task with actual visual
+assets and task-specific acceptance criteria still needs to be added. Separate
+canaries cover browser validation through `browser_automation` and
+supplied-evidence analysis through `visual_analysis`.

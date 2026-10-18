@@ -26,7 +26,7 @@ class MainTickOptions:
     max_tool_rounds: int = 3
     enforce_tool_loop: bool = True
     isolate_worktrees: bool = True
-    async_worker_dispatch: bool = False
+    async_worker_dispatch: bool = True
     background_async_worker_dispatch: bool = False
     execute_metadata: dict[str, object] | None = None
 

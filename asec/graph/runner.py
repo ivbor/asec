@@ -3,14 +3,15 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import sqlite3
+import inspect
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from asec.tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
 GraphState = dict[str, Any]
-NodeCallable = Callable[[DatabaseConnection, TraceContext, GraphState], "NodeResult"]
+NodeCallable = Callable[[DatabaseConnection, TraceContext, GraphState], "NodeResult | Awaitable[NodeResult]"]
 EdgeCondition = Callable[["NodeResult", GraphState], bool]
 
 
@@ -80,7 +81,7 @@ class GraphRunResult:
     state: GraphState
 
 
-def run_graph(
+async def run_graph(
     conn: DatabaseConnection,
     graph: GraphDefinition,
     *,
@@ -128,7 +129,10 @@ def run_graph(
                 context=node_context,
                 status="started",
             )
-            final_result = graph.nodes[current_node](conn, node_context, run_state).validate()
+            maybe_result = graph.nodes[current_node](conn, node_context, run_state)
+            if inspect.isawaitable(maybe_result):
+                maybe_result = await maybe_result
+            final_result = maybe_result.validate()
             run_state[current_node] = final_result.output
             _record(
                 conn,
@@ -274,7 +278,7 @@ def _record(
     status: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> str:
-    return record_trace_event(
+    event_id = record_trace_event(
         conn,
         TraceEventCreate(
             event_type=event_type,
@@ -288,6 +292,16 @@ def _record(
             metadata=metadata or {},
         ),
     )
+    _commit_trace_event(conn)
+    return event_id
+
+
+def _commit_trace_event(conn: DatabaseConnection) -> None:
+    try:
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        raise
 
 
 def _node_source(graph_name: str, node_name: str) -> str:

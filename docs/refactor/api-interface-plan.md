@@ -10,7 +10,9 @@ The project direction remains interface-neutral:
 - CLI is the current operational/debug interface.
 - API is the interaction plane for local control, automation, and the V2 GUI.
 - GUI work is planned after the runtime workflow can be observed and controlled cleanly.
-- Remote multi-user operation, authentication, and production deployment belong to V3.
+- Remote multi-user operation, authentication, RBAC, throttling, quotas, and
+  production deployment belong to V3 and are tracked in
+  `docs/v3/internet-accessibility-backlog.md`.
 
 Any existing API skeleton should be treated as an adapter over application services, not
 as the owning architecture. It must not duplicate CLI handlers, graph decisions, storage
@@ -29,7 +31,9 @@ logic, or policy decisions.
 ## Non-Goals Before V2.7
 
 - Do not implement remote or production API behavior.
-- Do not add production authentication or authorization yet; that belongs to V3.
+- Do not add production authentication, authorization, RBAC, throttling, or
+  quota behavior yet; that belongs to the V3 multi-user/internet-accessibility
+  backlog.
 - Do not add web framework dependencies yet.
 - Do not use the API as the primary execution path.
 - Do not move policy decisions into request handlers.

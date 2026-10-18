@@ -12,7 +12,7 @@ from ...storage.db import transaction
 from ...model_clients.codex_cli import CodexCliClient
 from ...control_plane.reviews import apply_worker_run_decision
 from ...worker.models import WorkerResultCreate, WorkerRunCreate
-from ...worker.worker_execution import execute_worker_task
+from ...worker.worker_execution import execute_worker_task_async
 from ...worker.workers import (
     create_follow_up_task_candidate_from_worker_blocker,
     create_worker_run,
@@ -97,7 +97,7 @@ def cmd_worker_run_create(args: argparse.Namespace) -> None:
     print(run_id)
 
 
-def cmd_worker_run_execute(args: argparse.Namespace) -> None:
+async def cmd_worker_run_execute(args: argparse.Namespace) -> None:
     validate_model_sandbox_with_isolation(
         execute_model=True,
         enforce_tool_loop=not args.allow_direct_edits,
@@ -107,7 +107,7 @@ def cmd_worker_run_execute(args: argparse.Namespace) -> None:
     )
     config, conn = conn_from_args(args)
     with conn:
-        result = execute_worker_task(
+        result = await execute_worker_task_async(
             conn,
             config,
             task_id=args.task_id,

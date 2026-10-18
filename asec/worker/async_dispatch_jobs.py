@@ -15,8 +15,7 @@ from typing import Any
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
 from asec.runtime.config import Config
-from asec.storage.db import connect
-from asec.storage.db import transaction
+from asec.storage.db import connect, transaction
 
 from .storage.repositories import worker_dispatcher as dispatcher_repo
 from .worker_dispatcher import ClientFactory
@@ -29,6 +28,8 @@ class AsyncDispatchJobCreate:
     dispatch_options: dict[str, Any] = field(default_factory=dict)
     requested_by: str = "orchestrator"
     metadata: dict[str, Any] = field(default_factory=dict)
+    a2a_task_id: str | None = None
+    a2a_lease_seconds: int = 3600
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,17 @@ def create_async_dispatch_job(
 ) -> str:
     job_id = str(uuid.uuid4())
     with transaction(conn):
+        metadata = dict(create.metadata)
+        if create.a2a_task_id is not None:
+            lease = _claim_a2a_task_for_async_job(
+                conn,
+                config,
+                task_id=create.a2a_task_id,
+                job_id=job_id,
+                actor=actor,
+                lease_seconds=create.a2a_lease_seconds,
+            )
+            metadata["a2a"] = _a2a_job_metadata(create.a2a_task_id, job_id, lease)
         dispatcher_repo.insert_async_dispatch_job(
             conn,
             job_id=job_id,
@@ -72,7 +84,7 @@ def create_async_dispatch_job(
             dispatch_options_json=json.dumps(create.dispatch_options, sort_keys=True),
             requested_by=create.requested_by,
             created_at=now(),
-            metadata_json=json.dumps(create.metadata, sort_keys=True),
+            metadata_json=json.dumps(metadata, sort_keys=True),
         )
         record_event(
             conn,
@@ -85,6 +97,7 @@ def create_async_dispatch_job(
                 "project_id": create.project_id,
                 "sprint_plan_id": create.sprint_plan_id,
                 "requested_by": create.requested_by,
+                "a2a_task_id": create.a2a_task_id,
             },
         )
     return job_id
@@ -140,6 +153,7 @@ async def execute_async_dispatch_job(
         actor=actor,
         metadata={"task_result_count": len(dispatch_result.task_results)},
     )
+    complete_a2a_task_for_async_dispatch_job(conn, config, job_id, actor=actor)
     return AsyncDispatchJobExecutionResult(job_id=job_id, status="completed", dispatch_result=dispatch_result)
 
 
@@ -386,11 +400,12 @@ def mark_async_dispatch_job_started(
     actor: str = "orchestrator",
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    persisted_metadata = _transition_metadata(conn, job_id, metadata)
     dispatcher_repo.mark_async_dispatch_job_started(
         conn,
         job_id=job_id,
         started_at=now(),
-        metadata_json=json.dumps(metadata or {}, sort_keys=True),
+        metadata_json=json.dumps(persisted_metadata, sort_keys=True),
     )
     record_event(
         conn,
@@ -399,8 +414,9 @@ def mark_async_dispatch_job_started(
         event_type="async_dispatch_job.started",
         target_type="async_dispatch_job",
         target_id=job_id,
-        metadata=metadata or {},
+        metadata=persisted_metadata,
     )
+    _commit_best_effort(conn)
 
 
 def mark_async_dispatch_job_completed(
@@ -412,12 +428,13 @@ def mark_async_dispatch_job_completed(
     actor: str = "orchestrator",
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    persisted_metadata = _transition_metadata(conn, job_id, metadata)
     dispatcher_repo.mark_async_dispatch_job_completed(
         conn,
         job_id=job_id,
         sprint_worker_run_id=sprint_worker_run_id,
         completed_at=now(),
-        metadata_json=json.dumps(metadata or {}, sort_keys=True),
+        metadata_json=json.dumps(persisted_metadata, sort_keys=True),
     )
     record_event(
         conn,
@@ -426,8 +443,9 @@ def mark_async_dispatch_job_completed(
         event_type="async_dispatch_job.completed",
         target_type="async_dispatch_job",
         target_id=job_id,
-        metadata={"sprint_worker_run_id": sprint_worker_run_id, **(metadata or {})},
+        metadata={"sprint_worker_run_id": sprint_worker_run_id, **persisted_metadata},
     )
+    _commit_best_effort(conn)
 
 
 def mark_async_dispatch_job_failed(
@@ -439,12 +457,13 @@ def mark_async_dispatch_job_failed(
     actor: str = "orchestrator",
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    persisted_metadata = _transition_metadata(conn, job_id, metadata)
     dispatcher_repo.mark_async_dispatch_job_failed(
         conn,
         job_id=job_id,
         error=error,
         completed_at=now(),
-        metadata_json=json.dumps(metadata or {}, sort_keys=True),
+        metadata_json=json.dumps(persisted_metadata, sort_keys=True),
     )
     record_event(
         conn,
@@ -453,8 +472,50 @@ def mark_async_dispatch_job_failed(
         event_type="async_dispatch_job.failed",
         target_type="async_dispatch_job",
         target_id=job_id,
-        metadata={"error": error, **(metadata or {})},
+        metadata={"error": error, **persisted_metadata},
     )
+    _commit_best_effort(conn)
+
+
+def _commit_best_effort(conn: DatabaseConnection) -> None:
+    try:
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        raise
+
+
+def complete_a2a_task_for_async_dispatch_job(
+    conn: DatabaseConnection,
+    config: Config,
+    job_id: str,
+    *,
+    actor: str = "orchestrator",
+    message_text: str | None = None,
+) -> dict[str, Any] | None:
+    job = get_async_dispatch_job(conn, job_id)
+    a2a = job["metadata"].get("a2a")
+    if not isinstance(a2a, dict):
+        return None
+    task_id = a2a.get("task_id")
+    lease_token = a2a.get("lease_token")
+    if not isinstance(task_id, str) or not isinstance(lease_token, str):
+        raise ValueError(f"async dispatch job has incomplete A2A ownership metadata: {job_id}")
+    task = _a2a_service(conn, config, actor=actor).complete_claimed_task(
+        task_id,
+        lease_token=lease_token,
+        message_text=message_text or f"Async dispatch job {job_id} completed.",
+    )
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="async_dispatch_job.a2a_task_completed",
+        target_type="async_dispatch_job",
+        target_id=job_id,
+        metadata={"a2a_task_id": task_id},
+    )
+    return task
 
 
 def _job_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -462,3 +523,47 @@ def _job_dict(row: sqlite3.Row) -> dict[str, Any]:
     data["dispatch_options"] = json.loads(data["dispatch_options"])
     data["metadata"] = json.loads(data["metadata"])
     return data
+
+
+def _claim_a2a_task_for_async_job(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    task_id: str,
+    job_id: str,
+    actor: str,
+    lease_seconds: int,
+) -> dict[str, Any]:
+    return _a2a_service(conn, config, actor=actor).claim_task(
+        task_id,
+        owner=f"async_dispatch_job:{job_id}",
+        lease_seconds=lease_seconds,
+    )
+
+
+def _a2a_service(conn: DatabaseConnection, config: Config, *, actor: str):
+    from asec.application import AsecApplication, runtime_ports_from_context
+    from asec.application.a2a import A2aTaskService
+    from asec.runtime.app import AppContext
+
+    app_context = AppContext(config)
+    return A2aTaskService(AsecApplication(runtime_ports_from_context(app_context, conn, actor=actor)))
+
+
+def _a2a_job_metadata(task_id: str, job_id: str, claim: dict[str, Any]) -> dict[str, Any]:
+    lease = claim.get("lease") if isinstance(claim.get("lease"), dict) else {}
+    return {
+        "task_id": task_id,
+        "lease_owner": f"async_dispatch_job:{job_id}",
+        "lease_token": lease.get("token"),
+        "lease_acquired_at": lease.get("acquiredAt"),
+        "lease_expires_at": lease.get("expiresAt"),
+    }
+
+
+def _transition_metadata(conn: DatabaseConnection, job_id: str, metadata: dict[str, Any] | None) -> dict[str, Any]:
+    incoming = dict(metadata or {})
+    current = get_async_dispatch_job(conn, job_id)["metadata"]
+    if isinstance(current.get("a2a"), dict):
+        return {**current, **incoming, "a2a": current["a2a"]}
+    return incoming

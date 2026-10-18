@@ -15,7 +15,7 @@ from asec.tracing import TraceContext
 from ..common import planning_node_result
 
 
-def engineering_lead_generates_candidate_tasks_node(
+async def engineering_lead_generates_candidate_tasks_node(
     conn: DatabaseConnection,
     _context: TraceContext,
     state: GraphState,
@@ -23,7 +23,7 @@ def engineering_lead_generates_candidate_tasks_node(
     sprint_client = _client_from_state(state)
     if sprint_client is None:
         return planning_node_result("engineering_lead_generates_candidate_tasks")
-    result = generate_sprint_plan_from_model(
+    result = await generate_sprint_plan_from_model(
         conn,
         _config_from_state(state),
         project_id=_project_id_from_state(state),

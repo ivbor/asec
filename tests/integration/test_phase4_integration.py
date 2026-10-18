@@ -1,4 +1,5 @@
 import json
+import asyncio
 
 from asec.planning.architecture_versions import create_architecture_package_revision
 from asec.monitoring.audit import list_events
@@ -12,9 +13,13 @@ from asec.planning.sprint_plans import approve_sprint_plan, create_sprint_plan
 from asec.planning.sprint_tasks import create_sprint_task_candidate, promote_sprint_task_candidates
 from asec.control.states import transition_task
 from asec.control.tasks import get_task
-from asec.tools.executor import create_tool_request, get_tool_request_trace, run_tool_request
+from asec.tools.executor import create_tool_request, get_tool_request_trace, run_tool_request as run_tool_request_call
 from tests.planning.test_architecture_versions import make_approved_package
 from tests.planning.test_sprint_plans import sprint_plan_create
+
+
+def run_tool_request(*args, **kwargs):
+    return asyncio.run(run_tool_request_call(*args, **kwargs))
 
 
 def phase4_tool_task_candidate(sprint_plan_id: str, project_id: str) -> SprintTaskCandidateCreate:

@@ -13,7 +13,7 @@ from asec.tools.tool_requests import (
     get_tool_request_trace,
     list_tool_request_summaries,
 )
-from asec.tools.tool_runner import run_tool_request, run_tool_request_async
+from asec.tools.tool_runner import run_tool_request
 
 __all__ = [
     "ToolExecutionResult",
@@ -22,5 +22,4 @@ __all__ = [
     "get_tool_request_trace",
     "list_tool_request_summaries",
     "run_tool_request",
-    "run_tool_request_async",
 ]

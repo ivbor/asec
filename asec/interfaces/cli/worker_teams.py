@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 
 from .worker_handlers import (
@@ -76,13 +77,13 @@ def cmd_worker_team_task_show(args: argparse.Namespace) -> None:
 def cmd_worker_team_review_apply(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
-        result = apply_worker_team_review_decision(
+        result = asyncio.run(apply_worker_team_review_decision(
             conn,
             config,
             worker_team_id=args.worker_team_id,
             decision=args.decision,
             actor=args.actor,
-        )
+        ))
     print(f"{args.worker_team_id} -> {result['decision']}")
 
 

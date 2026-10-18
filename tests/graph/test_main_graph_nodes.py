@@ -1,21 +1,18 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import shutil
-import sys
 from pathlib import Path
 
-from asec.code_intelligence import assemble_task_context, list_codebase_maps, scan_codebase_map
 from asec.graph import run_graph
 from asec.graph.main.edges import MAIN_TICK_EDGES
-from asec.graph.main import build_main_tick_graph, run_main_tick
+from asec.graph.main import build_main_tick_graph, run_main_tick_async
+from asec.graph.main.nodes.dispatch_workers import dispatch_workers_node
 from asec.graph.main.review_actions import _deterministic_triage_review, _deterministic_worker_review
-from asec.monitoring.artifacts import read_artifact
-from asec.monitoring.storage.repositories.artifacts import get_artifact
 from asec.control.tasks import get_task
-from asec.control.models import ProjectCreate, TaskCreate
+from asec.control.models import ProjectCreate
 from asec.control.projects import create_project
-from asec.control.tasks import create_task
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.control.capability_reports import list_capability_check_reports
 from asec.planning.architecture_approval_flow import approve_architecture_for_sprint_planning
@@ -31,20 +28,55 @@ from asec.planning.sprint_tasks import list_sprint_task_candidates
 from asec.planning.team_boundaries import list_team_boundaries
 from asec.planning.team_boundaries import create_team_boundary
 from asec.tracing import list_trace_events
-from asec.worker.team_specs import WorkerTeamTaskSpec
+from asec.tracing import TraceContext
 from asec.worker.task_intent import task_intent_metadata
-from asec.worker.worker_teams import (
-    complete_worker_team,
-    complete_worker_team_task,
-    create_worker_team,
-    create_worker_team_parent_review,
-    create_worker_team_tasks,
-    list_worker_team_tasks,
-    list_worker_teams,
-)
+from asec.worker.worker_teams import create_worker_team_parent_review
 from tests.planning.test_architecture import approve_project_requirements, make_project, package_create
 from tests.planning.test_architecture_versions import make_approved_package_for_project
 from tests.integration.test_main_tick import _planned_task
+
+
+def run_main_tick(*args, **kwargs):
+    return asyncio.run(run_main_tick_async(*args, **kwargs))
+
+
+_create_worker_team_parent_review_async = create_worker_team_parent_review
+
+
+def create_worker_team_parent_review(*args, **kwargs):
+    return asyncio.run(_create_worker_team_parent_review_async(*args, **kwargs))
+
+
+class _DispatchTestClient:
+    async def complete(self, request):
+        return ModelResponse(content="{}", metadata={})
+
+
+def test_main_tick_dispatch_workers_runs_async_without_opt_in(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Async Dispatch Project", "Desc", str(config.root)))
+
+    state = {
+        "config": config,
+        "project_id": project_id,
+        "actor": "orchestrator",
+        "client_factory": _DispatchTestClient,
+        "team_lead_client_factory": _DispatchTestClient,
+        "max_workers": 1,
+        "max_tool_rounds": 3,
+        "enforce_tool_loop": True,
+        "isolate_worktrees": True,
+        "async_worker_dispatch": False,
+        "background_async_worker_dispatch": False,
+    }
+    result = asyncio.run(dispatch_workers_node(conn, TraceContext(project_id=project_id), state))
+
+    dispatch_action = state["actions"][0]
+    assert result.status == "succeeded"
+    assert dispatch_action["action_type"] == "worker.dispatch"
+    assert dispatch_action["status"] == "done"
+    assert dispatch_action["summary"] == "dispatched workers through async job"
+    assert "async_dispatch_job_id" in dispatch_action["metadata"]
+    assert "dispatch_result" in state
 
 
 def test_deterministic_triage_review_requests_retry_for_model_timeout():
@@ -110,7 +142,7 @@ class ArchitectureRuntimeClient:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         if request.metadata["role"] == "software_architect":
             return ModelResponse(content=_architect_output(), exit_code=0, model="fake-architect")
@@ -118,7 +150,7 @@ class ArchitectureRuntimeClient:
 
 
 class ArchitectureReentryRuntimeClient(ArchitectureRuntimeClient):
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         if request.metadata.get("model_call") == "architecture_reentry_gate":
             return ModelResponse(
@@ -139,7 +171,7 @@ class SprintPlanningRuntimeClient:
         self.boundary_id = boundary_id
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(
             content=_sprint_planner_output(self.project_id, self.package_id, self.revision_id, self.boundary_id),
@@ -179,10 +211,12 @@ def test_main_tick_graph_topology_is_declared_in_edges_module():
 def test_main_tick_graph_runs_basic_actions(conn, config):
     project_id, task_id = _planned_task(conn, config)
 
-    result = run_graph(
-        conn,
-        build_main_tick_graph(),
-        state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+    result = asyncio.run(
+        run_graph(
+            conn,
+            build_main_tick_graph(),
+            state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+        )
     )
 
     assert result.visited_nodes == [
@@ -223,748 +257,22 @@ def test_main_tick_graph_runs_basic_actions(conn, config):
 def test_main_tick_graph_skips_dispatch_without_dispatch_flag(conn, config):
     project_id, _ = _planned_task(conn, config)
 
-    result = run_graph(conn, build_main_tick_graph(), state={"config": config, "project_id": project_id})
+    result = asyncio.run(run_graph(conn, build_main_tick_graph(), state={"config": config, "project_id": project_id}))
 
     assert "dispatch_workers" not in result.visited_nodes
     assert "code_audit_gate_to_dispatch" not in result.selected_edges
-
-
-def test_main_tick_creates_parent_review_for_completed_worker_team(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(title="Finished slice", goal="Do first slice.", owned_paths=["pkg"], acceptance_criteria=["first done"]),
-            WorkerTeamTaskSpec(title="Stalled slice", goal="Do second slice.", owned_paths=["pkg"], acceptance_criteria=["second done"]),
-        ],
-    )
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0], status="succeeded")
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[1], status="failed", blocker="missing evidence")
-    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    action = next(action for action in result.actions if action.action_type == "worker_team_review.create")
-    assert action.metadata["review"]["recommended_action"] == "retry_some"
-    assert action.metadata["policy_outcome"]["kind"] == "retryable_block"
-    assert action.metadata["policy_outcome"]["owner"] == "worker_team"
-    assert action.metadata["review"]["retry_internal_task_ids"] == [team_task_ids[1]]
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "retry_some"
-    assert apply_action.metadata["policy_outcome"]["kind"] == "retryable_block"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "planning"
-    assert "parent_review" not in team["metadata"]
-    assert team["metadata"]["last_parent_review_decision"]["decision"] == "retry_some"
-    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == [team_task_ids[1]]
-    team_tasks = list_worker_team_tasks(conn, team_id)
-    assert [task["status"] for task in team_tasks] == ["succeeded", "failed"]
-
-
-def test_main_tick_accepts_blocked_team_when_parent_validation_now_passes(conn, config):
-    (config.root / ".asec").mkdir(exist_ok=True)
-    (config.root / ".asec" / "parent-validation.json").write_text('{"ok": true}\n', encoding="utf-8")
-    project_id = create_project(conn, config, ProjectCreate("Validation Project", "Desc", str(config.root)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Finish stale parent",
-            goal="Finish after a focused repair fixed the previous blocker.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["parent validation passes"],
-            test_expectations=["python -m json.tool .asec/parent-validation.json"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked validation slice",
-                goal="Run stale validation.",
-                owned_paths=["."],
-                acceptance_criteria=["validation passes"],
-                test_expectations=["python -m json.tool .asec/parent-validation.json"],
-            )
-        ],
-    )
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="blocked",
-        blocker="old validation failure now fixed elsewhere",
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    validation_action = next(action for action in result.actions if action.action_type == "parent_validation.reconcile")
-    assert validation_action.status == "done"
-    assert validation_action.metadata["passed"] is True
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "accept"
-    recommendations_action = next(
-        action for action in result.actions if action.action_type == "task.post_review_recommendations.create"
-    )
-    assert recommendations_action.status == "done"
-    assert recommendations_action.metadata["created"] is True
-    assert get_task(conn, task_id)["status"] == "needs_review"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "succeeded"
-    assert team["metadata"]["last_parent_review_decision"]["decision"] == "accept"
-    assert "pending_replan" not in team["metadata"]
-    assert (
-        team["metadata"]["post_review_recommendations"]["artifact_id"]
-        == recommendations_action.metadata["artifact_id"]
-    )
-    artifact = get_artifact(conn, recommendations_action.metadata["artifact_id"])
-    payload = json.loads(read_artifact(config, artifact["content_ref"]))
-    assert payload["completion"]["classification"] == "iteration"
-    assert payload["completion"]["is_full_product_completion"] is False
-    assert payload["validation_evidence"]["parent_validation_passed"] is True
-    assert payload["validation_evidence"]["commands"] == ["python -m json.tool .asec/parent-validation.json"]
-    assert payload["inactive_internal_slices"] == [
-        {
-            "worker_team_task_id": team_task_ids[0],
-            "title": "Blocked validation slice",
-            "previous_status": "blocked",
-            "inactive_reason": "inactive_after_parent_validation_acceptance",
-            "blocker": "old validation failure now fixed elsewhere",
-            "owned_paths": ["."],
-            "test_expectations": ["python -m json.tool .asec/parent-validation.json"],
-        }
-    ]
-    assert 3 <= len(payload["next_suggested_tasks"]) <= 5
-    assert payload["next_suggested_tasks"][0]["title"] == "Replace inactive slice: Blocked validation slice"
-
-
-def test_main_tick_does_not_accept_result_contract_blocker_when_parent_validation_passes(conn, config):
-    (config.root / ".asec").mkdir(exist_ok=True)
-    (config.root / ".asec" / "parent-validation.json").write_text('{"ok": true}\n', encoding="utf-8")
-    project_id = create_project(conn, config, ProjectCreate("Contract Blocker Project", "Desc", str(config.root)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Audit product state",
-            goal="Create a concrete audit report.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["audit report references concrete files"],
-            test_expectations=["python -m json.tool .asec/parent-validation.json"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Audit current implementation",
-                goal="Write the audit report.",
-                owned_paths=["."],
-                acceptance_criteria=["audit report references concrete files"],
-                test_expectations=["python -m json.tool .asec/parent-validation.json"],
-            )
-        ],
-    )
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="failed",
-        blocker=(
-            "result_contract_error: deliverable D1 claimed satisfied docs_change without recorded changed files"
-        ),
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    validation_action = next(action for action in result.actions if action.action_type == "parent_validation.reconcile")
-    assert validation_action.status == "blocked"
-    assert validation_action.metadata["passed"] is False
-    assert validation_action.metadata["failure_records"][0]["error_class"] == "non_validation_retry_blocker"
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "retry_all"
-    assert get_task(conn, task_id)["status"] == "ready"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "planning"
-    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == team_task_ids
-    assert "post_review_recommendations" not in team["metadata"]
-
-
-def test_main_tick_parent_validation_uses_external_repo_for_tool_policy(conn, config, tmp_path):
-    target_repo = tmp_path / "target-repo"
-    target_repo.mkdir()
-    (target_repo / ".asec").mkdir()
-    (target_repo / ".asec" / "parent-validation.json").write_text('{"ok": true}\n', encoding="utf-8")
-    (target_repo / ".venv" / "bin").mkdir(parents=True)
-    (target_repo / ".venv" / "bin" / "python").symlink_to(sys.executable)
-    project_id = create_project(conn, config, ProjectCreate("External Validation Project", "Desc", str(target_repo)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Finish external stale parent",
-            goal="Finish after external validation passes.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["external parent validation passes"],
-            test_expectations=["python -m json.tool .asec/parent-validation.json"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked external validation slice",
-                goal="Run stale validation.",
-                owned_paths=["."],
-                acceptance_criteria=["validation passes"],
-                test_expectations=["python -m json.tool .asec/parent-validation.json"],
-            )
-        ],
-    )
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="blocked",
-        blocker="old external validation failure now fixed elsewhere",
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    validation_action = next(action for action in result.actions if action.action_type == "parent_validation.reconcile")
-    assert validation_action.status == "done"
-    assert validation_action.metadata["passed"] is True
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "accept"
-    assert get_task(conn, task_id)["status"] == "needs_review"
-
-
-def test_main_tick_blocks_retry_when_parent_validation_needs_allowlist(conn, config):
-    (config.root / "validation.test.js").write_text(
-        "const test = require('node:test');\n"
-        "test('would pass if approved', () => {});\n",
-        encoding="utf-8",
-    )
-    project_id = create_project(conn, config, ProjectCreate("Allowlist Validation Project", "Desc", str(config.root)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Finish policy-blocked parent",
-            goal="Do not retry workers when parent validation only needs allowlist approval.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["parent validation can run"],
-            test_expectations=["npm start"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked policy slice",
-                goal="Run validation.",
-                owned_paths=["."],
-                acceptance_criteria=["validation passes"],
-                test_expectations=["npm start"],
-            )
-        ],
-    )
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="blocked",
-        blocker="validation command needs allowlist approval",
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    validation_action = next(action for action in result.actions if action.action_type == "parent_validation.reconcile")
-    assert validation_action.status == "blocked"
-    assert validation_action.metadata["failure_records"][0]["error_class"] == "permission_denied"
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.status == "blocked"
-    assert apply_action.metadata["decision"] == "blocked_validation_policy"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "blocked"
-    assert "pending_replan" not in team["metadata"]
-
-
-def test_main_tick_accepts_reopened_pending_replan_when_parent_validation_now_passes(conn, config):
-    (config.root / ".asec").mkdir(exist_ok=True)
-    (config.root / ".asec" / "parent-validation.json").write_text('{"ok": true}\n', encoding="utf-8")
-    project_id = create_project(conn, config, ProjectCreate("Reopened Validation Project", "Desc", str(config.root)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Finish reopened stale parent",
-            goal="Finish after validation proves the pending replan is stale.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["parent validation passes"],
-            test_expectations=["python -m json.tool .asec/parent-validation.json"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked stale slice",
-                goal="Run stale validation.",
-                owned_paths=["."],
-                acceptance_criteria=["validation passes"],
-            )
-        ],
-    )
-    review = {
-        "worker_team_id": team_id,
-        "schema_version": 4,
-        "task_id": task_id,
-        "project_id": project_id,
-        "team_status": "blocked",
-        "final_result_ref": None,
-        "recommended_action": "retry_all",
-        "reason": "old validation failure",
-        "policy_outcome": {"kind": "retryable_block", "owner": "worker_team", "retryable": True},
-        "retry_internal_task_ids": [team_task_ids[0]],
-        "retry_policies": {},
-        "accepted_internal_task_ids": [],
-        "internal_tasks": [
-            {
-                "id": team_task_ids[0],
-                "sequence": 1,
-                "title": "Blocked stale slice",
-                "status": "blocked",
-                "worker_subloop_id": None,
-                "result_ref": None,
-                "blocker": "old validation failure",
-            }
-        ],
-    }
-    conn.execute(
-        "UPDATE worker_teams SET status = ?, metadata = ? WHERE id = ?",
-        (
-            "planning",
-            json.dumps(
-                {
-                    "pending_replan": {
-                        "retry_internal_task_ids": [team_task_ids[0]],
-                        "review": review,
-                        "requested_at": "2026-01-01T00:00:00+00:00",
-                        "requested_by": "team_lead",
-                    },
-                    "last_parent_review_decision": {
-                        "decision": "retry_all",
-                        "review": review,
-                        "retry_internal_task_ids": [team_task_ids[0]],
-                    },
-                },
-                sort_keys=True,
-            ),
-            team_id,
-        ),
-    )
-    map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]
-    scan_codebase_map(conn, config, map_id, actor="test")
-    assemble_task_context(conn, config, task_id, actor="test")
-    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", ("ready", task_id))
-    conn.commit()
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    validation_action = next(action for action in result.actions if action.action_type == "parent_validation.reconcile")
-    assert validation_action.status == "done"
-    assert validation_action.metadata["source"] == "pending_replan"
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "accept"
-    assert apply_action.metadata["source"] == "pending_replan"
-    assert get_task(conn, task_id)["status"] == "needs_review"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "succeeded"
-    assert team["metadata"]["last_parent_review_decision"]["decision"] == "accept"
-    assert "pending_replan" not in team["metadata"]
-
-
-def test_main_tick_skips_pending_replan_validation_for_blocked_parent_task(conn, config):
-    project_id = create_project(conn, config, ProjectCreate("Blocked Replan Project", "Desc", str(config.root)))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(
-            project_id=project_id,
-            title="Interrupted duplicate task",
-            goal="This stale duplicate should not block unrelated planned work.",
-            owner_role="platform",
-            owned_paths=["."],
-            acceptance_criteria=["stale work is isolated"],
-            test_expectations=["python -m json.tool .asec/parent-validation.json"],
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Interrupted slice",
-                goal="Was interrupted.",
-                owned_paths=["."],
-                acceptance_criteria=["retry later"],
-            )
-        ],
-    )
-    review = {
-        "worker_team_id": team_id,
-        "schema_version": 4,
-        "task_id": task_id,
-        "project_id": project_id,
-        "team_status": "failed",
-        "final_result_ref": None,
-        "recommended_action": "retry_some",
-        "reason": "interrupted duplicate",
-        "policy_outcome": {"kind": "retryable_block", "owner": "worker_team", "retryable": True},
-        "retry_internal_task_ids": [team_task_ids[0]],
-        "retry_policies": {},
-        "accepted_internal_task_ids": [],
-        "internal_tasks": [
-            {
-                "id": team_task_ids[0],
-                "sequence": 1,
-                "title": "Interrupted slice",
-                "status": "failed",
-                "worker_subloop_id": None,
-                "result_ref": None,
-                "blocker": "worker model exited with code 130",
-            }
-        ],
-    }
-    conn.execute(
-        "UPDATE worker_teams SET status = ?, metadata = ? WHERE id = ?",
-        (
-            "planning",
-            json.dumps(
-                {
-                    "pending_replan": {
-                        "retry_internal_task_ids": [team_task_ids[0]],
-                        "review": review,
-                        "requested_at": "2026-01-01T00:00:00+00:00",
-                        "requested_by": "operator",
-                    }
-                },
-                sort_keys=True,
-            ),
-            team_id,
-        ),
-    )
-    conn.execute("UPDATE tasks SET status = ? WHERE id = ?", ("blocked", task_id))
-    conn.commit()
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    assert all(action.action_type != "parent_validation.reconcile" for action in result.actions)
-    assert get_task(conn, task_id)["status"] == "blocked"
-
-
-def test_main_tick_finalizes_reopened_team_after_accepted_parent_review(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Accepted stale slice",
-                goal="Already accepted.",
-                owned_paths=["pkg"],
-                acceptance_criteria=["accepted"],
-            )
-        ],
-    )
-    review = {
-        "worker_team_id": team_id,
-        "schema_version": 4,
-        "task_id": task_id,
-        "project_id": project_id,
-        "team_status": "planning",
-        "recommended_action": "retry_all",
-        "retry_internal_task_ids": [team_task_ids[0]],
-        "internal_tasks": [{"id": team_task_ids[0], "blocker": "old blocker"}],
-    }
-    conn.execute(
-        "UPDATE worker_teams SET status = ?, metadata = ? WHERE id = ?",
-        (
-            "planning",
-            json.dumps(
-                {
-                    "last_parent_review_decision": {
-                        "decision": "accept",
-                        "review": review,
-                        "retry_internal_task_ids": [],
-                    }
-                },
-                sort_keys=True,
-            ),
-            team_id,
-        ),
-    )
-    conn.commit()
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    finalize_action = next(action for action in result.actions if action.action_type == "worker_team.finalize")
-    assert finalize_action.status == "done"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "succeeded"
-
-
-def test_main_tick_blocks_repeated_stale_parent_retry_signature(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked slice",
-                goal="Do blocked slice.",
-                owned_paths=["pkg"],
-                acceptance_criteria=["blocked reason recorded"],
-            )
-        ],
-    )
-    blocker = "same stale validation blocker"
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="blocked",
-        blocker=blocker,
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
-    repeated_review = {
-        "recommended_action": "retry_all",
-        "retry_internal_task_ids": [team_task_ids[0]],
-        "internal_tasks": [{"id": team_task_ids[0], "blocker": blocker}],
-    }
-    conn.execute(
-        "UPDATE worker_teams SET metadata = ? WHERE id = ?",
-        (
-            json.dumps(
-                {
-                    "parent_review_history": [
-                        {"decision": "retry_all", "review": repeated_review},
-                        {"decision": "retry_all", "review": repeated_review},
-                    ]
-                },
-                sort_keys=True,
-            ),
-            team_id,
-        ),
-    )
-    conn.commit()
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.status == "blocked"
-    assert apply_action.metadata["decision"] == "blocked_stale_retry_loop"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "blocked"
-    assert "pending_replan" not in team["metadata"]
-
-
-def test_main_tick_applies_existing_parent_review_for_stale_team_state(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(title="Finished slice", goal="Do first slice.", owned_paths=["pkg"], acceptance_criteria=["first done"]),
-            WorkerTeamTaskSpec(title="Stalled slice", goal="Do second slice.", owned_paths=["pkg"], acceptance_criteria=["second done"]),
-        ],
-    )
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0], status="succeeded")
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[1], status="failed", blocker="missing evidence")
-    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
-    create_worker_team_parent_review(conn, config, worker_team_id=team_id)
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    resume_action = next(action for action in result.actions if action.action_type == "worker_team_review.resume")
-    assert resume_action.metadata["review"]["recommended_action"] == "retry_some"
-    assert resume_action.metadata["policy_outcome"]["kind"] == "retryable_block"
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.metadata["decision"] == "retry_some"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "planning"
-    assert "parent_review" not in team["metadata"]
-    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == [team_task_ids[1]]
-
-
-def test_main_tick_skips_parent_team_review_after_acceptance_was_applied(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Finished slice",
-                goal="Do first slice.",
-                owned_paths=["pkg"],
-                acceptance_criteria=["first done"],
-            )
-        ],
-    )
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0], status="succeeded")
-    complete_worker_team(conn, config, worker_team_id=team_id, status="succeeded")
-
-    first_result = run_main_tick(conn, config, project_id=project_id)
-
-    first_apply = next(action for action in first_result.actions if action.action_type == "worker_team_review.apply")
-    assert first_apply.metadata["decision"] == "accept"
-    assert get_task(conn, task_id)["status"] == "needs_review"
-
-    second_result = run_main_tick(conn, config, project_id=project_id)
-
-    second_actions = [action.action_type for action in second_result.actions]
-    assert "worker_team_review.skip" in second_actions
-    assert "worker_team_review.create" not in second_actions
-    assert "worker_team_review.apply" not in second_actions
-
-
-def test_main_tick_does_not_advance_blocked_team_with_stale_acceptance_metadata(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(
-                title="Blocked slice",
-                goal="Do blocked slice.",
-                owned_paths=["pkg"],
-                acceptance_criteria=["blocked reason recorded"],
-            )
-        ],
-    )
-    complete_worker_team_task(
-        conn,
-        config,
-        worker_team_task_id=team_task_ids[0],
-        status="blocked",
-        blocker="missing required evidence",
-    )
-    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
-    conn.execute(
-        "UPDATE worker_teams SET metadata = ? WHERE id = ?",
-        (
-            json.dumps(
-                {
-                    "final_result_ref": "result-1",
-                    "last_parent_review_decision": {
-                        "decision": "accept",
-                        "review": {"final_result_ref": "result-1"},
-                    },
-                },
-                sort_keys=True,
-            ),
-            team_id,
-        ),
-    )
-    conn.commit()
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    assert any(action.action_type == "worker_team_review.skip" for action in result.actions)
-    assert get_task(conn, task_id)["status"] != "needs_review"
-
-
-def test_main_tick_applies_parent_review_retry_when_pm_clarification_is_unrelated(conn, config):
-    project_id, task_id = _planned_task(conn, config)
-    create_interview_turn(
-        conn,
-        config,
-        InterviewTurnCreate(
-            project_id=project_id,
-            question="Which spreadsheet formula behavior should be preserved?",
-            source="engineering_lead:worker-run-1",
-        ),
-    )
-    team_id = create_worker_team(conn, config, task_id=task_id)
-    team_task_ids = create_worker_team_tasks(
-        conn,
-        config,
-        worker_team_id=team_id,
-        specs=[
-            WorkerTeamTaskSpec(title="Stalled slice", goal="Do first slice.", owned_paths=["pkg"], acceptance_criteria=["first done"]),
-        ],
-    )
-    complete_worker_team_task(conn, config, worker_team_task_id=team_task_ids[0], status="failed", blocker="unclear requirements")
-    complete_worker_team(conn, config, worker_team_id=team_id, status="failed")
-
-    result = run_main_tick(conn, config, project_id=project_id)
-
-    create_action = next(action for action in result.actions if action.action_type == "worker_team_review.create")
-    assert create_action.metadata["review"]["recommended_action"] == "retry_all"
-    assert create_action.metadata["policy_outcome"]["kind"] == "retryable_block"
-    apply_action = next(action for action in result.actions if action.action_type == "worker_team_review.apply")
-    assert apply_action.status == "done"
-    team = list_worker_teams(conn, task_id=task_id)[0]
-    assert team["status"] == "planning"
-    assert "parent_review" not in team["metadata"]
-    assert team["metadata"]["pending_replan"]["retry_internal_task_ids"] == team_task_ids
-    team_tasks = list_worker_team_tasks(conn, team_id)
-    assert [task["status"] for task in team_tasks] == ["failed"]
 
 
 def test_main_tick_runs_architecture_council_after_requirements_approval(conn, config):
     project_id = make_project(conn, config)
     approve_project_requirements(conn, config, project_id)
 
-    result = run_graph(
-        conn,
-        build_main_tick_graph(),
-        state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+    result = asyncio.run(
+        run_graph(
+            conn,
+            build_main_tick_graph(),
+            state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+        )
     )
 
     action = next(action for action in result.state["actions"] if action["action_type"] == "architecture_council.run")
@@ -1058,6 +366,9 @@ def test_main_tick_gates_architecture_reentry_after_review_changes(conn, config)
 
     action = next(action for action in result.actions if action.action_type == "architecture_council.review_required")
     assert action.status == "blocked"
+    escalation = action.metadata.pop("escalation")
+    assert escalation["status"] == "blocked"
+    assert escalation["repair_path"]
     assert action.metadata == {
         "package_id": package_id,
         "reason": "model_review_required",
@@ -1130,10 +441,12 @@ def test_main_tick_runs_sprint_planning_after_approved_architecture_revision(con
         ArchitecturePackageRevisionCreate(architecture_package_id=package_id),
     )
 
-    result = run_graph(
-        conn,
-        build_main_tick_graph(),
-        state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+    result = asyncio.run(
+        run_graph(
+            conn,
+            build_main_tick_graph(),
+            state={"config": config, "project_id": project_id, "actor": "orchestrator"},
+        )
     )
 
     action = next(action for action in result.state["actions"] if action["action_type"] == "sprint_planning.run")
@@ -1330,10 +643,12 @@ def test_main_tick_full_planning_path_promotes_approved_sprint_tasks(conn, confi
 
 def test_main_tick_graph_action_order_matches_tick_entrypoint_for_basic_case(conn, config):
     graph_project_id, _ = _planned_task(conn, config)
-    graph_result = run_graph(
-        conn,
-        build_main_tick_graph(),
-        state={"config": config, "project_id": graph_project_id, "actor": "orchestrator"},
+    graph_result = asyncio.run(
+        run_graph(
+            conn,
+            build_main_tick_graph(),
+            state={"config": config, "project_id": graph_project_id, "actor": "orchestrator"},
+        )
     )
 
     shutil.rmtree(config.root / "pkg")

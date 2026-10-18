@@ -11,7 +11,8 @@ from ...storage.types import DatabaseConnection
 
 
 def config_from_args(args: Any) -> Config:
-    return Config.from_root(args.root)
+    database_backend = "sqlite" if getattr(args, "sqlite", False) else None
+    return Config.from_root(args.root, database_backend=database_backend)
 
 
 def conn_from_args(args: Any) -> tuple[Config, AbstractContextManager[DatabaseConnection]]:

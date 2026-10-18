@@ -14,6 +14,7 @@ from ..policies import path_expansion_policy_outcome
 from ..runtime.config import Config
 from ..tools.locks import expire_locks
 from ..model_clients.base import ModelClient, ModelRequest
+from ..model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from ..control.ownership import is_owned_path, normalize_relative
 from .storage.repositories import path_expansions as path_repo
 from ..tracing import TraceContext, TraceEventCreate, record_trace_event
@@ -94,7 +95,7 @@ def create_path_expansion_request(
     return request_id
 
 
-def review_path_expansion_request(
+async def review_path_expansion_request(
     conn: DatabaseConnection,
     config: Config,
     request_id: str,
@@ -112,7 +113,7 @@ def review_path_expansion_request(
         raise ValueError(f"task not found: {row['task_id']}")
     requested_paths = json.loads(row["requested_paths"])
     owned_paths = json.loads(task["owned_paths"])
-    status, reason, used_model_review = _review_decision(
+    status, reason, used_model_review = await _review_decision(
         conn,
         config,
         task_id=row["task_id"],
@@ -301,7 +302,7 @@ def path_expansion_prompt_payload(conn: DatabaseConnection, task_id: str) -> dic
     }
 
 
-def _review_decision(
+async def _review_decision(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -330,8 +331,12 @@ def _review_decision(
             "Team lead model review is required to evaluate the path expansion argument.",
             False,
         )
-    status, reason = _model_argument_review(
+    status, reason = await _model_argument_review(
+        conn,
+        config,
         team_lead_client,
+        task_id=task_id,
+        request_id=request_id,
         requested_paths=requested_paths,
         argument=argument,
         deliverable_ids=deliverable_ids,
@@ -341,9 +346,13 @@ def _review_decision(
     return status, reason, True
 
 
-def _model_argument_review(
+async def _model_argument_review(
+    conn: DatabaseConnection,
+    config: Config,
     team_lead_client: ModelClient,
     *,
+    task_id: str,
+    request_id: str,
     requested_paths: list[str],
     argument: str,
     deliverable_ids: list[str],
@@ -367,15 +376,27 @@ def _model_argument_review(
             "feedback": ["optional actionable feedback item"],
         },
     }
-    response = team_lead_client.complete(
-        ModelRequest(
-            prompt=json.dumps(payload, indent=2, sort_keys=True),
-            system_prompt=(
-                "You are a team lead reviewing a worker path expansion argument. "
-                "Return only a JSON object matching the response schema."
-            ),
-            metadata={"purpose": "path_expansion_argument_review"},
-        )
+    trace_context = TraceContext(task_id=task_id).with_model_invocation(str(uuid.uuid4()))
+    request = ModelRequest(
+        prompt=json.dumps(payload, indent=2, sort_keys=True),
+        system_prompt=(
+            "You are a team lead reviewing a worker path expansion argument. "
+            "Return only a JSON object matching the response schema."
+        ),
+        metadata={"role": "team_lead", "purpose": "path_expansion_argument_review", "task_id": task_id},
+    )
+    response = await complete_model_with_runtime_ledger(
+        conn,
+        config,
+        team_lead_client,
+        request,
+        context=trace_context,
+        actor="team_lead",
+        role="team_lead",
+        operation="path_expansion_argument_review",
+        source="model.team_lead",
+        fallback_model="team-lead-client",
+        metadata={"task_id": task_id, "path_expansion_request_id": request_id},
     )
     if response.exit_code != 0:
         return "denied", "Team lead model could not review the path expansion argument; provide clearer deliverable-specific evidence."

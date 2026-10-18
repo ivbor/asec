@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 
 from .worker_handlers import (
@@ -15,11 +16,11 @@ from ...worker.worker_subloops import (
     complete_worker_subloop,
     create_worker_subloop,
     escalate_worker_subloop_terminal,
-    execute_worker_subloop_attempt,
+    execute_worker_subloop_attempt_async,
     extend_worker_subloop_attempt_limit,
     review_worker_subloop_attempt,
-    retry_worker_subloop_attempt,
-    run_worker_subloop_until_terminal,
+    retry_worker_subloop_attempt_async,
+    run_worker_subloop_until_terminal_async,
 )
 from .arguments import add_metadata_argument, parse_optional_json
 from .context import conn_from_args
@@ -109,7 +110,7 @@ def cmd_worker_subloop_create(args: argparse.Namespace) -> None:
     print(subloop_id)
 
 
-def cmd_worker_subloop_execute_attempt(args: argparse.Namespace) -> None:
+async def cmd_worker_subloop_execute_attempt(args: argparse.Namespace) -> None:
     validate_model_sandbox_with_isolation(
         execute_model=True,
         enforce_tool_loop=not args.allow_direct_edits,
@@ -119,7 +120,7 @@ def cmd_worker_subloop_execute_attempt(args: argparse.Namespace) -> None:
     )
     config, conn = conn_from_args(args)
     with conn:
-        result = execute_worker_subloop_attempt(
+        result = await execute_worker_subloop_attempt_async(
             conn,
             config,
             task_id=args.task_id,
@@ -156,17 +157,17 @@ def cmd_worker_subloop_attempts(args: argparse.Namespace) -> None:
 def cmd_worker_subloop_review_attempt(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn:
-        review_id = review_worker_subloop_attempt(
+        review_id = asyncio.run(review_worker_subloop_attempt(
             conn,
             config,
             attempt_id=args.worker_attempt_id,
             sprint_plan_id=args.sprint_plan_id,
             actor=args.actor,
-        )
+        ))
     print(review_id)
 
 
-def cmd_worker_subloop_retry(args: argparse.Namespace) -> None:
+async def cmd_worker_subloop_retry(args: argparse.Namespace) -> None:
     validate_model_sandbox_with_isolation(
         execute_model=True,
         enforce_tool_loop=not args.allow_direct_edits,
@@ -176,7 +177,7 @@ def cmd_worker_subloop_retry(args: argparse.Namespace) -> None:
     )
     config, conn = conn_from_args(args)
     with conn:
-        result = retry_worker_subloop_attempt(
+        result = await retry_worker_subloop_attempt_async(
             conn,
             config,
             worker_subloop_id=args.worker_subloop_id,
@@ -197,7 +198,7 @@ def cmd_worker_subloop_retry(args: argparse.Namespace) -> None:
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
 
 
-def cmd_worker_subloop_run_local(args: argparse.Namespace) -> None:
+async def cmd_worker_subloop_run_local(args: argparse.Namespace) -> None:
     if not args.task_id and not args.worker_subloop_id:
         raise SystemExit("worker subloop run-local requires --task-id or --worker-subloop-id")
     validate_model_sandbox_with_isolation(
@@ -209,7 +210,7 @@ def cmd_worker_subloop_run_local(args: argparse.Namespace) -> None:
     )
     config, conn = conn_from_args(args)
     with conn:
-        result = run_worker_subloop_until_terminal(
+        result = await run_worker_subloop_until_terminal_async(
             conn,
             config,
             task_id=args.task_id,

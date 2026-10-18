@@ -1,13 +1,19 @@
 import asyncio
+import json
 
+import pytest
+
+from asec.application import A2aTaskService, AsecApplication, runtime_ports_from_context
 from asec.control.projects import create_project
 from asec.control.tasks import create_task
 from asec.control.models import ProjectCreate, TaskCreate
+from asec.runtime.app import AppContext
 from asec.worker.models import WorkerRunCreate
 from asec.monitoring.audit import list_events
 from asec.worker.async_dispatch_jobs import (
     AsyncDispatchJobCreate,
     abandon_async_dispatch_job,
+    complete_a2a_task_for_async_dispatch_job,
     count_async_dispatch_jobs,
     create_async_dispatch_job,
     get_async_dispatch_job,
@@ -151,6 +157,97 @@ def test_async_dispatch_job_lifecycle_is_persisted(conn, config):
     ] == [
         "async_dispatch_job.completed",
         "async_dispatch_job.started",
+        "async_dispatch_job.queued",
+    ]
+
+
+def test_async_dispatch_job_claims_and_preserves_a2a_task_lease(conn, config):
+    service = A2aTaskService(AsecApplication(runtime_ports_from_context(AppContext(config), conn, actor="a2a-test")))
+    task = service.send_message(
+        {
+            "message": {
+                "messageId": "message-1",
+                "role": "user",
+                "parts": [{"kind": "text", "text": "Dispatch this asynchronously."}],
+                "kind": "message",
+            }
+        }
+    )
+
+    job_id = create_async_dispatch_job(
+        conn,
+        config,
+        AsyncDispatchJobCreate(
+            dispatch_options={"task_ids": ["worker-task-1"]},
+            requested_by="operator",
+            metadata={"source": "a2a-test"},
+            a2a_task_id=str(task["id"]),
+        ),
+        actor="operator",
+    )
+
+    created = get_async_dispatch_job(conn, job_id)
+    task_row = conn.execute("SELECT metadata FROM a2a_tasks WHERE id = ?", (str(task["id"]),)).fetchone()
+    lease = json.loads(task_row["metadata"])["lease"]
+    assert created["metadata"]["source"] == "a2a-test"
+    assert created["metadata"]["a2a"] == {
+        "task_id": task["id"],
+        "lease_owner": f"async_dispatch_job:{job_id}",
+        "lease_token": lease["token"],
+        "lease_acquired_at": lease["acquiredAt"],
+        "lease_expires_at": lease["expiresAt"],
+    }
+
+    mark_async_dispatch_job_started(conn, config, job_id, metadata={"worker": "thread-1"})
+    started = get_async_dispatch_job(conn, job_id)
+    assert started["metadata"]["worker"] == "thread-1"
+    assert started["metadata"]["a2a"] == created["metadata"]["a2a"]
+
+    mark_async_dispatch_job_failed(conn, config, job_id, error="RuntimeError: failed", metadata={"phase": "dispatch"})
+    failed = get_async_dispatch_job(conn, job_id)
+    assert failed["metadata"]["phase"] == "dispatch"
+    assert failed["metadata"]["a2a"] == created["metadata"]["a2a"]
+
+
+def test_async_dispatch_job_completes_a2a_task_with_owned_lease(conn, config):
+    service = A2aTaskService(AsecApplication(runtime_ports_from_context(AppContext(config), conn, actor="a2a-test")))
+    task = service.send_message(
+        {
+            "message": {
+                "messageId": "message-1",
+                "role": "user",
+                "parts": [{"kind": "text", "text": "Dispatch this asynchronously."}],
+                "kind": "message",
+            }
+        }
+    )
+    job_id = create_async_dispatch_job(
+        conn,
+        config,
+        AsyncDispatchJobCreate(a2a_task_id=str(task["id"])),
+        actor="operator",
+    )
+
+    with pytest.raises(ValueError, match="active lease token"):
+        service.complete_task(str(task["id"]))
+
+    completed = complete_a2a_task_for_async_dispatch_job(
+        conn,
+        config,
+        job_id,
+        actor="operator",
+        message_text="Worker job completed the A2A task.",
+    )
+
+    assert completed is not None
+    assert completed["status"]["state"] == "completed"
+    assert service.get_task(str(task["id"]))["status"]["state"] == "completed"
+    assert [
+        event["event_type"]
+        for event in list_events(conn)
+        if event["target_type"] == "async_dispatch_job" and event["target_id"] == job_id
+    ] == [
+        "async_dispatch_job.a2a_task_completed",
         "async_dispatch_job.queued",
     ]
 

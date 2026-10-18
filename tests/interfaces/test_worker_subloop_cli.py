@@ -1,4 +1,5 @@
 import json
+import asyncio
 
 from asec.cli import build_parser
 from asec.interfaces.cli.worker_subloops import (
@@ -203,7 +204,7 @@ def test_worker_subloop_run_local_requires_task_or_subloop():
     args = parser.parse_args( ["debug", "worker", "subloop", "run-local"])
 
     try:
-        args.func(args)
+        asyncio.run(args.func(args))
     except SystemExit as exc:
         assert "requires --task-id or --worker-subloop-id" in str(exc)
     else:

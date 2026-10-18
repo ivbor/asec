@@ -13,7 +13,7 @@ class StaticClient:
         self.output = output
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         return ModelResponse(content=self.output, exit_code=0, model="static")
 

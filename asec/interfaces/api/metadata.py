@@ -8,6 +8,12 @@ from .schemas import (
     RUN_DRAIN_PROPERTIES,
     RUN_PROPERTIES,
     STRING_LIST,
+    a2a_agent_card_schema,
+    a2a_json_rpc_response_schema,
+    a2a_push_notification_list_schema,
+    a2a_task_events_schema,
+    a2a_task_list_schema,
+    a2a_task_schema,
     architecture_revision_response_schema,
     array_of,
     artifact_inspection_response_schema,
@@ -45,6 +51,7 @@ class ApiEndpoint:
     request_schema: dict[str, Any] | None = None
     response_schema: dict[str, Any] | None = None
     tags: tuple[str, ...] = field(default_factory=tuple)
+    local_control: bool = False
 
 
 PUBLIC_CLI_API_PARITY: dict[tuple[str, ...], str] = {
@@ -84,11 +91,24 @@ PUBLIC_CLI_API_PARITY: dict[tuple[str, ...], str] = {
     ("architecture", "review", "list"): "GET /control-plane/architecture/packages/<package_id>/reviews",
     ("architecture", "boundary", "create"): "POST /control-plane/architecture/packages/<package_id>/boundaries",
     ("architecture", "boundary", "list"): "GET /control-plane/architecture/packages/<package_id>/boundaries",
+    ("tool-gap", "propose"): "POST /control-plane/tool-gaps",
+    ("tool-gap", "list"): "GET /control-plane/tool-gaps",
+    ("tool-gap", "show"): "GET /control-plane/tool-gaps/<proposal_artifact_id>",
+    ("tool-gap", "approve"): "POST /control-plane/tool-gaps/<proposal_artifact_id>/approve",
+    ("tool-gap", "reject"): "POST /control-plane/tool-gaps/<proposal_artifact_id>/reject",
+    ("tool-gap", "mark-implemented"): "POST /control-plane/tool-gaps/<proposal_artifact_id>/mark-implemented",
+    ("tool-gap", "enable"): "POST /control-plane/tool-gaps/<proposal_artifact_id>/enable",
+    ("tool-gap", "disable"): "POST /control-plane/tool-gaps/<proposal_artifact_id>/disable",
+    ("tool-gap", "registry", "list"): "GET /control-plane/custom-tool-capabilities",
+    ("tool-gap", "registry", "show"): "GET /control-plane/custom-tool-capabilities/<registry_id>",
+    ("tool-gap", "registry", "update"): "POST /control-plane/custom-tool-capabilities/<registry_id>",
 }
 
 PUBLIC_CLI_API_EXCEPTIONS: dict[tuple[str, ...], str] = {
+    ("a2a", "deliver-push"): "Operational A2A push delivery worker; A2A task/push resources are exposed through the A2A HTTP/JSON-RPC surface.",
     ("api", "serve"): "The HTTP API server process is the API surface itself.",
     ("execute",): "CLI convenience command that composes project/task creation with graph execution.",
+    ("mcp", "serve"): "The MCP server process is an alternate interface over ASEC capabilities.",
 }
 
 DEBUG_CLI_API_PARITY = {
@@ -105,6 +125,7 @@ def _success_statuses_for(command: tuple[str, ...]) -> tuple[int, ...]:
         ("architecture", "adr", "create"),
         ("architecture", "review", "create"),
         ("architecture", "boundary", "create"),
+        ("tool-gap", "propose"),
     }:
         return (201,)
     return (200,)
@@ -157,6 +178,107 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
     for command, route in PUBLIC_CLI_API_PARITY.items()
 ) + (
     ApiEndpoint("GET", "/health", "public", "Health check", response_schema=health_response_schema(), tags=("health",)),
+    ApiEndpoint(
+        "GET",
+        "/.well-known/agent.json",
+        "public",
+        "A2A agent card",
+        response_schema=a2a_agent_card_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/card",
+        "public",
+        "A2A agent card",
+        response_schema=a2a_agent_card_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/tasks",
+        "public",
+        "A2A task list",
+        query_parameters=(
+            ApiParameter("status", "query", False, {"type": "string"}),
+            ApiParameter("contextId", "query", False, {"type": "string"}),
+        ),
+        response_schema=a2a_task_list_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/tasks/<task_id>",
+        "public",
+        "A2A task state",
+        response_schema=a2a_task_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/tasks/<task_id>/events",
+        "public",
+        "A2A task event snapshot",
+        response_schema=a2a_task_events_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/tasks/<task_id>/stream",
+        "public",
+        "A2A task event stream",
+        response_schema={"type": "string", "description": "Server-Sent Events stream"},
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "GET",
+        "/a2a/v1/push-notifications",
+        "public",
+        "A2A push notification outbox",
+        query_parameters=(
+            ApiParameter("taskId", "query", False, {"type": "string"}),
+            ApiParameter("status", "query", False, {"type": "string"}),
+        ),
+        response_schema=a2a_push_notification_list_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "POST",
+        "/a2a/v1/rpc",
+        "public",
+        "A2A JSON-RPC endpoint",
+        request_schema=object_schema(),
+        response_schema=a2a_json_rpc_response_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "POST",
+        "/a2a/v1/message:send",
+        "public",
+        "A2A direct message send",
+        request_schema=object_schema(
+            ["message"],
+            {
+                "message": object_schema(),
+                "metadata": object_schema(),
+                "contextId": {"type": "string"},
+                "pushNotification": object_schema(),
+                "pushNotificationConfig": object_schema(),
+            },
+        ),
+        response_schema=a2a_task_schema(),
+        tags=("a2a",),
+    ),
+    ApiEndpoint(
+        "POST",
+        "/a2a/v1/tasks/<task_id>/complete",
+        "public",
+        "A2A local async completion hook",
+        request_schema=object_schema(properties={"message": {"type": "string"}}),
+        response_schema=a2a_task_schema(),
+        tags=("a2a",),
+        local_control=True,
+    ),
     ApiEndpoint(
         "GET",
         "/api/parity",
@@ -315,8 +437,21 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
         tags=("server",),
     ),
     ApiEndpoint("GET", "/openapi.json", "public", "OpenAPI document", response_schema=object_schema(), tags=("metadata",)),
-    ApiEndpoint("POST", "/debug/cli", "debug", "Debug CLI compatibility adapter", request_schema=object_schema(["argv"], {"argv": STRING_LIST}), response_schema=debug_cli_response_schema(), tags=("debug",)),
+    ApiEndpoint(
+        "POST",
+        "/debug/cli",
+        "debug",
+        "Debug CLI compatibility adapter",
+        request_schema=object_schema(["argv"], {"argv": STRING_LIST}),
+        response_schema=debug_cli_response_schema(),
+        tags=("debug",),
+        local_control=True,
+    ),
 )
+
+
+def local_control_route_patterns() -> tuple[tuple[str, str], ...]:
+    return tuple((endpoint.method, endpoint.path) for endpoint in ENDPOINTS if endpoint.local_control)
 
 
 def parity_document() -> dict[str, Any]:

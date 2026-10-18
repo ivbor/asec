@@ -16,13 +16,13 @@ from asec.worker.dispatch_team_tasks import (
 from .common import state_actor, state_config, state_task_id
 
 
-def record_team_result_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
+async def record_team_result_node(conn: DatabaseConnection, _context: TraceContext, state: GraphState) -> NodeResult:
     result = state.get("worker_subloop_result")
     if result is None:
         raise ValueError("record team result node requires worker subloop result")
     worker_team_id = str(state["worker_team_id"])
     worker_team_task_id = str(state["worker_team_task_id"])
-    record_worker_team_slice_result(
+    await record_worker_team_slice_result(
         conn,
         state_config(state),
         task_id=state_task_id(state),

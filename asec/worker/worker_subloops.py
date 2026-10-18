@@ -24,11 +24,8 @@ from .subloop_attempts import list_worker_attempts, record_worker_attempt, updat
 from .subloop_escalation import escalation_result_from_metadata, terminal_escalation_payload
 from .subloop_execution import (
     execute_worker_subloop_attempt_async,
-    execute_worker_subloop_attempt,
     retry_worker_subloop_attempt_async,
-    retry_worker_subloop_attempt,
     run_worker_subloop_until_terminal_async,
-    run_worker_subloop_until_terminal,
 )
 from .subloop_lifecycle import (
     complete_worker_subloop,

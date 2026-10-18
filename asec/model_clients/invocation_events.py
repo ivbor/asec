@@ -13,6 +13,7 @@ from asec.model_clients.base import ModelResponse
 from asec.model_clients.errors import ModelErrorClassification
 from asec.model_clients.invocations import create_model_invocation_result
 from asec.model_clients.models import ModelInvocationResultCreate
+from asec.tracing import TraceContext
 
 
 MODEL_INVOCATION_COMPLETED_TOPIC = "model_invocation.completed"
@@ -54,6 +55,8 @@ def record_model_call_invocation(
     response: ModelResponse,
     model_error: ModelErrorClassification,
     broker: LocalEventBroker | None = None,
+    model_invocation_id: str | None = None,
+    trace_context: TraceContext | None = None,
 ) -> str:
     broker = broker or LocalEventBroker()
     subscriber = ModelInvocationStorageSubscriber(conn, config)
@@ -68,6 +71,8 @@ def record_model_call_invocation(
         fixture_prompt=fixture_prompt,
         response=response,
         model_error=model_error,
+        model_invocation_id=model_invocation_id,
+        trace_context=trace_context,
     )
     try:
         broker.publish(event)
@@ -90,6 +95,8 @@ def build_model_call_invocation_event(
     fixture_prompt: str,
     response: ModelResponse,
     model_error: ModelErrorClassification,
+    model_invocation_id: str | None = None,
+    trace_context: TraceContext | None = None,
 ) -> Event:
     inputs = fixture.get("inputs", {})
     project_id = inputs.get("project_id") if isinstance(inputs, dict) else None
@@ -99,6 +106,9 @@ def build_model_call_invocation_event(
         topic=MODEL_INVOCATION_COMPLETED_TOPIC,
         payload={
             "project_id": project_id,
+            "task_id": inputs.get("task_id") if isinstance(inputs, dict) else None,
+            "model_invocation_id": model_invocation_id,
+            "trace_context": trace_context,
             "role": role,
             "model": response.model,
             "exit_code": response.exit_code,

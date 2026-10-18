@@ -65,6 +65,32 @@ def test_requirements_gate_refuses_incomplete_requirements(conn, config):
         approve_requirements(conn, config, project_id)
 
 
+def test_requirements_gate_refuses_unresolved_open_questions(conn, config):
+    project_id = make_project(conn, config)
+    update_requirements(
+        conn,
+        config,
+        RequirementsUpdate(
+            project_id=project_id,
+            target_users=["operator"],
+            core_workflows=["interview"],
+            data_model_expectations=["requirements"],
+            integrations=["none"],
+            assumptions=["supervised"],
+            acceptance_criteria=["requirements approval is blocked while questions remain"],
+            non_functional_requirements=["local first"],
+            open_questions=["Which workflow should launch first?"],
+        ),
+    )
+
+    status = check_completeness(conn, project_id)
+
+    assert status["complete"] is False
+    assert "open_questions" in status["missing"]
+    with pytest.raises(ValueError, match="open_questions"):
+        approve_requirements(conn, config, project_id)
+
+
 def test_user_can_approve_edit_and_reject_requirements(conn, config):
     project_id = make_project(conn, config)
     update_requirements(

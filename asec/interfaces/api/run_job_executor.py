@@ -3,14 +3,14 @@ from __future__ import annotations
 from typing import Any
 
 from asec.model_clients.codex_cli import CodexCliClient
-from asec.runtime.app import AppContext, run as run_app
+from asec.runtime.app import AppContext, run_async as run_app_async
 from asec.storage.db import transaction
 
 from .requests import ExecutionRequest
 from .run_jobs import get_run_job, list_run_jobs, mark_run_job_completed, mark_run_job_failed, mark_run_job_running
 
 
-def execute_run_request(app: AppContext, request: ExecutionRequest) -> list[dict[str, Any]]:
+async def execute_run_request(app: AppContext, request: ExecutionRequest) -> list[dict[str, Any]]:
     worker_client_factory = (
         _codex_client_factory(
             request.model_sandbox,
@@ -29,7 +29,7 @@ def execute_run_request(app: AppContext, request: ExecutionRequest) -> list[dict
         if request.execute_planning_models
         else None
     )
-    results = run_app(
+    results = await run_app_async(
         app,
         project_id=request.project_id,
         actor=request.actor,
@@ -51,14 +51,14 @@ def execute_run_request(app: AppContext, request: ExecutionRequest) -> list[dict
     return [result.to_dict() for result in results]
 
 
-def execute_persisted_run_job(app: AppContext, run_id: str, request_body: dict[str, Any]) -> dict[str, Any]:
+async def execute_persisted_run_job(app: AppContext, run_id: str, request_body: dict[str, Any]) -> dict[str, Any]:
     request = ExecutionRequest.from_body(request_body, mode="run-job")
     with app.connect() as conn, transaction(conn):
         mark_run_job_running(conn, run_id, request=request_body)
-    return complete_started_run_job(app, run_id, request)
+    return await complete_started_run_job(app, run_id, request)
 
 
-def execute_queued_run_jobs(
+async def execute_queued_run_jobs(
     app: AppContext,
     *,
     limit: int = 1,
@@ -74,15 +74,15 @@ def execute_queued_run_jobs(
         if max_ticks is not None:
             request_body["max_ticks"] = max_ticks
         try:
-            executed.append(execute_persisted_run_job(app, job["id"], request_body))
+            executed.append(await execute_persisted_run_job(app, job["id"], request_body))
         except Exception as exc:
             failed.append({"run_id": job["id"], "error": str(exc)})
     return {"executed": executed, "failed": failed}
 
 
-def complete_started_run_job(app: AppContext, run_id: str, request: ExecutionRequest) -> dict[str, Any]:
+async def complete_started_run_job(app: AppContext, run_id: str, request: ExecutionRequest) -> dict[str, Any]:
     try:
-        results = execute_run_request(app, request)
+        results = await execute_run_request(app, request)
     except Exception as exc:
         with app.connect() as conn, transaction(conn):
             mark_run_job_failed(conn, run_id, error=str(exc))

@@ -16,8 +16,10 @@ from .storage.repositories import worker_teams as team_repo
 from .team_views import team_task_dict
 
 
-MAX_ACCEPTED_EVIDENCE_ITEMS = 6
-MAX_ACCEPTED_FACTS = 8
+MAX_ACCEPTED_EVIDENCE_ITEMS = 3
+MAX_ACCEPTED_FACTS = 4
+MAX_EVIDENCE_LIST_ITEMS = 8
+MAX_EVIDENCE_TEXT_CHARS = 300
 
 
 def worker_team_memory_packet(
@@ -81,11 +83,11 @@ def _accepted_task_evidence(conn: DatabaseConnection, config: Config, task: dict
         "status": task["status"],
         "owned_paths": task.get("owned_paths", []),
         "result_ref": task["result_ref"],
-        "changed_files": _string_list(payload.get("changed_files")),
-        "created_artifacts": _string_list(payload.get("artifact_ids") or payload.get("artifacts")),
+        "changed_files": _string_list(payload.get("changed_files"))[:MAX_EVIDENCE_LIST_ITEMS],
+        "created_artifacts": _string_list(payload.get("artifact_ids") or payload.get("artifacts"))[:MAX_EVIDENCE_LIST_ITEMS],
         "accepted_facts": _accepted_facts(payload, structured_report),
-        "blocking_evidence": _string_list(blocker_report.get("evidence") if blocker_report else []),
-        "follow_up_dependencies": _string_list(blocker_report.get("dependencies") if blocker_report else []),
+        "blocking_evidence": _string_list(blocker_report.get("evidence") if blocker_report else [])[:MAX_EVIDENCE_LIST_ITEMS],
+        "follow_up_dependencies": _string_list(blocker_report.get("dependencies") if blocker_report else [])[:MAX_EVIDENCE_LIST_ITEMS],
     }
 
 
@@ -107,13 +109,20 @@ def _accepted_facts(payload: dict[str, Any], structured_report: dict[str, Any]) 
     if isinstance(notes, str) and notes.strip():
         facts.append(notes.strip())
     facts.extend(_string_list(structured_report.get("execution_notes")))
-    return facts[:MAX_ACCEPTED_FACTS]
+    return [_truncate_text(fact) for fact in facts[:MAX_ACCEPTED_FACTS]]
 
 
 def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
-    return [str(item) for item in value if str(item).strip()]
+    return [_truncate_text(str(item)) for item in value if str(item).strip()]
+
+
+def _truncate_text(value: str) -> str:
+    text = " ".join(value.split())
+    if len(text) <= MAX_EVIDENCE_TEXT_CHARS:
+        return text
+    return f"{text[:MAX_EVIDENCE_TEXT_CHARS - 3].rstrip()}..."
 
 
 def _task_text(task: dict[str, Any]) -> str:

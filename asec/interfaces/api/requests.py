@@ -222,23 +222,23 @@ class ExecutionRequest:
         background = parsing.body_bool(body, "background_async_worker_dispatch")
         async_dispatch = parsing.body_bool(body, "async_worker_dispatch")
         sync_dispatch = parsing.body_bool(body, "sync_worker_dispatch")
-        if sync_dispatch and async_dispatch:
-            raise InvalidRequest("sync_worker_dispatch cannot be combined with async_worker_dispatch")
-        if sync_dispatch and background:
-            raise InvalidRequest("sync_worker_dispatch cannot be combined with background_async_worker_dispatch")
+        if sync_dispatch:
+            raise InvalidRequest("sync_worker_dispatch is no longer supported on main execution surfaces")
         if background and not dispatch_workers:
             raise InvalidRequest("background async worker dispatch requires dispatch_workers")
+        if dispatch_workers:
+            async_dispatch = True
         max_ticks = parsing.body_int(body, "max_ticks")
         if mode == "run":
             max_ticks = parsing.required_body_int(body, "max_ticks")
             if max_ticks < 1:
                 raise InvalidRequest("max_ticks must be at least 1")
-            background = background or (dispatch_workers and not sync_dispatch)
+            background = background or dispatch_workers
             async_dispatch = async_dispatch or background
         elif mode == "run-job":
             if max_ticks is not None and max_ticks < 1:
                 raise InvalidRequest("max_ticks must be at least 1")
-            background = background or (dispatch_workers and not sync_dispatch)
+            background = background or dispatch_workers
             async_dispatch = async_dispatch or background
         elif background and not async_dispatch:
             raise InvalidRequest("background_async_worker_dispatch requires async_worker_dispatch")

@@ -14,6 +14,7 @@ from .tool_contracts import (
     SCOPED_CONTEXT_SYMBOL_LIMIT,
     TOOL_SCHEMA_EXAMPLES,
 )
+from .validation_obligations import task_validation_obligations
 
 
 def read_worker_system_prompt(config: Config) -> str:
@@ -162,13 +163,50 @@ def build_worker_execution_prompt(
                     "metadata_json_validation": "python -m json.tool <relative .asec/*.json> or prose/report evidence",
                 },
             },
+            "frontend_tool_dependency_policy": {
+                "frontend_plan_tool": "frontend_plan",
+                "gui_browser_validation_tool": "browser_automation",
+                "visual_analysis_tool": "visual_analysis",
+                "rules": [
+                    (
+                        "For frontend pixel-perfect analysis, workflow, or validation planning, request "
+                        "frontend_plan before implementation or browser validation."
+                    ),
+                    (
+                        "Use frontend_plan for plans/pixel-perfect-analysis.plan.md, "
+                        "plans/pixel-perfect-validation.plan.md, and plans/pixel_perfect_workflow.md."
+                    ),
+                    (
+                        "For frontend GUI or browser validation, request browser_automation after "
+                        "frontend_plan instead of inventing Playwright, Puppeteer, Selenium, screenshot, "
+                        "or pixel-diff scripts."
+                    ),
+                    (
+                        "For frontend repair from screenshots, heatmaps, overlays, or reference images, "
+                        "request visual_analysis after browser_automation or supplied fixtures and before edit_file."
+                    ),
+                    (
+                        "For picture-to-frontend implementation with reference images and no changed implementation, "
+                        "request frontend_plan first and visual_analysis second; defer browser_automation and edits."
+                    ),
+                    (
+                        "Use dependencies to report local_server, browser_automation_runtime, container_runtime, "
+                        "or local_process_server evidence gathered through supervised tools or approved fixtures."
+                    ),
+                    (
+                        "Do not claim browser/runtime readiness, screenshots, heatmaps, overlays, or pixel-diff "
+                        "metrics unless they came from approved browser_automation execution or supplied fixture "
+                        "observations."
+                    ),
+                ],
+            },
             "tool_request_contract": {
                 "enabled": enforce_tool_loop,
                 "shape": [
                     {
                         "tool_name": (
                             "write_file | edit_file | test_command | read_file | list_files | git_status | "
-                            "code_intelligence_query"
+                            "code_intelligence_query | frontend_plan | browser_automation | visual_analysis"
                         ),
                         "arguments": {},
                         "working_directory": ".",
@@ -225,6 +263,29 @@ def build_worker_execution_prompt(
                     "If any relevant test command failed or was not run, mark test-dependent deliverables unsatisfied or blocked.",
                     "If no code changed, use no_change_decision rather than code_change.",
                     "If a tool failed, reconcile it in deliverables before submitting the final worker_result.",
+                ],
+            },
+            "validation_obligation_contract": {
+                "field_name": "worker_result.validation_obligations",
+                "obligations": prompt_task.get("validation_obligations", []),
+                "rules": [
+                    "Each obligation is a proof obligation for one acceptance criterion.",
+                    "Do not mark an obligation satisfied unless a listed verifier command passed.",
+                    "For each satisfied obligation, include evidence with type test_result or tool_result, status passed, and ref matching the verifier command.",
+                    "If a verifier cannot be run, leave the obligation unsatisfied and report a blocker or failure instead of claiming completion.",
+                ],
+                "shape": [
+                    {
+                        "id": "VO1",
+                        "status": "satisfied",
+                        "evidence": [
+                            {
+                                "type": "test_result",
+                                "ref": "pytest tests/example.py",
+                                "status": "passed",
+                            }
+                        ],
+                    }
                 ],
             },
             "path_expansion_contract": {
@@ -294,7 +355,11 @@ def _worker_followup_prompt_payload(
         "prompt_mode": "tool_loop_followup_delta",
         "instruction": (
             "Continue the same supervised worker task using the prior stable context and contracts. "
-            "Use the new tool_traces to either request the next necessary supervised tools or return final worker_result."
+            "Use the new tool_traces to either request the next necessary supervised tools or return final worker_result. "
+            "When a failing test trace names an exact specs/ or tests/ file and the expected API, CLI output, "
+            "or assertion value is unclear, read that exact test file before guessing another implementation edit. "
+            "Do not rerun the same failing validation without first using new evidence from a focused read or making "
+            "an implementation edit, unless the trace shows a concrete transient failure."
         ),
         "task": task,
         "parent_task": parent_task,
@@ -302,8 +367,12 @@ def _worker_followup_prompt_payload(
             "context_bundle": "provided in round 1; request code_intelligence_query for omitted structured context",
             "tool_request_contract": "provided in round 1; valid tool names and argument schemas are unchanged",
             "test_command_policy": "provided in round 1; command allowlist restrictions are unchanged",
+            "public_spec_compatibility_contract": (
+                "provided in round 1; exact spec-visible APIs, return shapes, CLI options, and flags remain mandatory"
+            ),
             "deliverable_contract": "provided in round 1; final worker_result.deliverables still required",
             "path_expansion_contract": "provided in round 1; path expansion shape and rules are unchanged",
+            "validation_obligation_contract": "provided in round 1; final worker_result.validation_obligations still required when obligations are listed",
         },
         "discovery_contract": {
             "read_file_budget": {
@@ -382,6 +451,24 @@ def _small_task_initial_prompt_payload(
             "allowed": "repo-native tests/build/check commands only; no shell or interpreter eval",
             "preferred": task.get("test_expectations", []),
         },
+        "validation_obligation_contract": {
+            "field_name": "worker_result.validation_obligations",
+            "obligations": task.get("validation_obligations", []),
+            "rules": [
+                "A listed validation obligation is satisfied only by passed verifier evidence.",
+                "If validation has not passed, request the verifier command instead of claiming completion.",
+            ],
+        },
+        "public_spec_compatibility_contract": {
+            "source": "task acceptance criteria, test expectations, inline file context, and failing test traces",
+            "rules": [
+                "Treat public names used by specs as mandatory: imported classes/functions, called methods, return shapes, and exception behavior must match exactly.",
+                "Treat CLI examples and failing subprocess argv as mandatory command contracts: preserve option names, positional argument order, and output shape exactly.",
+                "Do not substitute plausible aliases for spec-visible APIs or flags; add compatibility wrappers if internal names differ.",
+                "When a test trace names a missing method, class, module entrypoint, option, or flag, fix that exact public surface before broader refactoring.",
+                "When a test trace names an exact specs/ or tests/ file and the expected value is still ambiguous, read that exact test file instead of guessing formatting or aliases.",
+            ],
+        },
         "result_expectation": (
             "Prefer tool requests over prose. If validation has not passed yet, return tool_execution_requests. "
             "Do not include blocker_report unless the task is actually blocked."
@@ -429,7 +516,18 @@ def _compact_stream(value: str, *, tool_name: str) -> str:
         failing_lines = [
             line
             for line in value.splitlines()
-            if line.startswith("FAILED ") or line.startswith("ERROR ") or "AssertionError" in line or "Traceback" in line
+            if (
+                line.startswith("FAILED ")
+                or line.startswith("ERROR ")
+                or line.startswith("E   ")
+                or "AssertionError" in line
+                or "AttributeError" in line
+                or "TypeError" in line
+                or "KeyError" in line
+                or "SyntaxError" in line
+                or "Failed: DID NOT RAISE" in line
+                or "Traceback" in line
+            )
         ][:20]
         if failing_lines:
             prefix = "\n".join(failing_lines)
@@ -608,6 +706,7 @@ def team_task_prompt_scope(
     for key in ["title", "goal", "owned_paths", "acceptance_criteria", "test_expectations", "metadata"]:
         if key in team_task:
             scoped_task[key] = team_task[key]
+    scoped_task["validation_obligations"] = task_validation_obligations(scoped_task)
     scoped_task["parent_task_id"] = task.get("id")
     scoped_task["worker_team_task_id"] = team_task.get("id")
     return scoped_task, task

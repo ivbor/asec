@@ -10,12 +10,30 @@ from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
 from ..runtime.config import Config
 from asec.control.models import TaskCreate
+from asec.planning.parent_task_contract import validate_parent_task_contract
 from .storage.repositories.tasks import get_task as get_task_row
 from .storage.repositories.tasks import insert_task, project_exists, update_task_owned_paths
 
 
-def create_task(conn: DatabaseConnection, config: Config, task: TaskCreate, *, actor: str = "operator") -> str:
+def create_task(
+    conn: DatabaseConnection,
+    config: Config,
+    task: TaskCreate,
+    *,
+    actor: str = "operator",
+    enforce_parent_contract: bool = False,
+) -> str:
     task.validate()
+    if enforce_parent_contract:
+        contract = validate_parent_task_contract(
+            title=task.title,
+            goal=task.goal,
+            owned_paths=task.owned_paths,
+            acceptance_criteria=task.acceptance_criteria,
+            test_expectations=task.test_expectations,
+        )
+        if not contract.passed:
+            raise ValueError("task parent contract is incomplete: " + "; ".join(contract.issues))
     if not project_exists(conn, task.project_id):
         raise ValueError(f"project not found: {task.project_id}")
     task_id = str(uuid.uuid4())

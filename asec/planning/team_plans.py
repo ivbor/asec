@@ -13,6 +13,7 @@ from ..runtime.config import Config
 from ..model_clients.base import ModelClient, ModelRequest, ModelResponse
 from ..model_clients.errors import classify_model_response
 from ..model_clients.invocations import create_model_invocation_result
+from ..model_clients.runtime_ledger import complete_model_with_runtime_ledger
 from asec.model_clients.models import ModelInvocationResultCreate
 from .storage.repositories import team_plans as team_plan_repo
 from .team_plan_ledger import initial_coordination_ledger, update_coordination_ledger
@@ -26,7 +27,53 @@ from .team_plan_views import package_dict, plan_dict
 from ..tracing import TraceContext, TraceEventCreate, record_trace_event
 
 
-def ensure_engineering_team_plan(
+class EngineeringTeamPlanModelError(ValueError):
+    def __init__(
+        self,
+        reason: str,
+        *,
+        attempts: list[tuple[str, TraceContext, ModelInvocationResultCreate]],
+        model_output: str,
+    ) -> None:
+        super().__init__(reason)
+        self.attempts = attempts
+        self.model_output = model_output
+
+
+def record_engineering_team_plan_model_attempts(
+    conn: DatabaseConnection,
+    config: Config,
+    exc: BaseException,
+    *,
+    actor: str,
+) -> list[str]:
+    attempts = getattr(exc, "attempts", None)
+    if not isinstance(attempts, list):
+        return []
+    recorded: list[str] = []
+    for item in attempts:
+        if not isinstance(item, tuple) or len(item) != 3:
+            continue
+        invocation_id, trace_context, invocation = item
+        if not isinstance(invocation_id, str) or not isinstance(invocation, ModelInvocationResultCreate):
+            continue
+        try:
+            recorded.append(
+                create_model_invocation_result(
+                    conn,
+                    config,
+                    invocation,
+                    actor=actor,
+                    trace_context=trace_context,
+                    invocation_id=invocation_id,
+                )
+            )
+        except Exception:
+            continue
+    return recorded
+
+
+async def ensure_engineering_team_plan(
     conn: DatabaseConnection,
     config: Config,
     *,
@@ -52,8 +99,9 @@ def ensure_engineering_team_plan(
         working_directory=str(config.root),
         metadata={"role": "engineering_lead", "task_id": task_id, "operation": "engineering_team_plan"},
     )
-    response = _complete_engineering_lead_model_with_trace(
+    response = await _complete_engineering_lead_model_with_trace(
         conn,
+        config,
         client,
         request,
         trace_context=trace_context,
@@ -73,35 +121,40 @@ def ensure_engineering_team_plan(
             resolution_strategy="reformulate_task",
             reason=validation_error,
         )
+    invocation = ModelInvocationResultCreate(
+        role="engineering_lead",
+        prompt=prompt,
+        output=response.content,
+        stderr=response.stderr,
+        project_id=task["project_id"],
+        task_id=task_id,
+        model=response.model,
+        token_usage=response.token_usage,
+        duration_ms=response.duration_ms,
+        exit_code=response.exit_code,
+        error_class=classification.error_class,
+        retryable=classification.retryable,
+        resolution_strategy=classification.resolution_strategy,
+        metadata={
+            "model_error_reason": classification.reason,
+            "operation": "engineering_team_plan",
+            "valid_team_plan": specs is not None,
+        },
+    )
     create_model_invocation_result(
         conn,
         config,
-        ModelInvocationResultCreate(
-            role="engineering_lead",
-            prompt=prompt,
-            output=response.content,
-            stderr=response.stderr,
-            project_id=task["project_id"],
-            task_id=task_id,
-            model=response.model,
-            token_usage=response.token_usage,
-            duration_ms=response.duration_ms,
-            exit_code=response.exit_code,
-            error_class=classification.error_class,
-            retryable=classification.retryable,
-            resolution_strategy=classification.resolution_strategy,
-            metadata={
-                "model_error_reason": classification.reason,
-                "operation": "engineering_team_plan",
-                "valid_team_plan": specs is not None,
-            },
-        ),
+        invocation,
         actor=actor,
         invocation_id=invocation_id,
         trace_context=trace_context,
     )
     if specs is None:
-        raise ValueError(f"engineering team plan failed validation: {classification.reason}")
+        raise EngineeringTeamPlanModelError(
+            f"engineering team plan failed validation: {classification.reason}",
+            attempts=[(invocation_id, trace_context, invocation)],
+            model_output=response.content,
+        )
     if classification.error_class != "none":
         raise ValueError(f"engineering team plan model failed: {classification.reason}")
     plan_id = _create_team_plan(
@@ -117,8 +170,9 @@ def ensure_engineering_team_plan(
     return get_engineering_team_plan(conn, plan_id)
 
 
-def _complete_engineering_lead_model_with_trace(
+async def _complete_engineering_lead_model_with_trace(
     conn: DatabaseConnection,
+    config: Config,
     client: ModelClient,
     request: ModelRequest,
     *,
@@ -131,33 +185,19 @@ def _complete_engineering_lead_model_with_trace(
         "task_id": request.metadata.get("task_id"),
         "operation": operation,
     }
-    _record_engineering_lead_model_trace_event(
+    return await complete_model_with_runtime_ledger(
         conn,
-        "model.invocation.requested",
+        config,
+        client,
+        request,
         context=trace_context,
         actor=actor,
-        summary=f"Engineering lead model invocation requested for {operation}",
-        status="requested",
+        role="engineering_lead",
+        operation=operation,
+        source="model.engineering_lead",
+        fallback_model="engineering-lead-client",
         metadata=metadata,
     )
-    _record_engineering_lead_model_trace_event(
-        conn,
-        "model.invocation.started",
-        context=trace_context,
-        actor=actor,
-        summary=f"Engineering lead model invocation started for {operation}",
-        status="started",
-        metadata=metadata,
-    )
-    try:
-        return client.complete(request)
-    except Exception as exc:
-        return ModelResponse(
-            content="",
-            exit_code=1,
-            stderr=f"{type(exc).__name__}: {exc}",
-            model="engineering-lead-client",
-        )
 
 
 def _record_engineering_lead_model_trace_event(

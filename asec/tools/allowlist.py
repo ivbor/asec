@@ -108,12 +108,22 @@ def test_command_permanent_denial_reason(command: list[str]) -> str | None:
 
 
 def test_command_policy_denial_reason(command: list[str]) -> str | None:
+    if not command:
+        return "test_command must name a command"
+    if command[0].startswith(("stderr=", "stdout=", "exit_code=", "command=")):
+        return "test_command must start with an executable name, not a tool-output label"
     if _is_interpreter_eval_command(command):
         return "arbitrary interpreter evaluation commands are forbidden and cannot be allowlisted"
     if _is_shell_eval_command(command):
         return "arbitrary shell evaluation commands are forbidden and cannot be allowlisted"
-    if not _is_builtin_test_command(command) and not _is_allowlistable_exact_command(command):
-        return "test_command must be an exact recognized test, build, check, or program-start command"
+    if _has_shell_control_fragment(command[1:]):
+        return "commands with shell control syntax are forbidden and cannot be allowlisted"
+    if _has_parent_or_absolute_path_argument(command[1:]):
+        return "commands with parent-directory or absolute path arguments are forbidden and cannot be allowlisted"
+    if _is_broad_generic_utility(command):
+        return "generic utility commands are too broad and cannot be allowlisted"
+    if _is_json_tool_command(command) and not _is_json_validation_command(command):
+        return "json.tool validation must target one repository-relative JSON file"
     return None
 
 
@@ -299,8 +309,6 @@ def _is_builtin_test_command(command: list[str]) -> bool:
     if not command:
         return False
     executable = Path(command[0]).name
-    if executable in {"npm", "pnpm", "yarn"}:
-        return _is_builtin_node_project_validation_command(command)
     if executable == "node":
         return _is_node_test_command(command)
     if executable == "pytest":
@@ -332,53 +340,6 @@ def _is_shell_eval_command(command: list[str]) -> bool:
     return executable in {"bash", "sh", "zsh", "fish", "dash"} and command[1] in {"-c", "-lc"}
 
 
-def _is_allowlistable_exact_command(command: list[str]) -> bool:
-    if not command:
-        return False
-    executable = Path(command[0]).name
-    if executable in {"npm", "pnpm", "yarn"}:
-        return _is_node_project_lifecycle_command(command)
-    if executable == "node":
-        return _is_node_test_command(command)
-    if executable.startswith("python"):
-        return _is_python_project_command(command)
-    if executable in {"go", "cargo", "mvn", "gradle", "gradlew"}:
-        return _is_compiled_project_command(command)
-    return False
-
-
-def _is_node_project_lifecycle_command(command: list[str]) -> bool:
-    if len(command) < 2:
-        return False
-    if len(command) >= 4 and command[1] == "--prefix":
-        prefix = command[2]
-        if not _is_safe_relative_directory(prefix):
-            return False
-        return _is_node_project_lifecycle_command([command[0], *command[3:]])
-    if command[1] in {"test", "start"}:
-        return _has_only_safe_extra_args(command[2:])
-    if len(command) >= 3 and command[1] == "run" and command[2] in {"test", "build", "check", "lint", "start", "dev"}:
-        return _has_only_safe_extra_args(command[3:])
-    return False
-
-
-def _is_builtin_node_project_validation_command(command: list[str]) -> bool:
-    if len(command) < 2:
-        return False
-    if len(command) >= 4 and command[1] == "--prefix":
-        prefix = command[2]
-        if not _is_safe_relative_directory(prefix):
-            return False
-        return _is_builtin_node_project_validation_command([command[0], *command[3:]])
-    if command[1] == "test":
-        return _has_only_safe_extra_args(command[2:])
-    if len(command) >= 3 and command[1] == "run" and (
-        command[2] in {"test", "build", "check", "lint"} or command[2].startswith("gate:")
-    ):
-        return _has_only_safe_extra_args(command[3:])
-    return False
-
-
 def _is_node_test_command(command: list[str]) -> bool:
     if len(command) < 2:
         return False
@@ -387,33 +348,61 @@ def _is_node_test_command(command: list[str]) -> bool:
     return _has_only_safe_extra_args(command[2:])
 
 
-def _is_python_project_command(command: list[str]) -> bool:
-    if len(command) >= 3 and command[1:3] in (["-m", "pytest"], ["-m", "unittest"], ["-m", "compileall"]):
-        return _has_only_safe_extra_args(command[3:])
-    if len(command) >= 3 and _is_safe_relative_path(command[1], suffix=".py"):
-        script_name = Path(command[1]).name
-        if script_name in {"manage.py", "app.py", "main.py"} and command[2] in {"check", "test", "runserver"}:
-            return _has_only_safe_extra_args(command[3:])
-    return False
-
-
-def _is_compiled_project_command(command: list[str]) -> bool:
-    if len(command) < 2:
-        return False
-    executable = Path(command[0]).name
-    allowed_subcommands = {
-        "go": {"test", "build"},
-        "cargo": {"test", "build", "check", "run"},
-        "mvn": {"test", "verify"},
-        "gradle": {"test", "check", "build", "bootRun"},
-        "gradlew": {"test", "check", "build", "bootRun"},
-    }
-    return command[1] in allowed_subcommands.get(executable, set()) and _has_only_safe_extra_args(command[2:])
-
-
 def _has_only_safe_extra_args(args: list[str]) -> bool:
     forbidden = {";", "&&", "||", "|", "`", "$(", ">", "<"}
     return all(not any(fragment in arg for fragment in forbidden) for arg in args)
+
+
+def _has_shell_control_fragment(args: list[str]) -> bool:
+    return not _has_only_safe_extra_args(args)
+
+
+def _has_parent_or_absolute_path_argument(args: list[str]) -> bool:
+    for arg in args:
+        if not arg or arg.startswith("-"):
+            continue
+        if "/" not in arg and "\\" not in arg:
+            continue
+        candidate = Path(arg)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            return True
+    return False
+
+
+def _is_broad_generic_utility(command: list[str]) -> bool:
+    if not command:
+        return False
+    executable = Path(command[0]).name
+    return executable in {
+        "awk",
+        "cat",
+        "chmod",
+        "chown",
+        "cp",
+        "curl",
+        "echo",
+        "false",
+        "find",
+        "grep",
+        "head",
+        "ls",
+        "mv",
+        "printf",
+        "pwd",
+        "rg",
+        "rm",
+        "sed",
+        "sleep",
+        "tail",
+        "tee",
+        "touch",
+        "true",
+        "wget",
+    }
+
+
+def _is_json_tool_command(command: list[str]) -> bool:
+    return len(command) >= 3 and Path(command[0]).name.startswith("python") and command[1:3] == ["-m", "json.tool"]
 
 
 def _is_json_validation_command(command: list[str]) -> bool:
@@ -425,8 +414,3 @@ def _is_json_validation_command(command: list[str]) -> bool:
 def _is_safe_relative_path(path: str, *, suffix: str) -> bool:
     candidate = Path(path)
     return not candidate.is_absolute() and ".." not in candidate.parts and path.endswith(suffix)
-
-
-def _is_safe_relative_directory(path: str) -> bool:
-    candidate = Path(path)
-    return bool(path) and not candidate.is_absolute() and ".." not in candidate.parts

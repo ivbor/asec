@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import shlex
 from typing import Any
@@ -25,13 +26,21 @@ def parse_model_decomposition(
     parent_task: sqlite3.Row,
     max_internal_tasks: int,
     allow_discovery_only: bool = False,
+    allowed_external_dependency_titles: list[str] | None = None,
 ) -> tuple[list[WorkerTeamTaskSpec] | None, str | None]:
-    try:
-        payload = json.loads(content)
-    except json.JSONDecodeError as exc:
-        return None, f"invalid JSON: {exc.msg}"
+    payload, json_error = _load_decomposition_json(content)
+    if json_error is not None:
+        return None, json_error
     if not isinstance(payload, dict):
         return None, "decomposition output must be a JSON object"
+    oversized_response = payload.get("oversized_response")
+    if isinstance(oversized_response, dict) and oversized_response.get("status") == "requires_further_parent_split":
+        if payload.get("status") == "requires_further_parent_split" or payload.get("internal_tasks"):
+            return None, "contradictory decomposition output: parent split cannot be combined with internal_tasks"
+        payload = oversized_response
+    if payload.get("status") == "requires_further_parent_split":
+        reason = _string_field(payload, "reason", fallback="team lead reported that the task exceeds worker-team decomposition limits")
+        return None, f"requires_further_parent_split: {reason}"
     raw_tasks = payload.get("internal_tasks")
     if not isinstance(raw_tasks, list) or not raw_tasks:
         return None, "internal_tasks must be a non-empty list"
@@ -40,6 +49,7 @@ def parse_model_decomposition(
     parent_owned_paths = json.loads(parent_task["owned_paths"])
     parent_acceptance = json.loads(parent_task["acceptance_criteria"])
     parent_tests = json.loads(parent_task["test_expectations"])
+    parent_acceptance_ids = _parent_acceptance_id_map(parent_task, parent_acceptance)
     specs: list[WorkerTeamTaskSpec] = []
     for index, item in enumerate(raw_tasks):
         if not isinstance(item, dict):
@@ -51,14 +61,28 @@ def parse_model_decomposition(
             parent_owned_paths=parent_owned_paths,
             parent_acceptance=parent_acceptance,
             parent_tests=parent_tests,
+            parent_acceptance_ids=parent_acceptance_ids,
             allow_discovery_only=allow_discovery_only,
         )
         if error is not None:
             return None, error
         assert spec is not None
         specs.append(spec)
+    dependency_error = _validate_dependency_graph(
+        specs,
+        allowed_external_dependency_titles=allowed_external_dependency_titles or [],
+    )
+    if dependency_error is not None:
+        return None, dependency_error
+    coverage_error = _validate_parent_contract_coverage(
+        specs,
+        parent_acceptance=parent_acceptance,
+        parent_tests=parent_tests,
+        parent_requires_implementation=_parent_task_intent(parent_task).requires_implementation,
+    )
+    if coverage_error is not None:
+        return None, coverage_error
     if _parent_task_intent(parent_task).requires_implementation:
-        specs = _order_foundational_implementation_slices(specs)
         specs = _order_implementation_before_regression_specs(specs)
         specs = _assign_validation_scopes(
             specs,
@@ -67,7 +91,7 @@ def parse_model_decomposition(
             parent_tests=parent_tests,
             max_internal_tasks=max_internal_tasks,
         )
-    specs = _order_specs_by_dependencies(specs)
+    specs = _order_specs_by_dependencies(specs, allowed_external_dependency_titles=allowed_external_dependency_titles or [])
     return specs, None
 
 
@@ -77,6 +101,7 @@ class PackageTaskView:
         self._package = package
 
     def __getitem__(self, key: str) -> Any:
+        metadata = self._package.get("metadata", {})
         if key == "title":
             return self._package["title"]
         if key == "goal":
@@ -86,11 +111,13 @@ class PackageTaskView:
         if key == "owned_paths":
             return json.dumps(self._package["owned_paths"])
         if key == "acceptance_criteria":
+            if isinstance(metadata, dict) and isinstance(metadata.get("parent_acceptance_owned"), list):
+                return json.dumps(metadata["parent_acceptance_owned"])
             return json.dumps(self._package["acceptance_criteria"])
         if key == "test_expectations":
             return json.dumps(self._package["test_expectations"])
         if key == "metadata":
-            return json.dumps(self._package.get("metadata", {}), sort_keys=True)
+            return json.dumps(metadata if isinstance(metadata, dict) else {}, sort_keys=True)
         return self._task[key]
 
 
@@ -102,6 +129,7 @@ def _parse_task_spec(
     parent_owned_paths: list[str],
     parent_acceptance: list[str],
     parent_tests: list[str],
+    parent_acceptance_ids: dict[str, str],
     allow_discovery_only: bool,
 ) -> tuple[WorkerTeamTaskSpec | None, str | None]:
     title = _string_field(item, "title", fallback=parent_task["title"])
@@ -138,6 +166,13 @@ def _parse_task_spec(
             "split this work into smaller worker tasks"
         )
     parent_intent = _parent_task_intent(parent_task)
+    focused_validation = _string_list_field(item, "focused_validation", fallback=[])
+    parent_acceptance_owned = _parent_acceptance_owned(
+        item,
+        acceptance=acceptance,
+        parent_acceptance=parent_acceptance,
+        parent_acceptance_ids=parent_acceptance_ids,
+    )
     intent_metadata = task_intent_metadata(
         task_kind=_string_field(item, "task_kind", fallback=_default_task_kind(estimated_writes)) or _default_task_kind(estimated_writes),
         deliverable_types=_string_list_field(item, "deliverable_types", fallback=[]),
@@ -169,6 +204,15 @@ def _parse_task_spec(
             "decomposed into pure discovery-only worker tasks; the worker slice must include inspect, decide, "
             "and implement-or-block responsibility"
         )
+    if (
+        parent_intent.requires_implementation
+        and estimated_writes > 0
+        and _only_parent_tests(tests, parent_tests)
+        and not focused_validation
+    ):
+        focused_validation = [
+            "Define or run the narrowest focused validation for this slice before using parent acceptance tests."
+        ]
     split_reason = _string_field(item, "split_reason", fallback="within worker read/write budget")
     parallel_group = _string_field(item, "parallel_group")
     max_read_file_requests = (
@@ -195,6 +239,14 @@ def _parse_task_spec(
                 "max_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
                 "max_read_file_requests": max_read_file_requests,
                 "read_policy": read_policy,
+                "validation_contract": _validation_contract(
+                    focused_validation=focused_validation,
+                    parent_acceptance_owned=parent_acceptance_owned,
+                    parent_acceptance_ids=parent_acceptance_ids,
+                    tests=tests,
+                    parent_tests=parent_tests,
+                    estimated_writes=estimated_writes,
+                ),
                 "split_reason": split_reason,
                 "parallel_group": parallel_group,
                 "implementation_pressure": parent_intent.requires_implementation,
@@ -210,6 +262,19 @@ def _string_field(item: dict[str, Any], name: str, *, fallback: str | None = Non
     if not isinstance(value, str) or not value.strip():
         return fallback
     return value.strip()
+
+
+def _load_decomposition_json(content: str) -> tuple[dict[str, Any] | Any | None, str | None]:
+    try:
+        return json.loads(content), None
+    except json.JSONDecodeError as exc:
+        repaired = re.sub(r',\s*""(?=\s*[},])', "", content)
+        if repaired != content:
+            try:
+                return json.loads(repaired), None
+            except json.JSONDecodeError:
+                pass
+        return None, f"invalid JSON: {exc.msg}"
 
 
 def _string_list_field(item: dict[str, Any], name: str, *, fallback: list[str]) -> list[str]:
@@ -295,6 +360,77 @@ def _read_policy(item: dict[str, Any], *, max_read_file_requests: int) -> dict[s
     }
 
 
+def _parent_acceptance_owned(
+    item: dict[str, Any],
+    *,
+    acceptance: list[str],
+    parent_acceptance: list[str],
+    parent_acceptance_ids: dict[str, str],
+) -> list[str]:
+    explicit_ids = _string_list_field(item, "parent_acceptance_owned_ids", fallback=[])
+    if explicit_ids:
+        id_to_criterion = {value: key for key, value in parent_acceptance_ids.items()}
+        return [id_to_criterion[criterion_id] for criterion_id in explicit_ids if criterion_id in id_to_criterion]
+    explicit = _string_list_field(item, "parent_acceptance_owned", fallback=[])
+    if explicit:
+        return _normalize_acceptance_references(explicit, parent_acceptance=parent_acceptance, parent_acceptance_ids=parent_acceptance_ids)
+    return [criterion for criterion in acceptance if criterion in parent_acceptance]
+
+
+def _normalize_acceptance_references(
+    references: list[str],
+    *,
+    parent_acceptance: list[str],
+    parent_acceptance_ids: dict[str, str],
+) -> list[str]:
+    id_to_criterion = {value.upper(): key for key, value in parent_acceptance_ids.items()}
+    lower_to_criterion = {criterion.lower(): criterion for criterion in parent_acceptance}
+    normalized: list[str] = []
+    for reference in references:
+        key = reference.strip()
+        mapped = id_to_criterion.get(key.upper()) or lower_to_criterion.get(key.lower()) or key
+        if mapped not in normalized:
+            normalized.append(mapped)
+    return normalized
+
+
+def _validation_contract(
+    *,
+    focused_validation: list[str],
+    parent_acceptance_owned: list[str],
+    parent_acceptance_ids: dict[str, str],
+    tests: list[str],
+    parent_tests: list[str],
+    estimated_writes: int,
+) -> dict[str, Any]:
+    parent_test_set = {test.strip() for test in parent_tests if test.strip()}
+    parent_validation = [test for test in tests if test.strip() in parent_test_set]
+    focused_tests = [test for test in tests if test.strip() not in parent_test_set]
+    if focused_validation:
+        focused_tests = _dedupe_strings([*focused_tests, *focused_validation])
+    return {
+        "schema_version": 1,
+        "primary_validation": focused_tests,
+        "parent_acceptance_owned": parent_acceptance_owned,
+        "parent_acceptance_owned_ids": [
+            parent_acceptance_ids[criterion]
+            for criterion in parent_acceptance_owned
+            if criterion in parent_acceptance_ids
+        ],
+        "parent_acceptance_id_map": dict(parent_acceptance_ids),
+        "parent_validation": parent_validation,
+        "parent_validation_role": "final_integration" if estimated_writes == 0 else "diagnostic_only",
+        "requires_focused_validation": estimated_writes > 0,
+    }
+
+
+def _only_parent_tests(tests: list[str], parent_tests: list[str]) -> bool:
+    if not tests or not parent_tests:
+        return False
+    parent_test_set = {test.strip() for test in parent_tests if test.strip()}
+    return all(test.strip() in parent_test_set for test in tests if test.strip())
+
+
 def _is_dependent_validation_slice(
     item: dict[str, Any],
     *,
@@ -377,38 +513,22 @@ def _order_implementation_before_regression_specs(specs: list[WorkerTeamTaskSpec
     return ordered + relocated if changed else specs
 
 
-def _order_foundational_implementation_slices(specs: list[WorkerTeamTaskSpec]) -> list[WorkerTeamTaskSpec]:
-    if len(specs) < 2:
-        return specs
-    foundation_titles = {spec.title for spec in specs if _is_foundational_implementation_slice(spec)}
-    if not foundation_titles:
-        return specs
-    foundations: list[WorkerTeamTaskSpec] = []
-    consumers: list[WorkerTeamTaskSpec] = []
-    changed = False
-    for spec in specs:
-        if spec.title in foundation_titles:
-            dependencies = [dependency for dependency in spec.dependencies if dependency in foundation_titles]
-            changed = changed or dependencies != spec.dependencies or len(consumers) > 0
-            foundations.append(_replace_spec_dependencies(spec, dependencies, reason="foundational implementation slice runs before consumers"))
-            continue
-        dependencies = list(spec.dependencies)
-        for title in foundation_titles:
-            if title not in dependencies:
-                dependencies.append(title)
-                changed = True
-        consumers.append(_replace_spec_dependencies(spec, dependencies, reason="consumer slice depends on foundational implementation"))
-    return foundations + consumers if changed else specs
-
-
-def _order_specs_by_dependencies(specs: list[WorkerTeamTaskSpec]) -> list[WorkerTeamTaskSpec]:
+def _order_specs_by_dependencies(
+    specs: list[WorkerTeamTaskSpec],
+    *,
+    allowed_external_dependency_titles: list[str] | None = None,
+) -> list[WorkerTeamTaskSpec]:
     title_to_spec = {spec.title: spec for spec in specs}
     if len(title_to_spec) != len(specs):
         return specs
+    external_titles = set(allowed_external_dependency_titles or [])
     known_dependencies = {
         spec.title: [dependency for dependency in spec.dependencies if dependency in title_to_spec] for spec in specs
     }
-    if any(len(known_dependencies[spec.title]) != len(spec.dependencies) for spec in specs):
+    if any(
+        any(dependency not in title_to_spec and dependency not in external_titles for dependency in spec.dependencies)
+        for spec in specs
+    ):
         return specs
 
     ordered: list[WorkerTeamTaskSpec] = []
@@ -423,6 +543,62 @@ def _order_specs_by_dependencies(specs: list[WorkerTeamTaskSpec]) -> list[Worker
             ordered_titles.add(spec.title)
             remaining.remove(spec)
     return ordered
+
+
+def _validate_dependency_graph(
+    specs: list[WorkerTeamTaskSpec],
+    *,
+    allowed_external_dependency_titles: list[str],
+) -> str | None:
+    titles = [spec.title for spec in specs]
+    duplicate_titles = sorted({title for title in titles if titles.count(title) > 1})
+    if duplicate_titles:
+        return f"internal task titles must be unique; duplicate titles: {', '.join(duplicate_titles)}"
+    known_titles = set(titles)
+    external_titles = set(allowed_external_dependency_titles)
+    for spec in specs:
+        unknown = [
+            dependency
+            for dependency in spec.dependencies
+            if dependency not in known_titles and dependency not in external_titles
+        ]
+        if unknown:
+            return (
+                f"internal task {spec.title!r} depends on unknown internal task(s): "
+                f"{', '.join(unknown)}"
+            )
+        if spec.title in spec.dependencies:
+            return f"internal task {spec.title!r} must not depend on itself"
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    stack: list[str] = []
+    dependencies_by_title = {spec.title: list(spec.dependencies) for spec in specs}
+
+    def visit(title: str) -> list[str] | None:
+        if title in visiting:
+            start = stack.index(title) if title in stack else 0
+            return stack[start:] + [title]
+        if title in visited:
+            return None
+        visiting.add(title)
+        stack.append(title)
+        for dependency in dependencies_by_title[title]:
+            if dependency not in known_titles:
+                continue
+            cycle = visit(dependency)
+            if cycle is not None:
+                return cycle
+        stack.pop()
+        visiting.remove(title)
+        visited.add(title)
+        return None
+
+    for title in titles:
+        cycle = visit(title)
+        if cycle is not None:
+            return f"internal task dependency graph contains a cycle: {' -> '.join(cycle)}"
+    return None
 
 
 def _assign_validation_scopes(
@@ -452,15 +628,13 @@ def _assign_validation_scopes(
     if has_parent_validation:
         return scoped
     if len(scoped) >= max_internal_tasks:
-        dependency_titles = [spec.title for spec in implementation_specs[:-1]]
-        return scoped[:-1] + [
-            _parent_validation_spec(
-                parent_owned_paths=parent_owned_paths,
-                parent_acceptance=parent_acceptance,
-                parent_tests=parent_tests,
-                implementation_titles=dependency_titles,
-                split_reason="auto-replaced final capped slice with parent validation",
+        return [
+            _with_parent_validation_needed(
+                spec,
+                implementation_titles=implementation_titles,
+                reason="parent validation requires an additional worker-team slice; implementation slices were preserved",
             )
+            for spec in scoped
         ]
     return scoped + [
         _parent_validation_spec(
@@ -497,6 +671,14 @@ def _parent_validation_spec(
             "max_writes_per_worker": DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
             "max_read_file_requests": MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS,
             "validation_scope": "parent",
+            "validation_contract": {
+                "schema_version": 1,
+                "primary_validation": list(parent_tests),
+                "parent_acceptance_owned": list(parent_acceptance),
+                "parent_validation": list(parent_tests),
+                "parent_validation_role": "final_integration",
+                "requires_focused_validation": False,
+            },
             "verification_only": True,
             "implementation_pressure": False,
             "task_intent": task_intent_metadata(
@@ -538,6 +720,32 @@ def _with_validation_scope(spec: WorkerTeamTaskSpec, scope: str) -> WorkerTeamTa
         dependencies=spec.dependencies,
         assigned_role=spec.assigned_role,
         metadata={**metadata, "validation_scope": scope},
+    )
+
+
+def _with_parent_validation_needed(
+    spec: WorkerTeamTaskSpec,
+    *,
+    implementation_titles: list[str],
+    reason: str,
+) -> WorkerTeamTaskSpec:
+    metadata = spec.metadata if isinstance(spec.metadata, dict) else {}
+    if metadata.get("parent_validation_needed") is True:
+        return spec
+    return WorkerTeamTaskSpec(
+        title=spec.title,
+        goal=spec.goal,
+        owned_paths=spec.owned_paths,
+        acceptance_criteria=spec.acceptance_criteria,
+        test_expectations=spec.test_expectations,
+        dependencies=spec.dependencies,
+        assigned_role=spec.assigned_role,
+        metadata={
+            **metadata,
+            "parent_validation_needed": True,
+            "parent_validation_needed_reason": reason,
+            "parent_validation_dependencies": list(implementation_titles),
+        },
     )
 
 
@@ -589,15 +797,6 @@ def _is_code_implementation_slice(spec: WorkerTeamTaskSpec) -> bool:
     )
 
 
-def _is_foundational_implementation_slice(spec: WorkerTeamTaskSpec) -> bool:
-    if not _is_code_implementation_slice(spec):
-        return False
-    text = _spec_text(spec)
-    foundation_terms = ("model", "storage", "schema", "data structure", "data model", "core")
-    consumer_terms = ("cli", "command", "list", "filter", "render", "display", "sort")
-    return any(term in text for term in foundation_terms) and not any(term in text for term in consumer_terms)
-
-
 def _is_dependent_validation_spec(spec: WorkerTeamTaskSpec) -> bool:
     estimated_writes = _estimated_writes(spec)
     return estimated_writes == 0 and bool(spec.dependencies) and any(
@@ -630,10 +829,89 @@ def _dedupe_strings(values: list[str]) -> list[str]:
     return result
 
 
+def _acceptance_id_map(parent_acceptance: list[str]) -> dict[str, str]:
+    return {criterion: f"AC{index}" for index, criterion in enumerate(parent_acceptance, start=1) if criterion}
+
+
+def _parent_acceptance_id_map(parent_task: sqlite3.Row, parent_acceptance: list[str]) -> dict[str, str]:
+    try:
+        metadata = json.loads(parent_task["metadata"])
+    except (IndexError, KeyError, TypeError, json.JSONDecodeError):
+        metadata = {}
+    if isinstance(metadata, dict) and isinstance(metadata.get("parent_acceptance_id_map"), dict):
+        mapped = {
+            criterion: str(metadata["parent_acceptance_id_map"][criterion])
+            for criterion in parent_acceptance
+            if criterion in metadata["parent_acceptance_id_map"]
+        }
+        if len(mapped) == len([criterion for criterion in parent_acceptance if criterion]):
+            return mapped
+    return _acceptance_id_map(parent_acceptance)
+
+
 def _estimated_writes(spec: WorkerTeamTaskSpec) -> int:
     metadata = spec.metadata if isinstance(spec.metadata, dict) else {}
     value = metadata.get("estimated_writes")
     return value if isinstance(value, int) else 0
+
+
+def _validate_parent_contract_coverage(
+    specs: list[WorkerTeamTaskSpec],
+    *,
+    parent_acceptance: list[str],
+    parent_tests: list[str],
+    parent_requires_implementation: bool,
+) -> str | None:
+    if not specs or not parent_acceptance:
+        return None
+    implementation_specs = [spec for spec in specs if _estimated_writes(spec) > 0]
+    parent_acceptance_set = {criterion for criterion in parent_acceptance if criterion}
+    covered_by_implementation: set[str] = set()
+    for index, spec in enumerate(specs):
+        metadata = spec.metadata if isinstance(spec.metadata, dict) else {}
+        contract = metadata.get("validation_contract") if isinstance(metadata.get("validation_contract"), dict) else {}
+        owned = _string_list(contract.get("parent_acceptance_owned"))
+        invalid_owned = [criterion for criterion in owned if criterion not in parent_acceptance_set]
+        if invalid_owned:
+            return (
+                f"internal_tasks[{index}].parent_acceptance_owned references criteria outside parent acceptance: "
+                + ", ".join(invalid_owned)
+            )
+        if (
+            len(parent_acceptance) > 1
+            and len(implementation_specs) > 1
+            and _estimated_writes(spec) > 0
+            and spec.acceptance_criteria == parent_acceptance
+        ):
+            return (
+                f"internal_tasks[{index}].acceptance_criteria inherits the full parent contract in a multi-slice "
+                "decomposition; assign only the criteria owned by this slice"
+            )
+        if parent_requires_implementation and _estimated_writes(spec) > 0:
+            covered_by_implementation.update(owned)
+            primary_validation = _string_list(contract.get("primary_validation"))
+            parent_validation = set(_string_list(contract.get("parent_validation")))
+            focused_validation = [item for item in primary_validation if item not in parent_validation]
+            if len(implementation_specs) > 1 and not focused_validation:
+                return (
+                    f"internal_tasks[{index}] is an implementation slice without focused validation; "
+                    "include focused_validation for the slice instead of relying only on parent validation"
+                )
+            if not owned:
+                return (
+                    f"internal_tasks[{index}] is an implementation slice without parent_acceptance_owned; "
+                    "assign at least one exact parent acceptance criterion to the slice"
+                )
+    missing = [criterion for criterion in parent_acceptance if criterion not in covered_by_implementation]
+    if parent_requires_implementation and implementation_specs and missing:
+        return "parent acceptance criteria are not owned by any implementation slice: " + ", ".join(missing)
+    return None
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
 def _parent_task_intent(parent_task: sqlite3.Row):

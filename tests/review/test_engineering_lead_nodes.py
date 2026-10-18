@@ -84,7 +84,7 @@ def test_related_work_packet_keeps_related_items_and_summarizes_unrelated(conn, 
             owner_role="docs",
             owned_paths=["docs/unrelated.md"],
             acceptance_criteria=["docs are updated"],
-            test_expectations=["manual review"],
+            test_expectations=["manual review verifies docs are updated"],
         ),
     )
 
@@ -555,6 +555,37 @@ def test_worker_triage_requests_changes_for_tool_contract_errors(conn, config):
     assert triage["action_label"] == "tool_contract_correction_required"
     assert triage["recommended_operator_decision"] == "request_changes"
     assert triage["reason"] == "worker used invalid supervised tool request schemas"
+
+
+def test_worker_triage_sends_corrected_tool_contract_history_to_implementation_review(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
+    submit_worker_result(
+        conn,
+        config,
+        WorkerResultCreate(
+            worker_run_id=run_id,
+            changed_files=["pkg/module.py"],
+            test_status="passed",
+            tests_run=["python -m pytest tests"],
+            acceptance_criteria_coverage=["task is covered"],
+            failure_records=[
+                {
+                    "error_class": "tool_contract_error",
+                    "source": "tool_execution",
+                    "retryable": True,
+                    "operator_action": "request_tool_contract_correction",
+                    "summary": "invalid edit_file request was corrected by a later supervised edit",
+                }
+            ],
+            notes="The worker corrected the tool request and passed validation.",
+        ),
+    )
+
+    triage = triage_worker_result(conn, config, worker_run_id=run_id)
+
+    assert triage["recommended_action"] == "implementation_review"
+    assert triage["recommended_operator_decision"] is None
 
 
 def test_worker_triage_requests_changes_for_result_contract_errors(conn, config):

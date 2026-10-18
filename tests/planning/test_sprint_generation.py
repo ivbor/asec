@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -5,7 +6,7 @@ from asec.control.capabilities import upsert_capability
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.planning.architecture_versions import create_architecture_package_revision
 from asec.planning.models import ArchitecturePackageRevisionCreate, TeamBoundaryCreate
-from asec.planning.sprint_generation import generate_sprint_plan_from_model
+from asec.planning.sprint_generation import _parse_sprint_response, generate_sprint_plan_from_model
 from asec.planning.sprint_tasks import list_sprint_task_candidates
 from asec.planning.team_boundaries import create_team_boundary
 from tests.planning.test_architecture import approve_project_requirements, make_project
@@ -16,7 +17,7 @@ class SprintPlannerCapturingClient:
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
 
-    def complete(self, request: ModelRequest) -> ModelResponse:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.requests.append(request)
         prompt = json.loads(request.prompt)
         return ModelResponse(
@@ -94,7 +95,7 @@ def test_sprint_generation_includes_known_capabilities_in_model_input(conn, conf
     )
     client = SprintPlannerCapturingClient()
 
-    result = generate_sprint_plan_from_model(conn, config, project_id=project_id, client=client)
+    result = asyncio.run(generate_sprint_plan_from_model(conn, config, project_id=project_id, client=client))
 
     prompt = json.loads(client.requests[0].prompt)
     assert result.status == "done"
@@ -111,3 +112,74 @@ def test_sprint_generation_includes_known_capabilities_in_model_input(conn, conf
     ]
     candidates = list_sprint_task_candidates(conn, sprint_plan_id=result.sprint_plan_id)
     assert [candidate["title"] for candidate in candidates] == ["Add planning capability context"]
+
+
+def test_sprint_generation_parser_accepts_parent_split_response():
+    payload, validation = _parse_sprint_response(
+        json.dumps(
+            {
+                "status": "requires_further_parent_split",
+                "reason": "architecture revision spans unrelated APIs and UI workflows",
+                "suggested_parent_tasks": [
+                    {
+                        "title": "API workflow",
+                        "goal": "Implement the bounded API workflow.",
+                        "owned_paths": ["asec/interfaces/api"],
+                        "acceptance_criteria": ["API workflow handles approved requests"],
+                        "test_expectations": ["pytest tests/interfaces/test_api_routes.py"],
+                        "dependency_notes": [],
+                    }
+                ],
+            }
+        ),
+        project_id="project-1",
+        package_id="package-1",
+        revision_id="revision-1",
+    )
+
+    assert validation.passed is False
+    assert payload["blockers"] == [
+        "requires_further_parent_split: architecture revision spans unrelated APIs and UI workflows"
+    ]
+
+
+def test_sprint_generation_parser_rejects_unresolved_candidate_dependencies():
+    payload, validation = _parse_sprint_response(
+        json.dumps(
+            {
+                "sprint_plan": {
+                    "project_id": "project-1",
+                    "architecture_package_id": "package-1",
+                    "architecture_revision_id": "revision-1",
+                    "number": 1,
+                    "goal": "Create bounded task parents.",
+                },
+                "task_candidates": [
+                    {
+                        "title": "Implement API",
+                        "goal": "Implement the API request lifecycle.",
+                        "owner_role": "backend",
+                        "owned_paths": ["asec/interfaces/api"],
+                        "dependencies": ["Hidden discovery output"],
+                        "required_capabilities": [],
+                        "acceptance_criteria": ["API requests persist and return status"],
+                        "test_expectations": ["pytest tests/interfaces/test_api_routes.py"],
+                        "risk_notes": [],
+                    }
+                ],
+                "capability_review": {
+                    "required_capabilities": [],
+                    "known_gaps": [],
+                    "waiver_recommendations": [],
+                },
+                "risks": [],
+                "next_action": "create_draft_sprint_plan",
+            }
+        ),
+        project_id="project-1",
+        package_id="package-1",
+        revision_id="revision-1",
+    )
+
+    assert validation.passed is False
+    assert any("dependency must reference" in failure for failure in validation.failures)
