@@ -15,6 +15,7 @@ from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
 from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
+from asec.control_plane.unblock import replan_parent
 from asec.graph.main import run_main_tick_async
 from asec.model_clients.codex_cli import CodexCliClient
 from asec.planning.parent_task_split import descendant_tasks_for_parent_split
@@ -82,6 +83,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         task_results = []
         sprint_worker_run_ids = []
         worker_team_id = None
+        operator_replans = 0
         for _tick in range(max_ticks):
             result = run_main_tick(
                 conn,
@@ -98,6 +100,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                     timeout_seconds=timeout_seconds,
                 ),
                 isolate_worktrees=False,
+                automatic_team_recovery=False,
                 max_tool_rounds=max_tool_rounds,
                 execute_metadata={
                     "mode": "live_product_e2e_benchmark",
@@ -121,6 +124,11 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 task_results.extend(result.dispatch_result.task_results)
                 for item in result.dispatch_result.task_results:
                     worker_team_id = worker_team_id or item.worker_team_id
+            if get_task(conn, task_id)["status"] == "blocked" and worker_team_id is not None and operator_replans < 1:
+                operator_replans += 1
+                replan_parent(conn, config, worker_team_id=worker_team_id, actor="live_operator")
+                conn.commit()
+                continue
             if get_task(conn, task_id)["status"] == "needs_review":
                 completed = _run_specs(target_repo)
                 if completed.returncode == 0:

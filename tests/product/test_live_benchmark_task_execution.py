@@ -16,6 +16,7 @@ from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
 from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
+from asec.control_plane.unblock import replan_parent
 from asec.graph.main import run_main_tick_async
 from asec.model_clients.codex_cli import CodexCliClient
 from asec.policies import policy_kind
@@ -140,6 +141,7 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
                         timeout_seconds=timeout_seconds,
                     ),
                     isolate_worktrees=False,
+                    automatic_team_recovery=False,
                     max_tool_rounds=max_tool_rounds,
                     execute_metadata={
                         "mode": "live_benchmark_task",
@@ -212,14 +214,7 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
                     )
                 ):
                     operator_unblocks += 1
-                    operator_result = asyncio.run(
-                        apply_worker_team_review_decision(
-                            conn,
-                            config,
-                            worker_team_id=worker_team_id,
-                            actor="benchmark_operator",
-                        )
-                    )
+                    operator_result = replan_parent(conn, config, worker_team_id=worker_team_id, actor="benchmark_operator")
                     conn.commit()
                     progress_after_operator = _live_progress_snapshot(
                         conn,
