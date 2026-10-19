@@ -9,6 +9,7 @@ import json
 from asec.control.tasks import get_task
 from asec.control.storage.repositories.tasks import get_task_sprint_id
 from asec.graph.main.action_helpers import blocked_action, skipped_action
+from asec.graph.main.operator_escalations import escalate_terminal_team
 from asec.graph.main.results import MainTickActionResult
 from asec.planning.pm import list_interview_turns
 from asec.review.engineering_lead import (
@@ -57,6 +58,7 @@ async def review_submitted_worker_results(
     project_id: str | None,
     actor: str,
     team_lead_client_factory: Any = None,
+    automatic_team_recovery: bool = True,
 ) -> list[MainTickActionResult]:
     rows = list_worker_runs_for_main_review(conn, project_id=project_id, status="submitted_for_review")
     actions: list[MainTickActionResult] = []
@@ -191,6 +193,7 @@ async def review_submitted_worker_results(
             project_id=project_id,
             actor=actor,
             team_lead_client_factory=team_lead_client_factory,
+            automatic_team_recovery=automatic_team_recovery,
         )
     )
     return actions
@@ -203,6 +206,7 @@ async def review_completed_worker_teams(
     project_id: str | None,
     actor: str,
     team_lead_client_factory: Any = None,
+    automatic_team_recovery: bool = True,
 ) -> list[MainTickActionResult]:
     actions: list[MainTickActionResult] = []
     actions.extend(_finalize_accepted_reopened_worker_teams(conn, config, project_id=project_id, actor=actor))
@@ -210,6 +214,17 @@ async def review_completed_worker_teams(
     for status in ["succeeded", "blocked", "failed"]:
         for team in list_worker_teams(conn, project_id=project_id, status=status):
             try:
+                if not automatic_team_recovery and team["status"] in {"blocked", "failed"}:
+                    escalation, created = escalate_terminal_team(conn, config, team=team, actor=actor)
+                    actions.append(
+                        blocked_action(
+                            "operator_escalation.create" if created else "operator_escalation.skip",
+                            "worker_team", team["id"],
+                            "terminal worker team awaits operator action",
+                            metadata={"task_id": team["task_id"], "operator_escalation": escalation},
+                        )
+                    )
+                    continue
                 if _parent_team_review_acceptance_already_applied(team):
                     transitioned = False
                     if team["status"] == "succeeded":

@@ -18,6 +18,7 @@ async def review_worker_results_node(conn: DatabaseConnection, _context: TraceCo
         project_id=state_project_id(state),
         actor=state_actor(state),
         team_lead_client_factory=state.get("team_lead_client_factory"),
+        automatic_team_recovery=bool(state.get("automatic_team_recovery", True)),
     )
     append_actions(state, actions)
     return node_result("review_worker_results", actions)

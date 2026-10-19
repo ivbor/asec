@@ -28,6 +28,7 @@ class MainTickOptions:
     isolate_worktrees: bool = True
     async_worker_dispatch: bool = True
     background_async_worker_dispatch: bool = False
+    automatic_team_recovery: bool = True
     execute_metadata: dict[str, object] | None = None
 
     def validate(self) -> "MainTickOptions":
@@ -62,6 +63,7 @@ def build_main_tick_state(config: Config, options: MainTickOptions) -> dict[str,
         "isolate_worktrees": options.isolate_worktrees,
         "async_worker_dispatch": options.async_worker_dispatch,
         "background_async_worker_dispatch": options.background_async_worker_dispatch,
+        "automatic_team_recovery": options.automatic_team_recovery,
         "execute_metadata": options.execute_metadata or {"mode": "main_tick_server"},
     }
 
