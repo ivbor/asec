@@ -14,6 +14,11 @@ from asec.worker.async_dispatch_jobs import (
     recover_running_async_dispatch_job,
     retry_failed_async_dispatch_job,
 )
+from asec.worker.storage.repositories import worker_dispatcher as dispatcher_repo
+from asec.worker.worker_teams import get_worker_team
+from asec.planning.storage.repositories import team_plans as team_plan_repo
+from asec.monitoring.artifacts import now
+from asec.monitoring.audit import record_event
 
 from .autonomy import apply_safe_review_decision
 from .reviews import apply_worker_team_review_decision
@@ -110,3 +115,25 @@ def apply_worker_team_review(
         actor=actor,
     ))
     return {"action": "apply_worker_team_review", **result}
+
+
+def replan_parent(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    worker_team_id: str,
+    actor: str = "operator",
+) -> dict[str, Any]:
+    """Supersede the failed plan so the next dispatch creates a replacement DAG."""
+    team = get_worker_team(conn, worker_team_id)
+    task_id = str(team["task_id"])
+    active_plan = team_plan_repo.get_active_team_plan(conn, task_id)
+    if active_plan is not None:
+        team_plan_repo.update_team_plan_status(conn, plan_id=str(active_plan["id"]), status="superseded")
+    dispatcher_repo.set_task_status(conn, task_id=task_id, status="ready", updated_at=now())
+    record_event(
+        conn, config, actor=actor, event_type="task.parent_replan_requested", target_type="task", target_id=task_id,
+        metadata={"worker_team_id": worker_team_id, "superseded_plan_id": active_plan["id"] if active_plan else None},
+    )
+    return {"applied": True, "action": "replan_parent", "task_id": task_id, "worker_team_id": worker_team_id,
+            "superseded_plan_id": active_plan["id"] if active_plan else None, "task_status": "ready"}

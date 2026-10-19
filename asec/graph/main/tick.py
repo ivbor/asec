@@ -92,6 +92,7 @@ async def run_main_loop_async(
     isolate_worktrees: bool = True,
     async_worker_dispatch: bool = False,
     background_async_worker_dispatch: bool = False,
+    automatic_team_recovery: bool = True,
     execute_metadata: dict[str, object] | None = None,
 ) -> list[MainTickResult]:
     if interval_seconds <= 0:
@@ -123,6 +124,7 @@ async def run_main_loop_async(
                     isolate_worktrees=isolate_worktrees,
                     async_worker_dispatch=async_worker_dispatch or dispatch_workers,
                     background_async_worker_dispatch=background_async_worker_dispatch or dispatch_workers,
+                    automatic_team_recovery=automatic_team_recovery,
                     execute_metadata=execute_metadata,
                 )
                 results.append(result)

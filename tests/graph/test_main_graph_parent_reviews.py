@@ -19,6 +19,31 @@ from tests.graph.test_main_graph_nodes import create_worker_team_parent_review, 
 from tests.integration.test_main_tick import _planned_task
 
 
+def test_flat_recovery_escalates_terminal_team_without_creating_continuations(conn, config):
+    project_id, task_id = _planned_task(conn, config)
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    [team_task_id] = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec(title="Blocked slice", goal="Do bounded work.", owned_paths=["pkg"], acceptance_criteria=["done"])],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=team_task_id, status="blocked", blocker="scope missing")
+    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
+
+    first = run_main_tick(conn, config, project_id=project_id, automatic_team_recovery=False)
+    second = run_main_tick(conn, config, project_id=project_id, automatic_team_recovery=False)
+
+    assert any(action.action_type == "operator_escalation.create" for action in first.actions)
+    assert any(action.action_type == "operator_escalation.skip" for action in second.actions)
+    team = list_worker_teams(conn, task_id=task_id)[0]
+    assert team["status"] == "blocked"
+    assert get_task(conn, task_id)["status"] == "blocked"
+    assert team["metadata"]["operator_escalation"]["available_actions"] == [
+        "retry_node", "replan_parent", "expand_scope_and_replan", "accept_with_exception", "abandon"
+    ]
+
+
 def test_main_tick_creates_parent_review_for_completed_worker_team(conn, config):
     project_id, task_id = _planned_task(conn, config)
     team_id = create_worker_team(conn, config, task_id=task_id)

@@ -5,6 +5,7 @@ from .unblock import (
     abandon_async_dispatch,
     apply_safe_worker_review,
     apply_worker_team_review,
+    replan_parent,
     recover_async_dispatch,
     retry_async_dispatch,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "apply_safe_worker_review",
     "apply_worker_run_decision",
     "apply_worker_team_review",
+    "replan_parent",
     "apply_worker_team_review_decision",
     "get_work_queue",
     "recover_async_dispatch",
