@@ -77,7 +77,7 @@ def test_parse_team_plan_accepts_parent_acceptance_owned_ids():
         goal="Do package work.",
         owner_role="engineer",
         owned_paths=json.dumps(["pkg"]),
-        acceptance_criteria=json.dumps(["first behavior works", "second behavior works"]),
+        acceptance_criteria=json.dumps(["first behavior works"]),
         test_expectations=json.dumps(["pytest"]),
     )
     content = json.dumps(
@@ -103,7 +103,7 @@ def test_parse_team_plan_accepts_parent_acceptance_owned_ids():
     assert specs[0].metadata["parent_acceptance_owned_ids"] == ["AC1"]
 
 
-def test_parse_team_plan_normalizes_parent_acceptance_owned_aliases():
+def test_parse_team_plan_rejects_unassigned_declared_parent_acceptance():
     parent = ParentTask(
         id="task-1",
         title="Parent",
@@ -111,6 +111,37 @@ def test_parse_team_plan_normalizes_parent_acceptance_owned_aliases():
         owner_role="engineer",
         owned_paths=json.dumps(["pkg"]),
         acceptance_criteria=json.dumps(["first behavior works", "second behavior works"]),
+        test_expectations=json.dumps(["pytest"]),
+    )
+    content = json.dumps(
+        {
+            "team_packages": [
+                {
+                    "title": "First package",
+                    "goal": "Implement first behavior.",
+                    "owned_paths": ["pkg/first"],
+                    "parent_acceptance_owned_ids": ["AC1"],
+                    "estimated_worker_slices": 1,
+                }
+            ]
+        }
+    )
+
+    specs, _, validation_error = parse_team_plan(content, parent_task=parent, max_parallel_teams=1)
+
+    assert specs is None
+    assert validation_error is not None
+    assert "leaves parent acceptance criteria unassigned" in validation_error
+
+
+def test_parse_team_plan_normalizes_parent_acceptance_owned_aliases():
+    parent = ParentTask(
+        id="task-1",
+        title="Parent",
+        goal="Do package work.",
+        owner_role="engineer",
+        owned_paths=json.dumps(["pkg"]),
+        acceptance_criteria=json.dumps(["first behavior works"]),
         test_expectations=json.dumps(["pytest"]),
     )
     content = json.dumps(

@@ -148,6 +148,8 @@ def parse_team_plan(
     parent_tests = json.loads(parent_task["test_expectations"])
     specs: list[EngineeringTeamPackageSpec] = []
     seen_titles: set[str] = set()
+    assigned_parent_acceptance: set[str] = set()
+    declares_parent_acceptance_ownership = False
     for index, item in enumerate(raw_packages):
         if not isinstance(item, dict):
             return None, "", f"team_packages[{index}] must be an object"
@@ -173,6 +175,12 @@ def parse_team_plan(
                 f"team_packages[{index}].parent_acceptance_owned references criteria outside parent acceptance: "
                 + ", ".join(unknown_owned)
             )
+        # Legacy plans predate explicit ownership.  Once a plan uses the
+        # contract fields, however, its declared ownership is authoritative
+        # and must cover the whole parent contract before dispatch.
+        if item.get("parent_acceptance_owned") or item.get("parent_acceptance_owned_ids"):
+            declares_parent_acceptance_ownership = True
+            assigned_parent_acceptance.update(parent_acceptance_owned)
         tests = _string_list_field(item, "test_expectations", fallback=parent_tests)
         dependencies = _string_list_field(item, "dependencies", fallback=[])
         for dependency in dependencies:
@@ -246,6 +254,15 @@ def parse_team_plan(
                 },
             )
         )
+    if declares_parent_acceptance_ownership:
+        missing_parent_acceptance = [
+            criterion for criterion in parent_acceptance if criterion not in assigned_parent_acceptance
+        ]
+        if missing_parent_acceptance:
+            return None, "", (
+                "engineering team plan leaves parent acceptance criteria unassigned: "
+                + "; ".join(missing_parent_acceptance)
+            )
     return specs, _string_field(payload, "rationale", fallback="engineering lead split task into worker teams") or "", None
 
 
