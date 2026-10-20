@@ -85,10 +85,12 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         sprint_worker_run_ids = []
         worker_team_id = None
         operator_replans = 0
+        remaining_ticks = max_ticks
         # A bounded operator replan is an external state transition, not a
-        # worker-execution tick.  Reserve one follow-up tick for each allowed
-        # replan so the replacement DAG can actually be generated.
-        for _tick in range(max_ticks + max_operator_replans):
+        # worker-execution tick.  It grants its follow-up tick when it occurs,
+        # including when the block is discovered on the final normal tick.
+        while remaining_ticks > 0:
+            remaining_ticks -= 1
             result = run_main_tick(
                 conn,
                 config,
@@ -136,6 +138,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 operator_replans += 1
                 replan_parent(conn, config, worker_team_id=worker_team_id, actor="live_operator")
                 conn.commit()
+                remaining_ticks += 1
                 continue
             if get_task(conn, task_id)["status"] == "needs_review":
                 completed = _run_specs(target_repo)
