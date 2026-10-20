@@ -17,7 +17,13 @@ from asec.worker.worker_teams import (
     create_worker_team_tasks,
     list_worker_teams,
 )
-from tests.graph.test_main_graph_nodes import run_main_tick
+from tests.graph.test_main_graph_nodes import run_main_tick as _run_main_tick
+
+
+def run_main_tick(*args, **kwargs):
+    """These cover the retained legacy automatic parent-validation path."""
+    kwargs.setdefault("automatic_team_recovery", True)
+    return _run_main_tick(*args, **kwargs)
 
 
 def test_main_tick_accepts_blocked_team_when_parent_validation_now_passes(conn, config):

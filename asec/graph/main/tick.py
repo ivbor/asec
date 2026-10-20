@@ -37,7 +37,7 @@ async def run_main_tick_async(
     isolate_worktrees: bool = True,
     async_worker_dispatch: bool = False,
     background_async_worker_dispatch: bool = False,
-    automatic_team_recovery: bool = True,
+    automatic_team_recovery: bool = False,
     execute_metadata: dict[str, object] | None = None,
 ) -> MainTickResult:
     from asec.graph import run_graph
@@ -92,7 +92,7 @@ async def run_main_loop_async(
     isolate_worktrees: bool = True,
     async_worker_dispatch: bool = False,
     background_async_worker_dispatch: bool = False,
-    automatic_team_recovery: bool = True,
+    automatic_team_recovery: bool = False,
     execute_metadata: dict[str, object] | None = None,
 ) -> list[MainTickResult]:
     if interval_seconds <= 0:

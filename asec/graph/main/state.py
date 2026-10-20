@@ -28,7 +28,7 @@ class MainTickOptions:
     isolate_worktrees: bool = True
     async_worker_dispatch: bool = True
     background_async_worker_dispatch: bool = False
-    automatic_team_recovery: bool = True
+    automatic_team_recovery: bool = False
     execute_metadata: dict[str, object] | None = None
 
     def validate(self) -> "MainTickOptions":

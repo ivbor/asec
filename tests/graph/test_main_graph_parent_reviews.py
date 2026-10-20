@@ -15,8 +15,14 @@ from asec.worker.worker_teams import (
     list_worker_team_tasks,
     list_worker_teams,
 )
-from tests.graph.test_main_graph_nodes import create_worker_team_parent_review, run_main_tick
+from tests.graph.test_main_graph_nodes import create_worker_team_parent_review, run_main_tick as _run_main_tick
 from tests.integration.test_main_tick import _planned_task
+
+
+def run_main_tick(*args, **kwargs):
+    """Legacy parent-review cases opt into the compatibility behavior."""
+    kwargs.setdefault("automatic_team_recovery", True)
+    return _run_main_tick(*args, **kwargs)
 
 
 def test_flat_recovery_escalates_terminal_team_without_creating_continuations(conn, config):
