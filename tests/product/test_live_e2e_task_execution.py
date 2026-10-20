@@ -54,6 +54,7 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
     max_ticks = int(os.environ.get("ASEC_LIVE_E2E_MAX_TICKS", "16"))
     max_workers = int(os.environ.get("ASEC_LIVE_E2E_MAX_WORKERS", "2"))
     max_tool_rounds = int(os.environ.get("ASEC_LIVE_E2E_MAX_TOOL_ROUNDS", "5"))
+    max_operator_replans = int(os.environ.get("ASEC_LIVE_E2E_MAX_OPERATOR_REPLANS", "1"))
     fixture_names = _live_fixture_names()
     benchmark_records = []
 
@@ -84,7 +85,10 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         sprint_worker_run_ids = []
         worker_team_id = None
         operator_replans = 0
-        for _tick in range(max_ticks):
+        # A bounded operator replan is an external state transition, not a
+        # worker-execution tick.  Reserve one follow-up tick for each allowed
+        # replan so the replacement DAG can actually be generated.
+        for _tick in range(max_ticks + max_operator_replans):
             result = run_main_tick(
                 conn,
                 config,
@@ -124,7 +128,11 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 task_results.extend(result.dispatch_result.task_results)
                 for item in result.dispatch_result.task_results:
                     worker_team_id = worker_team_id or item.worker_team_id
-            if get_task(conn, task_id)["status"] == "blocked" and worker_team_id is not None and operator_replans < 1:
+            if (
+                get_task(conn, task_id)["status"] == "blocked"
+                and worker_team_id is not None
+                and operator_replans < max_operator_replans
+            ):
                 operator_replans += 1
                 replan_parent(conn, config, worker_team_id=worker_team_id, actor="live_operator")
                 conn.commit()
