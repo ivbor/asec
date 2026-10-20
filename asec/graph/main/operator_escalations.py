@@ -27,7 +27,16 @@ def escalate_terminal_team(
     escalation.update(
         {
             "final_result_ref": final_result_ref,
-            "available_actions": ["retry_node", "replan_parent", "expand_scope_and_replan", "accept_with_exception", "abandon"],
+            # Scope approval only changes authorization.  Retrying a failed
+            # slice or replacing its contract remains an explicit follow-up
+            # decision, so neither is coupled to a scope request.
+            "available_actions": [
+                "retry_slice",
+                "pivot_slice",
+                "request_scope_expansion",
+                "accept_with_exception",
+                "abandon",
+            ],
         }
     )
     metadata["operator_escalation"] = escalation

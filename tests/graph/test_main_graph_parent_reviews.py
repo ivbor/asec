@@ -46,7 +46,7 @@ def test_flat_recovery_escalates_terminal_team_without_creating_continuations(co
     assert team["status"] == "blocked"
     assert get_task(conn, task_id)["status"] == "blocked"
     assert team["metadata"]["operator_escalation"]["available_actions"] == [
-        "retry_node", "replan_parent", "expand_scope_and_replan", "accept_with_exception", "abandon"
+        "retry_slice", "pivot_slice", "request_scope_expansion", "accept_with_exception", "abandon"
     ]
 
 

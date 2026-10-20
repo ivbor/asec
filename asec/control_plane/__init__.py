@@ -1,6 +1,7 @@
 from .autonomy import apply_safe_review_decision
 from .reviews import apply_worker_run_decision, apply_worker_team_review_decision
 from .tasks import transition_task_status
+from .scope_escalations import decide_scope_expansion, request_scope_expansion
 from .unblock import (
     abandon_async_dispatch,
     apply_safe_worker_review,
@@ -23,4 +24,6 @@ __all__ = [
     "recover_async_dispatch",
     "retry_async_dispatch",
     "transition_task_status",
+    "request_scope_expansion",
+    "decide_scope_expansion",
 ]

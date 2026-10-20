@@ -3,9 +3,12 @@ import pytest
 from asec.control.models import ProjectCreate, WorkflowGateCreate
 from asec.control.projects import create_project
 from asec.control.workflow_gates import ensure_workflow_gate
+import json
+
 from asec.control.tasks import get_task
 from asec.control_plane.autonomy import apply_safe_review_decision
 from asec.control_plane.reviews import apply_worker_run_decision
+from asec.control_plane.scope_escalations import decide_scope_expansion, request_scope_expansion
 from asec.control_plane.tasks import transition_task_status
 from asec.control_plane.unblock import abandon_async_dispatch, recover_async_dispatch, retry_async_dispatch
 from asec.control_plane.work_queue import get_work_queue
@@ -17,6 +20,7 @@ from asec.worker.async_dispatch_jobs import (
     mark_async_dispatch_job_started,
 )
 from asec.worker.workers import get_worker_run
+from asec.worker.worker_teams import create_worker_team, get_worker_team
 from tests.worker.test_workers import create_ready_task_with_context, reviewed_worker_run
 
 
@@ -32,6 +36,43 @@ def test_control_plane_transitions_task_status(conn, config):
         "to": "cancelled",
     }
     assert get_task(conn, task_id)["status"] == "cancelled"
+
+
+def test_scope_expansion_approval_only_enlarges_authorization(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    initial_team_status = get_worker_team(conn, team_id)["status"]
+    initial_paths = json.loads(get_task(conn, task_id)["owned_paths"])
+
+    first = request_scope_expansion(
+        conn,
+        config,
+        worker_team_id=team_id,
+        paths=["asec/control_plane"],
+        capabilities=["repo_search"],
+        evidence=["the repair needs the control-plane boundary"],
+    )
+    merged = request_scope_expansion(
+        conn,
+        config,
+        worker_team_id=team_id,
+        paths=["asec/control_plane", "tests/control_plane"],
+        capabilities=["repo_search", "test_execution"],
+        evidence=["the change needs a focused regression test"],
+    )
+
+    assert first["status"] == "pending_operator"
+    assert merged["requested_paths"] == ["asec/control_plane", "tests/control_plane"]
+    assert merged["requested_capabilities"] == ["repo_search", "test_execution"]
+
+    approved = decide_scope_expansion(conn, config, worker_team_id=team_id, decision="approve")
+
+    assert approved["status"] == "approved"
+    assert json.loads(get_task(conn, task_id)["owned_paths"]) == sorted(
+        [*initial_paths, "asec/control_plane", "tests/control_plane"]
+    )
+    # Approval must not silently restart a blocked team or replace any slice.
+    assert get_worker_team(conn, team_id)["status"] == initial_team_status
 
 
 def test_control_plane_applies_worker_run_decision(conn, config):
