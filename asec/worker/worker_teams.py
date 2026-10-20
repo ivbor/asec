@@ -381,7 +381,7 @@ def _row_counts_as_completed_for_dependencies(row: Any, rows: list[Any]) -> bool
         return True
     if blocker.startswith("superseded by team-lead replan"):
         return True
-    if blocker.startswith("continued by same-slice worker-team parent review"):
+    if blocker.startswith(("continued by same-slice worker-team parent review", "pivoted by operator")):
         return _has_succeeded_replacement(rows, str(row["id"]), seen=set())
     return False
 
@@ -397,7 +397,7 @@ def _has_succeeded_replacement(rows: list[Any], superseded_id: str, *, seen: set
         if row["status"] == "succeeded":
             return True
         if row["status"] == "skipped" and str(row["blocker"] or "").startswith(
-            ("continued by same-slice worker-team parent review", "superseded by team-lead replan")
+            ("continued by same-slice worker-team parent review", "superseded by team-lead replan", "pivoted by operator")
         ):
             if _has_succeeded_replacement(rows, str(row["id"]), seen=seen):
                 return True
@@ -409,6 +409,9 @@ def _replacement_parent_ids(row: Any) -> set[str]:
     continued_from = _continued_from_worker_team_task_id(row)
     if continued_from:
         parent_ids.add(continued_from)
+    pivoted_from = _pivoted_from_worker_team_task_id(row)
+    if pivoted_from:
+        parent_ids.add(pivoted_from)
     parent_ids.update(_replan_retry_internal_task_ids(row))
     return parent_ids
 
@@ -422,6 +425,7 @@ def _prioritize_replanned_repair_tasks(rows: list[Any], ready: list[dict[str, An
             (
                 "superseded by team-lead replan",
                 "continued by same-slice worker-team parent review",
+                "pivoted by operator",
             )
         )
     }
@@ -433,8 +437,7 @@ def _prioritize_replanned_repair_tasks(rows: list[Any], ready: list[dict[str, An
         for row in rows
         if row["status"] == "pending"
         and (
-            superseded_ids.intersection(_replan_retry_internal_task_ids(row))
-            or str(_continued_from_worker_team_task_id(row) or "") in superseded_ids
+            superseded_ids.intersection(_replacement_parent_ids(row))
         )
     }
     ready_repair_ids = {task["id"] for task in ready if task["id"] in repair_ids}
@@ -470,6 +473,15 @@ def _continued_from_worker_team_task_id(row: Any) -> str | None:
     except (KeyError, TypeError, json.JSONDecodeError):
         return None
     value = metadata.get("continued_from_worker_team_task_id")
+    return str(value) if value else None
+
+
+def _pivoted_from_worker_team_task_id(row: Any) -> str | None:
+    try:
+        metadata = json.loads(row["metadata"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return None
+    value = metadata.get("pivoted_from_worker_team_task_id")
     return str(value) if value else None
 
 

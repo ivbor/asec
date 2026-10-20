@@ -10,7 +10,7 @@ from asec.control_plane.autonomy import apply_safe_review_decision
 from asec.control_plane.reviews import apply_worker_run_decision
 from asec.control_plane.scope_escalations import decide_scope_expansion, request_scope_expansion
 from asec.control_plane.tasks import transition_task_status
-from asec.control_plane.unblock import abandon_async_dispatch, recover_async_dispatch, retry_async_dispatch
+from asec.control_plane.unblock import abandon_async_dispatch, pivot_worker_team_slice, recover_async_dispatch, retry_async_dispatch
 from asec.control_plane.work_queue import get_work_queue
 from asec.worker.async_dispatch_jobs import (
     AsyncDispatchJobCreate,
@@ -20,7 +20,16 @@ from asec.worker.async_dispatch_jobs import (
     mark_async_dispatch_job_started,
 )
 from asec.worker.workers import get_worker_run
-from asec.worker.worker_teams import create_worker_team, get_worker_team
+from asec.worker.team_specs import WorkerTeamTaskSpec
+from asec.worker.worker_teams import (
+    complete_worker_team,
+    complete_worker_team_task,
+    create_worker_team,
+    create_worker_team_tasks,
+    get_worker_team,
+    list_ready_worker_team_tasks,
+    list_worker_team_tasks,
+)
 from tests.worker.test_workers import create_ready_task_with_context, reviewed_worker_run
 
 
@@ -73,6 +82,54 @@ def test_scope_expansion_approval_only_enlarges_authorization(conn, config):
     )
     # Approval must not silently restart a blocked team or replace any slice.
     assert get_worker_team(conn, team_id)["status"] == initial_team_status
+
+
+def test_pivot_slice_replaces_only_the_blocked_node_and_preserves_dependencies(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    done_id, blocked_id, downstream_id = create_worker_team_tasks(
+        conn,
+        config,
+        worker_team_id=team_id,
+        specs=[
+            WorkerTeamTaskSpec("Completed", "Keep this completed work.", ["pkg"], ["done"]),
+            WorkerTeamTaskSpec("Broken contract", "This contract cannot succeed.", ["pkg"], ["broken"], dependencies=["Completed"]),
+            WorkerTeamTaskSpec("Dependent", "Wait for the repaired contract.", ["pkg"], ["dependent"], dependencies=["Broken contract"]),
+        ],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=done_id, status="succeeded")
+    complete_worker_team_task(conn, config, worker_team_task_id=blocked_id, status="blocked", blocker="contract is wrong")
+    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
+
+    result = pivot_worker_team_slice(
+        conn,
+        config,
+        worker_team_id=team_id,
+        worker_team_task_id=blocked_id,
+        replacement=WorkerTeamTaskSpec(
+            "Corrected contract",
+            "Perform the revised bounded repair.",
+            ["pkg"],
+            ["corrected behavior"],
+            dependencies=["Completed"],
+        ),
+        reason="the original task mixed diagnosis and implementation",
+    )
+
+    assert result["action"] == "pivot_slice"
+    assert get_task(conn, task_id)["status"] == "ready"
+    assert get_worker_team(conn, team_id)["status"] == "planning"
+    tasks = {task["id"]: task for task in list_worker_team_tasks(conn, team_id)}
+    assert tasks[done_id]["status"] == "succeeded"
+    assert tasks[blocked_id]["status"] == "skipped"
+    assert tasks[blocked_id]["blocker"].startswith("pivoted by operator")
+    replacement_id = result["replacement_worker_team_task_id"]
+    assert tasks[replacement_id]["metadata"]["pivoted_from_worker_team_task_id"] == blocked_id
+    assert [task["id"] for task in list_ready_worker_team_tasks(conn, team_id)] == [replacement_id]
+
+    complete_worker_team_task(conn, config, worker_team_task_id=replacement_id, status="succeeded")
+
+    assert [task["id"] for task in list_ready_worker_team_tasks(conn, team_id)] == [downstream_id]
 
 
 def test_control_plane_applies_worker_run_decision(conn, config):

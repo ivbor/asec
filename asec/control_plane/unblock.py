@@ -3,6 +3,7 @@ from __future__ import annotations
 from asec.storage.types import DatabaseConnection
 
 import asyncio
+import json
 import sqlite3
 from typing import Any
 
@@ -15,7 +16,13 @@ from asec.worker.async_dispatch_jobs import (
     retry_failed_async_dispatch_job,
 )
 from asec.worker.storage.repositories import worker_dispatcher as dispatcher_repo
-from asec.worker.worker_teams import get_worker_team
+from asec.worker.team_specs import WorkerTeamTaskSpec
+from asec.worker.worker_teams import (
+    append_worker_team_tasks,
+    get_worker_team,
+    get_worker_team_task,
+)
+from asec.worker.storage.repositories import worker_teams as worker_team_repo
 from asec.planning.storage.repositories import team_plans as team_plan_repo
 from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
@@ -137,3 +144,98 @@ def replan_parent(
     )
     return {"applied": True, "action": "replan_parent", "task_id": task_id, "worker_team_id": worker_team_id,
             "superseded_plan_id": active_plan["id"] if active_plan else None, "task_status": "ready"}
+
+
+def pivot_worker_team_slice(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    worker_team_id: str,
+    worker_team_task_id: str,
+    replacement: WorkerTeamTaskSpec,
+    reason: str,
+    actor: str = "operator",
+) -> dict[str, Any]:
+    """Replace one terminal slice while preserving the rest of its team DAG.
+
+    A pivot is deliberately not a retry: the caller supplies a new contract.
+    The superseded slice stays in the lineage so its dependents remain blocked
+    until the replacement succeeds.
+    """
+    if not reason.strip():
+        raise ValueError("pivot reason is required")
+    team = get_worker_team(conn, worker_team_id)
+    if team["status"] not in {"blocked", "failed"}:
+        raise ValueError("pivot_slice requires a terminal blocked or failed worker team")
+    original = get_worker_team_task(conn, worker_team_task_id)
+    if original["worker_team_id"] != worker_team_id:
+        raise ValueError("worker team task does not belong to worker team")
+    if original["status"] not in {"blocked", "failed"}:
+        raise ValueError("pivot_slice requires a blocked or failed worker team task")
+    if replacement.title == original["title"]:
+        raise ValueError("pivot replacement title must differ from the superseded slice title")
+
+    metadata = dict(replacement.metadata)
+    metadata.update(
+        {
+            "pivoted_from_worker_team_task_id": worker_team_task_id,
+            "pivot_reason": reason,
+            "pivoted_by": actor,
+        }
+    )
+    replacement = WorkerTeamTaskSpec(
+        title=replacement.title,
+        goal=replacement.goal,
+        owned_paths=replacement.owned_paths,
+        acceptance_criteria=replacement.acceptance_criteria,
+        test_expectations=replacement.test_expectations,
+        dependencies=replacement.dependencies,
+        assigned_role=replacement.assigned_role,
+        metadata=metadata,
+    )
+    worker_team_repo.skip_worker_team_task_for_replan(
+        conn,
+        worker_team_task_id=worker_team_task_id,
+        blocker=f"pivoted by operator: {reason}",
+        completed_at=now(),
+    )
+    [replacement_task_id] = append_worker_team_tasks(
+        conn, config, worker_team_id=worker_team_id, specs=[replacement], actor=actor
+    )
+    team_metadata = dict(team.get("metadata") or {})
+    team_metadata.pop("operator_escalation", None)
+    team_metadata.pop("parent_review", None)
+    team_metadata.pop("pending_replan", None)
+    team_metadata["last_slice_pivot"] = {
+        "pivoted_worker_team_task_id": worker_team_task_id,
+        "replacement_worker_team_task_id": replacement_task_id,
+        "reason": reason,
+        "actor": actor,
+        "at": now(),
+    }
+    worker_team_repo.update_worker_team_metadata(
+        conn, worker_team_id=worker_team_id, metadata_json=json.dumps(team_metadata, sort_keys=True)
+    )
+    worker_team_repo.reopen_worker_team(conn, worker_team_id=worker_team_id, status="planning")
+    dispatcher_repo.set_task_status(conn, task_id=str(team["task_id"]), status="ready", updated_at=now())
+    record_event(
+        conn,
+        config,
+        actor=actor,
+        event_type="worker_team.slice_pivoted",
+        target_type="worker_team_task",
+        target_id=worker_team_task_id,
+        metadata={
+            "worker_team_id": worker_team_id,
+            "replacement_worker_team_task_id": replacement_task_id,
+            "reason": reason,
+        },
+    )
+    return {
+        "applied": True,
+        "action": "pivot_slice",
+        "worker_team_id": worker_team_id,
+        "pivoted_worker_team_task_id": worker_team_task_id,
+        "replacement_worker_team_task_id": replacement_task_id,
+        "task_status": "ready",
+    }
