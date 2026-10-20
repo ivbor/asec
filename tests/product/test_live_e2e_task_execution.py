@@ -15,12 +15,13 @@ from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
 from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
-from asec.control_plane.unblock import replan_parent
+from asec.control_plane.unblock import pivot_worker_team_slice
 from asec.graph.main import run_main_tick_async
 from asec.model_clients.codex_cli import CodexCliClient
 from asec.planning.parent_task_split import descendant_tasks_for_parent_split
 from asec.policies import policy_kind
 from asec.worker.models import WorkerReviewCreate
+from asec.worker.team_specs import WorkerTeamTaskSpec
 from asec.worker.worker_dispatcher import get_sprint_worker_run
 from asec.worker.worker_teams import get_worker_team_task, list_worker_team_tasks, list_worker_teams
 from asec.worker.worker_reviews import worker_review_for_run
@@ -54,7 +55,8 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
     max_ticks = int(os.environ.get("ASEC_LIVE_E2E_MAX_TICKS", "16"))
     max_workers = int(os.environ.get("ASEC_LIVE_E2E_MAX_WORKERS", "2"))
     max_tool_rounds = int(os.environ.get("ASEC_LIVE_E2E_MAX_TOOL_ROUNDS", "5"))
-    max_operator_replans = int(os.environ.get("ASEC_LIVE_E2E_MAX_OPERATOR_REPLANS", "1"))
+    max_operator_pivots = int(os.environ.get("ASEC_LIVE_E2E_MAX_OPERATOR_PIVOTS", "1"))
+    require_pivot = os.environ.get("ASEC_LIVE_E2E_REQUIRE_PIVOT") == "1"
     fixture_names = _live_fixture_names()
     benchmark_records = []
 
@@ -84,10 +86,10 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
         task_results = []
         sprint_worker_run_ids = []
         worker_team_id = None
-        operator_replans = 0
+        operator_pivots = 0
         remaining_ticks = max_ticks
-        # A bounded operator replan is an external state transition, not a
-        # worker-execution tick.  It grants its follow-up tick when it occurs,
+        # A bounded operator pivot is an external state transition, not a
+        # worker-execution tick. It grants its follow-up tick when it occurs,
         # including when the block is discovered on the final normal tick.
         while remaining_ticks > 0:
             remaining_ticks -= 1
@@ -133,10 +135,11 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
             if (
                 get_task(conn, task_id)["status"] == "blocked"
                 and worker_team_id is not None
-                and operator_replans < max_operator_replans
+                and operator_pivots < max_operator_pivots
             ):
-                operator_replans += 1
-                replan_parent(conn, config, worker_team_id=worker_team_id, actor="live_operator")
+                pivoted = _pivot_first_blocked_slice(conn, config, worker_team_id)
+                assert pivoted is not None, _task_timeout_diagnostics(conn, task_id)
+                operator_pivots += 1
                 conn.commit()
                 remaining_ticks += 1
                 continue
@@ -158,6 +161,8 @@ def test_live_codex_executes_e2e_task_fixtures_and_records_benchmarks(conn, conf
                 break
 
         assert task_results, "live graph ticks did not produce worker task results"
+        if require_pivot:
+            assert operator_pivots > 0, "live run completed without exercising pivot_slice"
         if fixture_name == "parent_worker_decomposition":
             assert get_task(conn, task_id)["status"] == "needs_review", _task_timeout_diagnostics(conn, task_id)
         else:
@@ -277,6 +282,51 @@ def _live_fixture_names() -> list[str]:
     if not configured:
         return ["simple_bug", "substantial_upgrade", "greenfield_from_scratch"]
     return [name.strip() for name in configured.split(",") if name.strip()]
+
+
+def _pivot_first_blocked_slice(conn, config, worker_team_id: str) -> dict[str, object] | None:
+    """Turn the first concrete terminal slice failure into a targeted live pivot."""
+    blocked = next(
+        (
+            task
+            for task in list_worker_team_tasks(conn, worker_team_id)
+            if task["status"] in {"blocked", "failed"}
+        ),
+        None,
+    )
+    if blocked is None:
+        return None
+    blocker = str(blocked.get("blocker") or "the previous contract did not produce an executable repair")
+    return pivot_worker_team_slice(
+        conn,
+        config,
+        worker_team_id=worker_team_id,
+        worker_team_task_id=str(blocked["id"]),
+        replacement=WorkerTeamTaskSpec(
+            title=f"{blocked['title']} targeted pivot",
+            goal=(
+                "Replace the failed slice with a concrete implementation repair. Inspect the existing repository, "
+                "make the smallest necessary code change, run focused validation, and report actual changed files. "
+                f"Previous blocker: {blocker}"
+            ),
+            owned_paths=list(blocked["owned_paths"]),
+            acceptance_criteria=list(blocked["acceptance_criteria"]),
+            test_expectations=list(blocked["test_expectations"]),
+            dependencies=list(blocked["dependencies"]),
+            assigned_role=str(blocked["assigned_role"]),
+            metadata={
+                **dict(blocked.get("metadata") or {}),
+                "task_intent": {
+                    "task_kind": "implementation",
+                    "deliverable_types": ["code_change"],
+                    "requires_code_change": True,
+                    "allows_no_change": False,
+                },
+            },
+        ),
+        reason=blocker,
+        actor="live_operator",
+    )
 
 
 def _assert_model_parent_worker_decomposition(conn, task_id: str) -> None:
