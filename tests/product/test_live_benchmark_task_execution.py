@@ -58,6 +58,9 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
     assert model and model.strip(), "set ASEC_LIVE_E2E_MODEL or ASEC_CODEX_MODEL to pin the live benchmark model"
     model = model.strip()
     timeout_seconds = float(os.environ.get("ASEC_LIVE_E2E_TIMEOUT_SECONDS", "1800"))
+    first_response_timeout_seconds = float(
+        os.environ.get("ASEC_LIVE_MODEL_FIRST_RESPONSE_TIMEOUT_SECONDS", str(timeout_seconds))
+    )
     heartbeat_seconds = float(os.environ.get("ASEC_LIVE_MODEL_HEARTBEAT_SECONDS", "30"))
     max_seconds = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_SECONDS", "7200"))
     max_tokens = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_TOKENS", "2000000"))
@@ -135,10 +138,12 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
                     client_factory=lambda: CodexCliClient(
                         model=model,
                         timeout_seconds=timeout_seconds,
+                        first_response_timeout_seconds=first_response_timeout_seconds,
                     ),
                     team_lead_client_factory=lambda: CodexCliClient(
                         model=model,
                         timeout_seconds=timeout_seconds,
+                        first_response_timeout_seconds=first_response_timeout_seconds,
                     ),
                     isolate_worktrees=False,
                     automatic_team_recovery=False,
@@ -148,6 +153,7 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
                         "fixture": fixture_name,
                         "model": model,
                         "model_timeout_seconds": timeout_seconds,
+                        "model_first_response_timeout_seconds": first_response_timeout_seconds,
                         "model_heartbeat_seconds": heartbeat_seconds,
                         **_live_model_tier_metadata(default_model=model),
                     },
