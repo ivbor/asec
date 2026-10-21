@@ -132,6 +132,33 @@ def test_pivot_slice_replaces_only_the_blocked_node_and_preserves_dependencies(c
     assert [task["id"] for task in list_ready_worker_team_tasks(conn, team_id)] == [downstream_id]
 
 
+def test_slice_scope_approval_authorizes_a_wider_pivot_without_expanding_parent(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    [blocked_id] = create_worker_team_tasks(
+        conn, config, worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec("Core", "Fix core only.", ["pkg/core.py"], ["works"])],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=blocked_id, status="blocked", blocker="needs entry point")
+    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
+    initial_parent_paths = json.loads(get_task(conn, task_id)["owned_paths"])
+    request_scope_expansion(
+        conn, config, worker_team_id=team_id, worker_team_task_id=blocked_id,
+        paths=["pkg/__main__.py"], evidence=["CLI validation requires the package entry point"],
+    )
+    approved = decide_scope_expansion(conn, config, worker_team_id=team_id, decision="approve")
+    assert approved["worker_team_task_id"] == blocked_id
+    assert json.loads(get_task(conn, task_id)["owned_paths"]) == initial_parent_paths
+
+    result = pivot_worker_team_slice(
+        conn, config, worker_team_id=team_id, worker_team_task_id=blocked_id,
+        replacement=WorkerTeamTaskSpec("Core and CLI", "Repair both surfaces.", ["pkg/core.py", "pkg/__main__.py"], ["works"]),
+        reason="CLI validation needs the entry point",
+    )
+    replacement = next(task for task in list_worker_team_tasks(conn, team_id) if task["id"] == result["replacement_worker_team_task_id"])
+    assert replacement["owned_paths"] == ["pkg/core.py", "pkg/__main__.py"]
+
+
 def test_control_plane_applies_worker_run_decision(conn, config):
     task_id, run_id, _ = reviewed_worker_run(conn, config, verdict="request_changes")
 

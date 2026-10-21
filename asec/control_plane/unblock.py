@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any
 
 from asec.policies import async_unblock_policy_outcome
+from asec.control.ownership import is_owned_path
 from asec.runtime.config import Config
 from asec.worker.async_dispatch_jobs import (
     abandon_async_dispatch_job,
@@ -174,6 +175,17 @@ def pivot_worker_team_slice(
         raise ValueError("pivot_slice requires a blocked or failed worker team task")
     if replacement.title == original["title"]:
         raise ValueError("pivot replacement title must differ from the superseded slice title")
+    added_paths = [path for path in replacement.owned_paths if not is_owned_path(".", path, original["owned_paths"])]
+    if added_paths:
+        scope = team["metadata"].get("scope_expansion")
+        approved = (
+            isinstance(scope, dict)
+            and scope.get("status") == "approved"
+            and scope.get("worker_team_task_id") == worker_team_task_id
+            and all(path in scope.get("requested_paths", []) for path in added_paths)
+        )
+        if not approved:
+            raise ValueError("pivot replacement adds paths without approved slice scope expansion")
 
     metadata = dict(replacement.metadata)
     metadata.update(
