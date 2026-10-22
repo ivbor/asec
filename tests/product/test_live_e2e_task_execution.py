@@ -15,6 +15,7 @@ from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
 from asec.control.tasks import create_task, get_task
 from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
+from asec.control_plane.scope_escalations import decide_scope_expansion, request_scope_expansion
 from asec.control_plane.unblock import pivot_worker_team_slice
 from asec.graph.main import run_main_tick_async
 from asec.model_clients.codex_cli import CodexCliClient
@@ -303,6 +304,19 @@ def _pivot_first_blocked_slice(conn, config, worker_team_id: str) -> dict[str, o
     if blocked is None:
         return None
     blocker = str(blocked.get("blocker") or "the previous contract did not produce an executable repair")
+    parent_paths = json.loads(get_task(conn, str(blocked["task_id"]))["owned_paths"])
+    additional_paths = [path for path in parent_paths if path not in blocked["owned_paths"]]
+    if additional_paths:
+        request_scope_expansion(
+            conn,
+            config,
+            worker_team_id=worker_team_id,
+            worker_team_task_id=str(blocked["id"]),
+            paths=additional_paths,
+            evidence=[blocker],
+            actor="live_operator",
+        )
+        decide_scope_expansion(conn, config, worker_team_id=worker_team_id, decision="approve", actor="live_operator")
     return pivot_worker_team_slice(
         conn,
         config,
@@ -315,7 +329,7 @@ def _pivot_first_blocked_slice(conn, config, worker_team_id: str) -> dict[str, o
                 "make the smallest necessary code change, run focused validation, and report actual changed files. "
                 f"Previous blocker: {blocker}"
             ),
-            owned_paths=list(blocked["owned_paths"]),
+            owned_paths=[*blocked["owned_paths"], *additional_paths],
             acceptance_criteria=list(blocked["acceptance_criteria"]),
             test_expectations=list(blocked["test_expectations"]),
             dependencies=list(blocked["dependencies"]),

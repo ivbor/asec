@@ -10,7 +10,7 @@ from asec.control_plane.autonomy import apply_safe_review_decision
 from asec.control_plane.reviews import apply_worker_run_decision
 from asec.control_plane.scope_escalations import decide_scope_expansion, request_scope_expansion
 from asec.control_plane.tasks import transition_task_status
-from asec.control_plane.unblock import abandon_async_dispatch, pivot_worker_team_slice, recover_async_dispatch, retry_async_dispatch
+from asec.control_plane.unblock import abandon_async_dispatch, pivot_worker_team_slice, recover_async_dispatch, retry_async_dispatch, retry_worker_team_slice
 from asec.control_plane.work_queue import get_work_queue
 from asec.worker.async_dispatch_jobs import (
     AsyncDispatchJobCreate,
@@ -157,6 +157,27 @@ def test_slice_scope_approval_authorizes_a_wider_pivot_without_expanding_parent(
     )
     replacement = next(task for task in list_worker_team_tasks(conn, team_id) if task["id"] == result["replacement_worker_team_task_id"])
     assert replacement["owned_paths"] == ["pkg/core.py", "pkg/__main__.py"]
+
+
+def test_retry_slice_requeues_only_the_terminal_node(conn, config):
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    team_id = create_worker_team(conn, config, task_id=task_id)
+    [blocked_id] = create_worker_team_tasks(
+        conn, config, worker_team_id=team_id,
+        specs=[WorkerTeamTaskSpec("Validation", "Rerun the focused check.", ["pkg"], ["evidence"])],
+    )
+    complete_worker_team_task(conn, config, worker_team_task_id=blocked_id, status="blocked", blocker="focused validation missing")
+    complete_worker_team(conn, config, worker_team_id=team_id, status="blocked")
+
+    result = retry_worker_team_slice(
+        conn, config, worker_team_id=team_id, worker_team_task_id=blocked_id,
+        reason="the diagnostic retry policy permits an unchanged slice",
+    )
+
+    assert result["action"] == "retry_slice"
+    assert get_task(conn, task_id)["status"] == "ready"
+    assert get_worker_team(conn, team_id)["status"] == "planning"
+    assert list_worker_team_tasks(conn, team_id)[0]["status"] == "pending"
 
 
 def test_control_plane_applies_worker_run_decision(conn, config):

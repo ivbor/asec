@@ -251,3 +251,46 @@ def pivot_worker_team_slice(
         "replacement_worker_team_task_id": replacement_task_id,
         "task_status": "ready",
     }
+
+
+def retry_worker_team_slice(
+    conn: DatabaseConnection,
+    config: Config,
+    *,
+    worker_team_id: str,
+    worker_team_task_id: str,
+    reason: str,
+    actor: str = "operator",
+) -> dict[str, Any]:
+    """Requeue one unchanged terminal slice without replacing its contract."""
+    if not reason.strip():
+        raise ValueError("retry reason is required")
+    team = get_worker_team(conn, worker_team_id)
+    if team["status"] not in {"blocked", "failed"}:
+        raise ValueError("retry_slice requires a terminal blocked or failed worker team")
+    task = get_worker_team_task(conn, worker_team_task_id)
+    if task["worker_team_id"] != worker_team_id:
+        raise ValueError("worker team task does not belong to worker team")
+    if task["status"] not in {"blocked", "failed"}:
+        raise ValueError("retry_slice requires a blocked or failed worker team task")
+    metadata = dict(task.get("metadata") or {})
+    metadata["last_operator_retry"] = {"reason": reason, "actor": actor, "at": now()}
+    worker_team_repo.update_worker_team_task_metadata(
+        conn, worker_team_task_id=worker_team_task_id, metadata_json=json.dumps(metadata, sort_keys=True)
+    )
+    worker_team_repo.reset_worker_team_task_for_retry(conn, worker_team_task_id=worker_team_task_id)
+    team_metadata = dict(team.get("metadata") or {})
+    team_metadata.pop("operator_escalation", None)
+    team_metadata.pop("parent_review", None)
+    team_metadata.pop("pending_replan", None)
+    worker_team_repo.update_worker_team_metadata(
+        conn, worker_team_id=worker_team_id, metadata_json=json.dumps(team_metadata, sort_keys=True)
+    )
+    worker_team_repo.reopen_worker_team(conn, worker_team_id=worker_team_id, status="planning")
+    dispatcher_repo.set_task_status(conn, task_id=str(team["task_id"]), status="ready", updated_at=now())
+    record_event(
+        conn, config, actor=actor, event_type="worker_team.slice_retried", target_type="worker_team_task",
+        target_id=worker_team_task_id, metadata={"worker_team_id": worker_team_id, "reason": reason},
+    )
+    return {"applied": True, "action": "retry_slice", "worker_team_id": worker_team_id,
+            "worker_team_task_id": worker_team_task_id, "task_status": "ready"}

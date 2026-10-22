@@ -9,6 +9,7 @@ from .unblock import (
     pivot_worker_team_slice,
     replan_parent,
     recover_async_dispatch,
+    retry_worker_team_slice,
     retry_async_dispatch,
 )
 from .work_queue import get_work_queue
@@ -25,6 +26,7 @@ __all__ = [
     "get_work_queue",
     "recover_async_dispatch",
     "retry_async_dispatch",
+    "retry_worker_team_slice",
     "transition_task_status",
     "request_scope_expansion",
     "decide_scope_expansion",
