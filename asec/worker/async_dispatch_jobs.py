@@ -16,6 +16,7 @@ from asec.monitoring.artifacts import now
 from asec.monitoring.audit import record_event
 from asec.runtime.config import Config
 from asec.storage.db import connect, transaction
+from asec.tools.locks import list_locks, release_locks
 
 from .storage.repositories import worker_dispatcher as dispatcher_repo
 from .worker_dispatcher import ClientFactory
@@ -140,6 +141,7 @@ async def execute_async_dispatch_job(
             isolate_worktrees=bool(options.get("isolate_worktrees", True)),
             enforce_tool_loop=bool(options.get("enforce_tool_loop", True)),
             max_tool_rounds=int(options.get("max_tool_rounds", 3)),
+            dispatch_lock_owner_id=job_id,
         )
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
@@ -364,6 +366,7 @@ def recover_running_async_dispatch_job(
     if running_job["status"] != "running":
         raise ValueError(f"async dispatch job recovery requires running status: {job_id}")
     abandon_async_dispatch_job(conn, config, job_id, reason=reason, actor=actor)
+    _release_recoverable_dispatch_locks(conn, job_id=job_id, actor=actor)
     recovery_job_id = create_async_dispatch_job(
         conn,
         config,
@@ -390,6 +393,18 @@ def recover_running_async_dispatch_job(
         metadata={"recovery_of": job_id},
     )
     return recovery_job_id
+
+
+def _release_recoverable_dispatch_locks(
+    conn: DatabaseConnection,
+    *,
+    job_id: str,
+    actor: str,
+) -> None:
+    """Release locks whose owner is unambiguously the abandoned job."""
+    owner = f"{actor}:async-parallel-dispatch:{job_id}"
+    keys = [str(row["key"]) for row in list_locks(conn) if row["owner"] == owner]
+    release_locks(conn, keys, owner, actor=actor, source="async_dispatch_job.recover")
 
 
 def mark_async_dispatch_job_started(

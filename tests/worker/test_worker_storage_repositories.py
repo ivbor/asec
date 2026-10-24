@@ -26,6 +26,7 @@ from asec.worker.async_dispatch_jobs import (
     schedule_queued_async_dispatch_jobs,
 )
 from asec.monitoring.artifacts import now
+from asec.tools.locks import acquire_lock, list_locks
 from asec.worker.path_expansions import PathExpansionRequestCreate, create_path_expansion_request
 from asec.worker.storage.repositories.path_expansions import get_path_expansion_request as get_path_expansion_request_row
 from asec.worker.storage.repositories.worker_dispatcher import get_sprint_worker_run as get_sprint_worker_run_row
@@ -385,6 +386,8 @@ def test_running_async_dispatch_job_can_be_recovered_as_new_queued_job(conn, con
         ),
     )
     mark_async_dispatch_job_started(conn, config, running_job_id)
+    owner = f"operator:async-parallel-dispatch:{running_job_id}"
+    assert acquire_lock(conn, "worker:path:pkg/module.py", owner, actor="operator")
 
     recovery_job_id = recover_running_async_dispatch_job(
         conn,
@@ -407,6 +410,7 @@ def test_running_async_dispatch_job_can_be_recovered_as_new_queued_job(conn, con
         "recovery_reason": "worker process disappeared",
         "source": "async_dispatch_job.recover",
     }
+    assert not [lock for lock in list_locks(conn) if lock["owner"] == owner]
     assert [
         event["event_type"] for event in list_events(conn) if event["target_id"] == recovery_job_id
     ] == [

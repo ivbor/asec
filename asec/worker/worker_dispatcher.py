@@ -60,6 +60,7 @@ async def dispatch_parallel_workers_async(
     worktree_base_ref: str = "HEAD",
     enforce_tool_loop: bool = True,
     max_tool_rounds: int = 3,
+    dispatch_lock_owner_id: str | None = None,
 ) -> WorkerDispatchResult:
     if max_workers < 1:
         raise ValueError("max_workers must be at least 1")
@@ -80,8 +81,10 @@ async def dispatch_parallel_workers_async(
 
     selected, skipped = select_dispatchable_tasks(conn, rows, limit=max_workers)
     lock_keys = lock_keys_for_rows(selected)
-    owner = f"{actor}:async-parallel-dispatch"
     sprint_worker_run_id = str(uuid.uuid4())
+    # A recovery must be able to release only the locks held by the dead
+    # dispatch job, never every lock held by the same orchestrator.
+    owner = f"{actor}:async-parallel-dispatch:{dispatch_lock_owner_id or sprint_worker_run_id}"
     lock_trace_context = TraceContext(project_id=grouping["project_id"]).with_lock(sprint_worker_run_id)
     async_execute_metadata = {**(execute_metadata or {"mode": "async_parallel_dispatch"}), "execution_mode": "async"}
     with transaction(conn):
