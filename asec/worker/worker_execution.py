@@ -503,8 +503,12 @@ async def execute_worker_task_async(
         response = synthetic_response
         tool_failures = []
         pending_tool_failures = []
-    if not changed_files:
-        changed_files = _prior_changed_files_from_metadata(metadata)
+    # A continuation/pivot is one logical repair lineage.  Its validation
+    # must see both the edits from this attempt and verified prior edits; a
+    # local delta alone can otherwise reject a truthful deliverable claim.
+    current_changed_files = list(changed_files)
+    lineage_changed_files = _prior_changed_files_from_metadata(metadata)
+    changed_files = sorted({*current_changed_files, *lineage_changed_files})
 
     reported_result = worker_result_from_response(response.content)
     base_failures = (
@@ -631,6 +635,7 @@ async def execute_worker_task_async(
             notes=result_notes(response.content, reported_result),
             blocker_report=reported_blocker_report(reported_result),
             structured_report=structured_report_from_response(response.content),
+            metadata={"current_changed_files": current_changed_files, "lineage_changed_files": lineage_changed_files},
             actor=actor,
         )
 

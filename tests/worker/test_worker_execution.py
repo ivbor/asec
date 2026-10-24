@@ -171,6 +171,24 @@ def test_execute_worker_task_records_invocation_and_reviewable_result(conn, conf
     assert payload["failures"] == []
 
 
+def test_execute_worker_task_unions_prior_lineage_changes_with_current_changes(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    client = EditingClient(config.root, {"pkg/module.py": "def run():\n    return 'lineage'\n"})
+
+    result = execute_worker_task(
+        conn, config, task_id=task_id, client=client,
+        metadata={"validation_scope": "parent", "prior_changed_files": ["pkg/prior.py"]},
+        enforce_tool_loop=False,
+    )
+
+    assert result.changed_files == ["pkg/module.py", "pkg/prior.py"]
+    payload = json.loads(read_artifact(config, conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()[0]))
+    assert payload["changed_files"] == ["pkg/module.py", "pkg/prior.py"]
+    assert payload["metadata"]["current_changed_files"] == ["pkg/module.py"]
+    assert payload["metadata"]["lineage_changed_files"] == ["pkg/prior.py"]
+
+
 def test_execute_worker_task_repairs_missing_context_bundle_before_run(conn, config):
     _copy_worker_prompt(config)
     _, task_id, context = create_ready_task_with_context(conn, config)

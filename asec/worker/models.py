@@ -37,6 +37,7 @@ class WorkerResultCreate:
     notes: str | None = None
     blocker_report: dict[str, Any] | None = None
     structured_report: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def validate(self) -> "WorkerResultCreate":
         require_text(self.worker_run_id, "worker_run_id")
@@ -62,6 +63,8 @@ class WorkerResultCreate:
             raise ValueError("blocker_report must be an object")
         if not isinstance(self.structured_report, dict):
             raise ValueError("structured_report must be an object")
+        if not isinstance(self.metadata, dict):
+            raise ValueError("metadata must be an object")
         return self
 
 

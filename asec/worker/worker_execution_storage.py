@@ -80,6 +80,7 @@ def submit_execution_result(
     notes: str,
     blocker_report: dict[str, Any] | None,
     structured_report: dict[str, Any],
+    metadata: dict[str, Any] | None = None,
     actor: str,
 ) -> str:
     return submit_worker_result(
@@ -101,6 +102,7 @@ def submit_execution_result(
             notes=notes,
             blocker_report=blocker_report,
             structured_report=structured_report or {},
+            metadata=metadata or {},
         ),
         actor=actor,
     )

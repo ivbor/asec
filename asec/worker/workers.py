@@ -157,6 +157,7 @@ def submit_worker_result(
         "notes": result.notes,
         "blocker_report": result.blocker_report,
         "structured_report": result.structured_report,
+        "metadata": result.metadata,
         "submitted_at": timestamp,
     }
     diff_ref = None
