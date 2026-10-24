@@ -361,6 +361,7 @@ def recover_running_async_dispatch_job(
 ) -> str:
     for existing in list_async_dispatch_jobs(conn):
         if existing["metadata"].get("recovery_of") == job_id:
+            _release_recoverable_dispatch_locks(conn, job_id=job_id, actor=actor)
             return str(existing["id"])
     running_job = get_async_dispatch_job(conn, job_id)
     if running_job["status"] != "running":
@@ -402,9 +403,14 @@ def _release_recoverable_dispatch_locks(
     actor: str,
 ) -> None:
     """Release locks whose owner is unambiguously the abandoned job."""
-    owner = f"{actor}:async-parallel-dispatch:{job_id}"
-    keys = [str(row["key"]) for row in list_locks(conn) if row["owner"] == owner]
-    release_locks(conn, keys, owner, actor=actor, source="async_dispatch_job.recover")
+    suffix = f":async-parallel-dispatch:{job_id}"
+    locks_by_owner: dict[str, list[str]] = {}
+    for row in list_locks(conn):
+        owner = str(row["owner"])
+        if owner.endswith(suffix):
+            locks_by_owner.setdefault(owner, []).append(str(row["key"]))
+    for owner, keys in locks_by_owner.items():
+        release_locks(conn, keys, owner, actor=actor, source="async_dispatch_job.recover")
 
 
 def mark_async_dispatch_job_started(

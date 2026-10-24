@@ -386,8 +386,8 @@ def test_running_async_dispatch_job_can_be_recovered_as_new_queued_job(conn, con
         ),
     )
     mark_async_dispatch_job_started(conn, config, running_job_id)
-    owner = f"operator:async-parallel-dispatch:{running_job_id}"
-    assert acquire_lock(conn, "worker:path:pkg/module.py", owner, actor="operator")
+    owner = f"orchestrator:async-parallel-dispatch:{running_job_id}"
+    assert acquire_lock(conn, "worker:path:pkg/module.py", owner, actor="orchestrator")
 
     recovery_job_id = recover_running_async_dispatch_job(
         conn,
