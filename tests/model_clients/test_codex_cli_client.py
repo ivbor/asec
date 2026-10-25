@@ -59,11 +59,11 @@ def test_codex_cli_client_uses_single_response_restricted_exec_by_default(monkey
     assert "FIXTURE" in calls[0]["prompt"]
     assert "exactly one supervised model turn" in calls[0]["prompt"]
     assert "Do not run shell commands" in calls[0]["prompt"]
-    assert "Hard deadline: emit the final response within 120 seconds." in calls[0]["prompt"]
+    assert "Hard deadline: emit the final response within 300 seconds." in calls[0]["prompt"]
     assert calls[0]["env"]["TMPDIR"] == str(tmp_path / ".asec" / "codex-cli" / "tmp")
     assert calls[0]["env"]["XDG_RUNTIME_DIR"] == str(tmp_path / ".asec" / "codex-cli" / "runtime")
     assert calls[0]["env"]["XDG_CACHE_HOME"] == str(tmp_path / ".asec" / "codex-cli" / "cache")
-    assert calls[0]["timeout"] == 120
+    assert calls[0]["timeout"] == 300
     assert (tmp_path / ".asec" / "codex-cli" / "tmp").is_dir()
     assert (tmp_path / ".asec" / "codex-cli" / "runtime").is_dir()
     assert (tmp_path / ".asec" / "codex-cli" / "cache").is_dir()
@@ -288,7 +288,7 @@ def test_codex_cli_client_allows_request_model_override_and_effort_note(monkeypa
     assert "Requested reasoning effort: high" in calls[0]["prompt"]
 
 
-def test_codex_cli_client_clamps_to_hard_first_response_deadline(monkeypatch, tmp_path):
+def test_codex_cli_client_uses_its_single_configured_deadline(monkeypatch, tmp_path):
     calls = []
 
     async def fake_run(command, *, prompt, cwd, env, timeout):
@@ -296,11 +296,11 @@ def test_codex_cli_client_clamps_to_hard_first_response_deadline(monkeypatch, tm
         return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
 
     monkeypatch.setattr("asec.model_clients.codex_cli._run_codex_command_async", fake_run)
-    client = CodexCliClient(executable="codex", timeout_seconds=1800, first_response_timeout_seconds=45)
+    client = CodexCliClient(executable="codex", timeout_seconds=1800)
 
     complete(client, ModelRequest(system_prompt="SYSTEM", prompt="FIXTURE", working_directory=str(tmp_path)))
 
-    assert calls == [45]
+    assert calls == [1800]
 
 
 def test_codex_cli_watchdog_kills_a_hung_process_without_event_loop_timeout():

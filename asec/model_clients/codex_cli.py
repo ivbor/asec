@@ -20,10 +20,10 @@ class CodexCliClient:
     sandbox: str = "read-only"
     runtime_dir: str | None = None
     timeout_seconds: int | float = 300
-    first_response_timeout_seconds: int | float = 120
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
-        command, prompt, cwd, env, runtime_dir, effective_model = self._request_execution_parts(request)
+        timeout = self._timeout_seconds()
+        command, prompt, cwd, env, runtime_dir, effective_model = self._request_execution_parts(request, timeout=timeout)
         started = time.perf_counter()
         try:
             completed = await _run_codex_command_async(
@@ -31,7 +31,7 @@ class CodexCliClient:
                 prompt=prompt,
                 cwd=cwd,
                 env=env,
-                timeout=self._effective_timeout_seconds(),
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
             return _with_duration(_timeout_response(exc, effective_model), started)
@@ -42,6 +42,8 @@ class CodexCliClient:
     def _request_execution_parts(
         self,
         request: ModelRequest,
+        *,
+        timeout: float,
     ) -> tuple[list[str], str, Path, dict[str, str], Path, str | None]:
         cwd = Path(request.working_directory or ".").resolve()
         runtime_dir = _runtime_dir(cwd, self.runtime_dir)
@@ -60,19 +62,18 @@ class CodexCliClient:
         ]
         prompt = (
             f"{request.system_prompt}\n\n"
-            f"{_single_response_guardrail(self._effective_timeout_seconds())}"
+            f"{_single_response_guardrail(timeout)}"
             f"{_reasoning_effort_section(request.reasoning_effort)}"
             f"{_image_reference_section(request.images)}"
             f"{request.prompt}"
         )
         return command, prompt, cwd, env, runtime_dir, effective_model
 
-    def _effective_timeout_seconds(self) -> float:
-        requested = float(self.timeout_seconds)
-        hard_limit = float(self.first_response_timeout_seconds)
-        if requested <= 0 or hard_limit <= 0:
-            raise ValueError("Codex response timeouts must be positive")
-        return min(requested, hard_limit)
+    def _timeout_seconds(self) -> float:
+        timeout = float(self.timeout_seconds)
+        if timeout <= 0:
+            raise ValueError("Codex response timeout must be positive")
+        return timeout
 
     def _permission_args(self) -> list[str]:
         return ["--sandbox", self.sandbox]
