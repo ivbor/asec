@@ -521,6 +521,10 @@ def _deliverable_validation_failures(
         return []
     failures = failures if failures is not None else result.get("failures", [])
     changed_files = result.get("changed_files", [])
+    result_metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
+    current_changed_files = result_metadata.get("current_changed_files", changed_files)
+    if not isinstance(current_changed_files, list):
+        current_changed_files = changed_files
     tests_run = result.get("tests_run", [])
     test_status = test_status if test_status is not None else result.get("test_status")
     validation_failures: list[str] = []
@@ -539,6 +543,7 @@ def _deliverable_validation_failures(
             _satisfied_deliverable_validation_failures(
                 deliverable,
                 changed_files=changed_files,
+                current_changed_files=current_changed_files,
                 tests_run=tests_run,
                 test_status=test_status,
                 failures=failures,
@@ -551,6 +556,7 @@ def _satisfied_deliverable_validation_failures(
     deliverable: dict[str, Any],
     *,
     changed_files: list[str],
+    current_changed_files: list[str],
     tests_run: list[str],
     test_status: str | None,
     failures: list[str],
@@ -572,7 +578,7 @@ def _satisfied_deliverable_validation_failures(
         validation_failures.append(
             f"Required deliverable {deliverable_id} depends on tests but worker test_status is {test_status}"
         )
-    if deliverable_type == "no_change_decision" and changed_files:
+    if deliverable_type == "no_change_decision" and current_changed_files:
         validation_failures.append(f"Required deliverable {deliverable_id} is no_change_decision but files changed")
     if deliverable_type in {"prose_answer", "analysis_report"} and not _has_prose_evidence(evidence_items):
         validation_failures.append(f"Required deliverable {deliverable_id} lacks prose/report evidence")

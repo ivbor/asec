@@ -521,10 +521,19 @@ async def execute_worker_task_async(
         + direct_edit_failures
         + tool_failures
     )
-    tests_run = reported_list(reported_result, "tests_run")
+    observed_passing_tests = [
+        _trace_command(trace)
+        for trace in tool_traces
+        if _is_successful_test_trace(trace) and _trace_command(trace)
+    ]
+    tests_run = list(dict.fromkeys([*reported_list(reported_result, "tests_run"), *observed_passing_tests]))
     reported_acceptance = reported_acceptance_coverage(reported_result)
+    observed_tests_passed = bool(observed_passing_tests) and not _has_failed_test_trace(tool_traces)
+    reported_status = reported_test_status(reported_result, base_failures)
+    effective_test_status = "passed" if observed_tests_passed else reported_status
     controlled_result = enforce_result_control(
         changed_files=changed_files,
+        current_changed_files=current_changed_files,
         deliverables=reported_deliverables(reported_result),
         reported_acceptance_coverage=reported_acceptance,
         allowed_acceptance_criteria=[str(item) for item in tool_policy_task.get("acceptance_criteria", [])],
@@ -533,11 +542,13 @@ async def execute_worker_task_async(
             item for item in tool_policy_task.get("validation_obligations", []) if isinstance(item, dict)
         ],
         tests_run=tests_run,
-        test_status=reported_test_status(reported_result, base_failures),
+        test_status=effective_test_status,
         strict_acceptance_coverage=_strict_acceptance_coverage_for_plan(plan),
     )
     failures = base_failures + controlled_result.failures
-    test_status = reported_test_status(reported_result, failures)
+    # Successful supervised test execution is stronger evidence than a model
+    # report that may describe stale state from an earlier tool round.
+    test_status = "passed" if observed_tests_passed else reported_test_status(reported_result, failures)
     deliverables = controlled_result.deliverables
     path_expansion_requests = reported_path_expansion_requests(reported_result)
     reported_failures = reported_list(reported_result, "failures")

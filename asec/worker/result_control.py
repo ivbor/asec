@@ -20,6 +20,7 @@ class ControlledWorkerResult:
 def enforce_result_control(
     *,
     changed_files: list[str],
+    current_changed_files: list[str] | None = None,
     deliverables: list[dict[str, Any]],
     reported_acceptance_coverage: list[str],
     allowed_acceptance_criteria: list[str],
@@ -48,6 +49,9 @@ def enforce_result_control(
     )
     failures.extend(obligation_failures)
     changed_file_set = {path for path in changed_files if path}
+    current_changed_file_set = {
+        path for path in (current_changed_files if current_changed_files is not None else changed_files) if path
+    }
     for deliverable in deliverables:
         controlled = dict(deliverable)
         deliverable_id = str(controlled.get("id") or f"D{len(controlled_deliverables) + 1}")
@@ -58,6 +62,7 @@ def enforce_result_control(
                 deliverable_id=deliverable_id,
                 deliverable_type=deliverable_type,
                 changed_files=changed_file_set,
+                current_changed_files=current_changed_file_set,
                 evidence=controlled.get("evidence"),
             )
             if mismatch:
@@ -113,10 +118,10 @@ def _controlled_acceptance_coverage(
         if criterion in allowed:
             controlled.append(criterion)
             continue
-        failures.append(
-            "result_contract_error: worker claimed acceptance coverage outside assigned task criteria: "
-            f"{criterion}"
-        )
+        # Coverage is scoped evidence, not a model assertion we need to
+        # punish.  Drop an unowned claim so it cannot prove parent work, but
+        # do not turn an otherwise verified slice into a retry solely because
+        # the model narrated broader success.
     return controlled
 
 
@@ -125,6 +130,7 @@ def _satisfied_claim_mismatch(
     deliverable_id: str,
     deliverable_type: str,
     changed_files: set[str],
+    current_changed_files: set[str],
     evidence: Any,
 ) -> str | None:
     if deliverable_type in FILE_CHANGE_DELIVERABLE_TYPES:
@@ -139,7 +145,10 @@ def _satisfied_claim_mismatch(
                 f"result_contract_error: deliverable {deliverable_id} claimed satisfied {deliverable_type} "
                 "without changed_file evidence matching recorded changed files"
             )
-    if deliverable_type == "no_change_decision" and changed_files:
+    # "No change" describes this attempt, not the whole repair lineage. A
+    # verification continuation can truthfully make no edit after an earlier
+    # attempt supplied the implementation change.
+    if deliverable_type == "no_change_decision" and current_changed_files:
         return (
             f"result_contract_error: deliverable {deliverable_id} claimed satisfied no_change_decision "
             "while changed files were recorded; report the concrete code/test/docs deliverable instead"

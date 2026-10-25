@@ -1,6 +1,7 @@
 import json
 
 from asec.monitoring.artifacts import read_artifact
+from asec.worker.result_control import enforce_result_control
 from tests.worker.test_worker_execution import (
     EditingClient,
     ToolRequestClient,
@@ -243,7 +244,7 @@ def test_execute_worker_task_requires_matching_changed_file_evidence_for_file_ch
     assert payload["deliverables"][0]["status"] == "unsatisfied"
 
 
-def test_execute_worker_task_rejects_acceptance_coverage_outside_task_contract(conn, config):
+def test_execute_worker_task_clips_acceptance_coverage_outside_task_contract(conn, config):
     _copy_worker_prompt(config)
     _, task_id, _ = create_ready_task_with_context(conn, config)
     content = json.dumps(
@@ -305,11 +306,34 @@ def test_execute_worker_task_rejects_acceptance_coverage_outside_task_contract(c
 
     result = execute_worker_task(conn, config, task_id=task_id, client=client, plan=plan, enforce_tool_loop=False)
 
-    assert any("acceptance coverage outside assigned task criteria" in failure for failure in result.failures)
+    assert not any("acceptance coverage outside assigned task criteria" in failure for failure in result.failures)
+    payload = json.loads(read_artifact(config, conn.execute("SELECT content_ref FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()[0]))
+    assert payload["acceptance_criteria_coverage"] == []
     artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
     payload = json.loads(read_artifact(config, artifact["content_ref"]))
     assert payload["test_status"] == "blocked"
     assert payload["acceptance_criteria_coverage"] == []
+
+
+def test_result_control_allows_no_change_verification_with_prior_lineage_changes():
+    controlled = enforce_result_control(
+        changed_files=["pkg/previous_repair.py"],
+        current_changed_files=[],
+        deliverables=[
+            {
+                "id": "verification",
+                "type": "no_change_decision",
+                "required": True,
+                "status": "satisfied",
+                "evidence": [{"type": "test_result", "ref": "pytest pkg", "status": "passed"}],
+            }
+        ],
+        reported_acceptance_coverage=[],
+        allowed_acceptance_criteria=[],
+    )
+
+    assert controlled.failures == []
+    assert controlled.deliverables[0]["status"] == "satisfied"
 
 
 def test_execute_worker_task_accepts_structured_coverage_for_verification_continuation(conn, config):
