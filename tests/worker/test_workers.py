@@ -415,7 +415,7 @@ def test_operator_can_accept_reviewed_worker_run_with_approve_review(conn, confi
     assert json.loads(event["metadata"])["approval_id"] == approval_id
 
 
-def test_operator_can_accept_worker_team_internal_run_without_merging_parent_task(conn, config):
+def test_operator_accepting_worker_team_internal_run_keeps_parent_running_for_team_rollup(conn, config):
     _, task_id, _ = create_ready_task_with_context(conn, config)
     run_id = create_worker_run(
         conn,
@@ -462,7 +462,7 @@ def test_operator_can_accept_worker_team_internal_run_without_merging_parent_tas
     )
 
     assert get_worker_run(conn, run_id)["status"] == "accepted"
-    assert get_task(conn, task_id)["status"] == "needs_review"
+    assert get_task(conn, task_id)["status"] == "running"
     assert list_code_audit_triggers(conn, project_id=get_worker_run(conn, run_id)["project_id"]) == []
     approval = list_approvals(conn, target_type="worker_run", target_id=run_id)[0]
     assert approval["id"] == approval_id

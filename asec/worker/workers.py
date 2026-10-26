@@ -215,7 +215,11 @@ def submit_worker_result(
         task is not None
         and task["status"] == "running"
         and not _worker_team_has_remaining_tasks(conn, metadata)
-        and (not _is_worker_team_internal_run(metadata) or _worker_result_is_reviewable(result))
+        # A worker-team result is only slice evidence.  The team rollup owns
+        # the parent transition after it has reconciled every slice lineage;
+        # otherwise a reviewable last retry can advance the parent before the
+        # team records a failed sibling or contract gap.
+        and not _is_worker_team_internal_run(metadata)
     ):
         transition_task(conn, config, task_id=row["task_id"], new_status="needs_review", actor=actor)
     return result_ref
