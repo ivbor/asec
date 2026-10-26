@@ -592,8 +592,13 @@ def _evidence_status(evidence: dict[str, Any]) -> str:
 
 
 def _has_prose_evidence(evidence_items: list[Any]) -> bool:
-    prose_types = {"prose_artifact", "report", "final_answer"}
-    return any(isinstance(item, dict) and str(item.get("type") or "") in prose_types for item in evidence_items)
+    prose_types = {"prose_artifact", "report", "final_answer", "inspected_fact"}
+    return any(
+        isinstance(item, dict)
+        and str(item.get("type") or "") in prose_types
+        and bool(str(item.get("summary") or item.get("ref") or "").strip())
+        for item in evidence_items
+    )
 
 
 def _blocking_failures(result: dict[str, Any]) -> list[str]:

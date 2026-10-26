@@ -2,6 +2,8 @@ import json
 
 from asec.monitoring.artifacts import read_artifact
 from asec.worker.result_control import enforce_result_control
+from asec.worker.validation_obligations import evaluate_validation_obligations
+from asec.worker.worker_execution import _prior_changed_files_from_metadata
 from tests.worker.test_worker_execution import (
     EditingClient,
     ToolRequestClient,
@@ -9,6 +11,86 @@ from tests.worker.test_worker_execution import (
     execute_worker_task,
 )
 from tests.worker.test_workers import create_ready_task_with_context
+
+
+def test_validation_obligation_matches_equivalent_shell_quoting():
+    obligations, failures = evaluate_validation_obligations(
+        obligations=[
+            {
+                "id": "VO1",
+                "acceptance_id": "AC1",
+                "acceptance_criterion": "profile behavior works",
+                "verifiers": ["python -m pytest specs -k 'profile or core'"],
+            }
+        ],
+        reported_obligations=[],
+        acceptance_coverage=["profile behavior works"],
+        tests_run=["python -m pytest specs -k profile or core"],
+        test_status="passed",
+    )
+
+    assert failures == []
+    assert obligations[0]["status"] == "satisfied"
+
+
+def test_deferred_parent_retry_inherits_changed_files_as_lineage_evidence():
+    assert _prior_changed_files_from_metadata(
+        {
+            "validation_scope": "deferred_parent",
+            "prior_changed_files": ["profile_store/__main__.py"],
+        }
+    ) == ["profile_store/__main__.py"]
+
+
+def test_deferred_parent_implementation_defers_parent_obligations(conn, config):
+    _copy_worker_prompt(config)
+    _, task_id, _ = create_ready_task_with_context(conn, config)
+    content = json.dumps(
+        {
+            "worker_result": {
+                "tests_run": [],
+                "test_status": "not_run",
+                "failures": [],
+                "acceptance_criteria_coverage": [],
+                "deliverables": [
+                    {
+                        "id": "D1",
+                        "type": "code_change",
+                        "description": "Implement the first dependent slice.",
+                        "required": True,
+                        "status": "satisfied",
+                        "evidence": [{"type": "changed_file", "ref": "pkg/module.py", "status": "passed"}],
+                    }
+                ],
+            }
+        }
+    )
+    result = execute_worker_task(
+        conn,
+        config,
+        task_id=task_id,
+        client=EditingClient(config.root, {"pkg/module.py": "def run():\n    return 'updated'\n"}, content=content),
+        plan={
+            "mode": "worker_team_internal_task",
+            "team_task": {
+                "id": "team-task-1",
+                "sequence": 1,
+                "title": "First dependent slice",
+                "goal": "Implement the first dependent slice.",
+                "owned_paths": ["pkg"],
+                "acceptance_criteria": ["worker module is updated"],
+                "test_expectations": ["pytest tests/test_worker_execution.py"],
+                "metadata": {"validation_scope": "deferred_parent"},
+            },
+        },
+        metadata={"validation_scope": "deferred_parent"},
+        enforce_tool_loop=False,
+    )
+
+    artifact = conn.execute("SELECT * FROM artifacts WHERE id = ?", (result.result_ref,)).fetchone()
+    payload = json.loads(read_artifact(config, artifact["content_ref"]))
+    assert payload["validation_obligations"] == []
+    assert not any("validation obligation" in failure for failure in result.failures)
 
 
 def test_execute_worker_task_preserves_structured_worker_result_summary(conn, config):

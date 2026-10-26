@@ -197,7 +197,11 @@ def _looks_executable(value: str) -> bool:
 
 
 def _normalize(value: str) -> str:
-    normalized = " ".join(str(value).lower().split())
+    # Shell quoting does not change command identity.  Evidence can arrive
+    # from a model, a tool trace, or a serialized command list, so comparing
+    # the raw spelling would turn equivalent invocations into false missing
+    # proof (for example: ``-k 'profile or core'`` vs ``-k profile or core``).
+    normalized = " ".join(str(value).lower().replace("'", "").replace('"', "").split())
     parts = normalized.split()
     if len(parts) >= 3 and parts[0].endswith(("python", "python3", "python3.13")) and parts[1:3] == ["-m", "pytest"]:
         return " ".join(["pytest", *parts[3:]])

@@ -538,9 +538,15 @@ async def execute_worker_task_async(
         reported_acceptance_coverage=reported_acceptance,
         allowed_acceptance_criteria=[str(item) for item in tool_policy_task.get("acceptance_criteria", [])],
         reported_validation_obligations=reported_validation_obligations(reported_result),
-        validation_obligations=[
-            item for item in tool_policy_task.get("validation_obligations", []) if isinstance(item, dict)
-        ],
+        # A deferred-parent implementation slice may run a diagnostic command
+        # before its dependent slices exist.  It must not be required to prove
+        # parent acceptance here; that is the job of the explicit parent
+        # validation slice after the team has completed.
+        validation_obligations=(
+            []
+            if _defers_parent_validation(metadata)
+            else [item for item in tool_policy_task.get("validation_obligations", []) if isinstance(item, dict)]
+        ),
         tests_run=tests_run,
         test_status=effective_test_status,
         strict_acceptance_coverage=_strict_acceptance_coverage_for_plan(plan),
@@ -737,12 +743,21 @@ def _available_models_from_metadata(metadata: dict[str, Any] | None) -> dict[str
 def _prior_changed_files_from_metadata(metadata: dict[str, Any] | None) -> list[str]:
     if not isinstance(metadata, dict):
         return []
-    if metadata.get("validation_scope") != "parent":
+    if metadata.get("validation_scope") not in {"parent", "deferred_parent"}:
         return []
     values = metadata.get("prior_changed_files")
     if not isinstance(values, list):
         return []
     return [str(path) for path in values if isinstance(path, str) and path.strip()]
+
+
+def _defers_parent_validation(metadata: dict[str, Any] | None) -> bool:
+    if not isinstance(metadata, dict):
+        return False
+    if metadata.get("validation_scope") == "deferred_parent":
+        return True
+    team_task_metadata = metadata.get("worker_team_task_metadata")
+    return isinstance(team_task_metadata, dict) and team_task_metadata.get("validation_scope") == "deferred_parent"
 
 
 def _strict_acceptance_coverage_for_plan(plan: str | dict[str, Any] | list[Any] | None) -> bool:
