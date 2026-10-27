@@ -120,44 +120,38 @@ async def _run_codex_command_async(
     env: dict[str, str],
     timeout: int | float,
 ) -> subprocess.CompletedProcess[str]:
-    return await asyncio.to_thread(
-        _run_codex_command_blocking,
-        command,
-        prompt=prompt,
-        cwd=cwd,
-        env=env,
-        timeout=timeout,
-    )
-
-
-def _run_codex_command_blocking(
-    command: list[str],
-    *,
-    prompt: str,
-    cwd: Path,
-    env: dict[str, str],
-    timeout: int | float,
-) -> subprocess.CompletedProcess[str]:
-    process = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+    # Keep the one model deadline at the transport boundary.  Running Popen
+    # through ``to_thread`` made the outer coroutine unable to enforce that
+    # deadline if process setup or collection wedged in the worker thread.
+    # The native asyncio subprocess remains cancellable by the event loop and
+    # still owns exactly the same subprocess/process-group timeout.
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
         env=env,
         start_new_session=True,
     )
+    communicate = asyncio.create_task(process.communicate(prompt.encode()))
     try:
-        stdout_bytes, stderr_bytes = process.communicate(prompt.encode(), timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
+        stdout_bytes, stderr_bytes = await asyncio.wait_for(asyncio.shield(communicate), timeout=timeout)
+    except TimeoutError as exc:
         _terminate_process_group(process)
         try:
-            stdout_bytes, stderr_bytes = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(communicate, timeout=5)
+        except TimeoutError:
+            if process.returncode is None:
+                process.kill()
             try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
+                await asyncio.wait_for(process.wait(), timeout=1)
+            except TimeoutError:
+                pass
+            communicate.cancel()
+            try:
+                await communicate
+            except asyncio.CancelledError:
                 pass
             stdout_bytes, stderr_bytes = b"", b""
         raise subprocess.TimeoutExpired(
@@ -168,10 +162,10 @@ def _run_codex_command_blocking(
         ) from exc
     stdout = stdout_bytes.decode("utf-8", errors="replace") if stdout_bytes else ""
     stderr = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
-    return subprocess.CompletedProcess(command, process.returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(command, process.returncode or 0, stdout=stdout, stderr=stderr)
 
 
-def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
