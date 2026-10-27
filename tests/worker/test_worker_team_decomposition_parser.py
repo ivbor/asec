@@ -47,6 +47,49 @@ def test_team_decomposition_rejects_file_location_only_worker_tasks(conn, config
     assert "task intent metadata" in error
 
 
+def test_team_decomposition_enforces_explicit_multi_worker_parent_contract(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Split Contract", "Desc", str(config.root)))
+    task_id = create_task(
+        conn,
+        config,
+        TaskCreate(
+            project_id=project_id,
+            title="Library and CLI",
+            goal=(
+                "This task must be decomposed into ordered worker slices. "
+                "First implement the library, then add the dependent CLI. "
+                "Do not assign the whole task to one worker."
+            ),
+            owner_role="platform",
+            owned_paths=["pkg/core.py", "pkg/__main__.py"],
+            acceptance_criteria=["library and CLI work"],
+            test_expectations=["pytest specs"],
+        ),
+    )
+    task = get_task(conn, task_id)
+
+    specs, error = parse_model_decomposition(
+        json.dumps(
+            {
+                "internal_tasks": [
+                    {
+                        "title": "Implement library",
+                        "goal": "Implement the core library.",
+                        "owned_paths": ["pkg/core.py"],
+                        "acceptance_criteria": ["library and CLI work"],
+                        "estimated_writes": 1,
+                    }
+                ]
+            }
+        ),
+        parent_task=task,
+        max_internal_tasks=4,
+    )
+
+    assert specs is None
+    assert error == "explicit parent multi-worker requirement needs at least two implementation slices"
+
+
 def test_team_decomposition_allows_discovery_only_slice_for_analysis_parent(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Analysis Dispatch Project", "Desc", str(config.root)))
     map_id = list_codebase_maps(conn, project_id=project_id)[0]["id"]

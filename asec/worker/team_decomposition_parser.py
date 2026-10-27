@@ -74,6 +74,13 @@ def parse_model_decomposition(
     )
     if dependency_error is not None:
         return None, dependency_error
+    explicit_split_error = _validate_explicit_worker_split_requirement(
+        parent_task,
+        specs,
+        parent_owned_paths=parent_owned_paths,
+    )
+    if explicit_split_error is not None:
+        return None, explicit_split_error
     coverage_error = _validate_parent_contract_coverage(
         specs,
         parent_acceptance=parent_acceptance,
@@ -93,6 +100,41 @@ def parse_model_decomposition(
         )
     specs = _order_specs_by_dependencies(specs, allowed_external_dependency_titles=allowed_external_dependency_titles or [])
     return specs, None
+
+
+def _validate_explicit_worker_split_requirement(
+    parent_task: sqlite3.Row,
+    specs: list[WorkerTeamTaskSpec],
+    *,
+    parent_owned_paths: list[str],
+) -> str | None:
+    """Enforce a parent-authored multi-worker contract before dispatch.
+
+    This is deliberately narrow: ordinary tasks may be legitimately completed
+    by one worker, but an explicit instruction not to assign the whole task to
+    one worker is a deterministic orchestration constraint, not model advice.
+    """
+    goal = str(parent_task["goal"] or "").lower()
+    requires_multiple_workers = (
+        "do not assign the whole task to one worker" in goal
+        or "must be decomposed into ordered worker slices" in goal
+    )
+    if not requires_multiple_workers:
+        return None
+    implementation_specs = [
+        spec
+        for spec in specs
+        if bool(spec.metadata.get("task_intent", {}).get("requires_implementation"))
+    ]
+    if len(implementation_specs) < 2:
+        return "explicit parent multi-worker requirement needs at least two implementation slices"
+    covered_paths = [path for spec in implementation_specs for path in spec.owned_paths]
+    missing_paths = [
+        path for path in parent_owned_paths if not any(_path_is_within_any(path, [covered]) for covered in covered_paths)
+    ]
+    if missing_paths:
+        return "explicit parent multi-worker requirement leaves owned paths uncovered: " + ", ".join(missing_paths)
+    return None
 
 
 class PackageTaskView:
