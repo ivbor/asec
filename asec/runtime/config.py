@@ -17,6 +17,7 @@ POSTGRES_USER = "asec"
 POSTGRES_PASSWORD = "asec"
 POSTGRES_PROBE_TIMEOUT_SECONDS = 0.25
 DATABASE_BACKEND_ENV = "ASEC_DATABASE_BACKEND"
+DEFAULT_DATABASE_BACKEND = "auto"
 POSTGRES_HOST_ENV = "ASEC_POSTGRES_HOST"
 POSTGRES_PORT_ENV = "ASEC_POSTGRES_PORT"
 POSTGRES_DATABASE_ENV = "ASEC_POSTGRES_DATABASE"
@@ -115,7 +116,7 @@ def _resolve_prompts_dir(project_root: Path) -> Path:
 
 
 def select_database(sqlite_path: Path, *, requested_backend: str | None = None) -> DatabaseSelection:
-    requested_backend = (requested_backend or os.environ.get(DATABASE_BACKEND_ENV, "postgresql")).strip().lower()
+    requested_backend = (requested_backend or os.environ.get(DATABASE_BACKEND_ENV, DEFAULT_DATABASE_BACKEND)).strip().lower()
     if requested_backend not in {"auto", "sqlite", "postgres", "postgresql"}:
         raise ValueError(f"unsupported {DATABASE_BACKEND_ENV}: {requested_backend}")
     if requested_backend == "sqlite":

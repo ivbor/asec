@@ -5,7 +5,7 @@ from asec.storage.types import DatabaseConnection
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .migration_steps import api_run_jobs, async_dispatch_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
+from .migration_steps import api_run_jobs, code_intelligence, foundation, monitoring, path_expansions, planning, prompt_registry
 from .migration_steps import a2a_tasks
 from .migration_steps import custom_tool_capabilities
 from .migration_steps import tool_gap_proposals
@@ -14,6 +14,9 @@ from .migration_steps import model_observability, project_context, quality_revie
 from .migration_steps import allowlist_paths, tools_policy
 from .migration_steps import worker_runtime
 from .migration_steps import worker_review_policy
+from .migration_steps import execution_kernel
+from .migration_steps import execution_kernel_operator_commands
+from .migration_steps import execution_kernel_leases
 
 
 MigrationHandler = Callable[[Any], None]
@@ -106,11 +109,6 @@ MIGRATION_STEPS = (
         apply=tools_policy.apply,
     ),
     MigrationStep(
-        id="0010_async_dispatch_jobs",
-        description="Backfill async dispatch job table.",
-        apply=async_dispatch_jobs.apply,
-    ),
-    MigrationStep(
         id="0011_worker_review_policy_outcome",
         description="Backfill worker review policy outcome for existing installations.",
         apply=worker_review_policy.apply,
@@ -169,5 +167,20 @@ MIGRATION_STEPS = (
         id="0022_a2a_async_transports",
         description="Add A2A task event log and push notification outbox.",
         apply=a2a_tasks.apply,
+    ),
+    MigrationStep(
+        id="0023_execution_kernel",
+        description="Add plan revision, immutable work item, attempt, lease, evidence, decision, escalation, and command records.",
+        apply=execution_kernel.apply,
+    ),
+    MigrationStep(
+        id="0024_execution_kernel_operator_commands",
+        description="Add retry authorization and accepted-exception records for execution-kernel operator commands.",
+        apply=execution_kernel_operator_commands.apply,
+    ),
+    MigrationStep(
+        id="0025_execution_kernel_lease_paths",
+        description="Add durable active-path claims for execution-kernel work leases.",
+        apply=execution_kernel_leases.apply,
     ),
 )

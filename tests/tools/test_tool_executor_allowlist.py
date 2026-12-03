@@ -254,7 +254,7 @@ def test_python_eval_test_command_is_permanently_denied_without_allowlist_reques
     assert list_test_command_allowlist_requests(conn, status="requested") == []
     failed_event = next(event for event in list_events(conn, limit=20) if event["event_type"] == "tool.failed")
     assert json.loads(failed_event["metadata"])["policy_outcome"]["kind"] == "request_changes"
-    assert json.loads(failed_event["metadata"])["policy_outcome"]["owner"] == "worker_team"
+    assert json.loads(failed_event["metadata"])["policy_outcome"]["owner"] == "worker"
 
 
 def test_python_eval_test_command_cannot_be_seeded_as_allowlist_request(conn, config):

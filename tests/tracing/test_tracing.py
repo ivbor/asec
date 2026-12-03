@@ -28,7 +28,6 @@ def test_record_trace_event_persists_context_and_metadata(conn):
         TraceContext.new_graph_run(project_id="project-1")
         .enter_subgraph()
         .enter_node()
-        .with_worker_team(worker_team_id="team-1", worker_team_task_id="team-task-1")
         .with_worker_run("worker-run-1")
         .with_model_invocation("model-1")
     )
@@ -38,11 +37,11 @@ def test_record_trace_event_persists_context_and_metadata(conn):
         TraceEventCreate(
             event_type="node.started",
             actor="orchestrator",
-            source="worker_team.execute_worker_attempt",
+            source="worker.execute_attempt",
             summary="Worker attempt node started",
             context=context,
-            target_type="worker_team_task",
-            target_id="team-task-1",
+            target_type="worker_run",
+            target_id="worker-run-1",
             status="started",
             metadata={"node": "execute_worker_attempt"},
         ),
@@ -54,8 +53,6 @@ def test_record_trace_event_persists_context_and_metadata(conn):
     assert event["subgraph_run_id"] == context.subgraph_run_id
     assert event["node_run_id"] == context.node_run_id
     assert event["worker_run_id"] == "worker-run-1"
-    assert event["worker_team_id"] == "team-1"
-    assert event["worker_team_task_id"] == "team-task-1"
     assert event["model_invocation_id"] == "model-1"
     assert event["metadata"] == {"node": "execute_worker_attempt"}
 

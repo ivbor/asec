@@ -12,16 +12,12 @@ from asec.interfaces.cli.review import (
     cmd_post_merge_validation_create,
     cmd_post_merge_validation_list,
     cmd_post_merge_validation_show,
-    cmd_product_validation_collect,
     cmd_reconciliation_propose,
 )
-from asec.policies import product_mvp_scenarios, scenario_task
 from asec.planning.sprint_tasks import get_sprint_task_candidate
 from asec.review.failure_triage import create_failure_reports_for_merge_readiness, get_failure_report
 from asec.review.merge_readiness import create_deterministic_merge_readiness_check, get_merge_readiness_check
 from asec.review.post_merge import get_post_merge_validation
-from asec.worker.models import WorkerResultCreate, WorkerRunCreate
-from asec.worker.workers import create_worker_run, submit_worker_result
 from tests.review.test_merge_readiness import create_accepted_worker_run
 from tests.review.test_reconciliation import sprint_plan_for_project
 from tests.worker.test_workers import create_ready_task_with_context
@@ -292,7 +288,8 @@ def test_failure_report_cli_creates_shows_and_lists_report(conn, config, capsys)
     assert report["worker_run_id"] == run_id
     assert report["merge_readiness_check_id"] == check_id
     assert report["failure_class"] == "merge_conflict"
-    assert report["metadata"] == {"conflict_paths": ["pkg/module.py"]}
+    assert report["metadata"]["conflict_paths"] == ["pkg/module.py"]
+    assert "failure_triage" in report["metadata"]
 
     show_args = parser.parse_args(["--root", str(config.root), "debug", "failure", "report", "show", report_id])
     cmd_failure_report_show(show_args)
@@ -568,110 +565,3 @@ def test_post_merge_validation_cli_creates_shows_and_lists_validation(conn, conf
     cmd_post_merge_validation_list(list_args)
     listed = json.loads(capsys.readouterr().out)
     assert [item["id"] for item in listed] == [validation_id]
-
-
-def test_product_validation_cli_is_registered():
-    parser = build_parser()
-    collect_args = parser.parse_args(
-        [
-            "debug",
-            "product-validation",
-            "collect",
-            "--project-id",
-            "project-1",
-        ]
-    )
-    run_args = parser.parse_args(
-        [
-            "debug",
-            "product-validation",
-            "run",
-            "--repo-path",
-            "/tmp/repo",
-            "--project-id",
-            "project-1",
-            "--owned-path",
-            "src",
-            "--actor",
-            "validator",
-            "--model-sandbox",
-            "read-only",
-            "--model",
-            "gpt-5-codex",
-            "--model-timeout-seconds",
-            "12",
-            "--max-edits",
-            "4",
-            "--allow-direct-edits",
-            "--execute-planning-models",
-            "--pm-answers-file",
-            "/tmp/pm-answers.json",
-            "--approve-requirements",
-            "--isolate-worktrees",
-        ]
-    )
-
-    assert collect_args.func.__name__ == "cmd_product_validation_collect"
-    assert collect_args.project_id == "project-1"
-    assert run_args.func.__name__ == "cmd_product_validation_run"
-    assert run_args.repo_path == "/tmp/repo"
-    assert run_args.project_id == "project-1"
-    assert run_args.owned_path == ["src"]
-    assert run_args.actor == "validator"
-    assert run_args.model_sandbox == "read-only"
-    assert run_args.model == "gpt-5-codex"
-    assert run_args.model_timeout_seconds == 12
-    assert run_args.max_edits == 4
-    assert run_args.allow_direct_edits is True
-    assert run_args.execute_planning_models is True
-    assert run_args.pm_answers_file == "/tmp/pm-answers.json"
-    assert run_args.approve_requirements is True
-    assert run_args.isolate_worktrees is True
-
-
-def test_product_validation_cli_collects_persisted_scenario_results(conn, config, capsys):
-    project_id, task_id, _ = create_ready_task_with_context(conn, config)
-    scenario = product_mvp_scenarios()[0]
-    run_id = create_worker_run(
-        conn,
-        config,
-        WorkerRunCreate(task_id=task_id, metadata=scenario_task(scenario)["metadata"]),
-        actor="worker",
-    )
-    submit_worker_result(
-        conn,
-        config,
-        WorkerResultCreate(
-            worker_run_id=run_id,
-            changed_files=["pkg/module.py"],
-            tests_run=["pytest tests/test_module.py"],
-            test_status="passed",
-            acceptance_criteria_coverage=["module behavior preserved"],
-        ),
-        actor="worker",
-    )
-    conn.commit()
-    parser = build_parser()
-    args = parser.parse_args(
-        [
-            "--root",
-            str(config.root),
-            "debug",
-            "product-validation",
-            "collect",
-            "--project-id",
-            project_id,
-        ]
-    )
-
-    cmd_product_validation_collect(args)
-
-    collected = json.loads(capsys.readouterr().out)
-    by_id = {result["scenario_id"]: result for result in collected["results"]}
-    assert collected["satisfied"] is False
-    assert by_id["refactor_large_module"]["satisfied"] is True
-    assert by_id["small_feature_slice"]["missing_observables"] == [
-        "changed_files",
-        "tests_run",
-        "acceptance_criteria_coverage",
-    ]

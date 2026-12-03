@@ -1,0 +1,25 @@
+{
+  "id": "calibration_event_ledger_incident_recovery",
+  "kind": "calibration_candidate_incident_recovery",
+  "title": "Recover a Corrupted Event Ledger Without Breaking Consumers",
+  "task": "Recover the existing ledger_recovery repository after duplicate, out-of-order, and malformed events reached persisted state. Preserve the legacy append_event and balance_for public APIs used by billing_portal and reporting_export. Add ingest_batch(events), reconcile(), resume_from_checkpoint(), and backfill_projections(request_id). Valid events are unique by event_id, ordered per account by sequence, and change balances by integer amount; duplicate events must be recorded but applied once. Sequence gaps and malformed events must be quarantined with a reason and must not block unrelated accounts. Reconciliation must deterministically replay accepted events, rebuild balances and daily projections, write a checkpoint, and be safe to resume after interruption. Backfill is idempotent by request_id and emits audit records. Migrate v1 persisted state into canonical v2 JSON without losing accepted events, quarantine, or legacy balances. Add an operator CLI with ingest FILE, reconcile, resume, backfill REQUEST_ID, balance ACCOUNT, and report DATE commands. Keep domain logic separated from persistence and consumer adapters; document incident recovery, migration, replay safety, and all commands in README.",
+  "owned_paths": ["ledger_recovery", "billing_portal", "reporting_export", "README.md"],
+  "acceptance_criteria": [
+    "legacy billing and reporting consumers remain compatible",
+    "ingestion deduplicates accepted events and quarantines malformed or sequence-gap events per account",
+    "reconciliation and checkpoint resume deterministically rebuild balances and daily projections",
+    "backfill is idempotent and produces audit evidence",
+    "v1 state migrates to canonical v2 JSON without loss",
+    "operator CLI supports the full incident-recovery workflow and README documents it"
+  ],
+  "acceptance_evidence": [
+    ["specs/spec_ledger_recovery.py::test_legacy_consumers_remain_compatible"],
+    ["verifier_specs/spec_incident_recovery.py::test_deduplication_quarantine_and_account_isolation"],
+    ["verifier_specs/spec_incident_recovery.py::test_reconcile_and_resume_are_deterministic"],
+    ["verifier_specs/spec_incident_recovery.py::test_backfill_is_idempotent_and_audited"],
+    ["verifier_specs/spec_incident_recovery.py::test_v1_state_migrates_without_loss"],
+    ["specs/spec_ledger_recovery.py::test_operator_cli_and_runbook"]
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {"size_label": "candidate_incident_recovery", "purpose": "high-complexity candidate for state recovery and sequential repair", "run_by_default": false, "require_acceptance_evidence": true, "calibration_status": "observed_three_trials", "observed_calibration": {"model": "gpt-6.1-terra", "trials": 3, "tokens": {"min": 32398, "median": 35596, "max": 38902}, "duration_ms": {"min": 113962, "median": 120990, "max": 126120}}}
+}

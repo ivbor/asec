@@ -58,19 +58,6 @@ EXECUTION_PROPERTIES = {
 }
 
 
-RUN_PROPERTIES = {
-    **EXECUTION_PROPERTIES,
-    "max_ticks": {"type": "integer", "minimum": 1},
-    "interval_seconds": {"type": "number", "exclusiveMinimum": 0},
-}
-
-RUN_DRAIN_PROPERTIES = {
-    "project_id": STRING,
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-    "max_ticks": {"type": "integer", "minimum": 1},
-}
-
-
 PROJECT_CREATE_PROPERTIES = {
     "name": STRING,
     "description": STRING,
@@ -370,134 +357,6 @@ QUEUE_TASK_SCHEMA = object_schema(
     },
 )
 
-QUEUE_WORKER_RUN_SCHEMA = object_schema(
-    ["id", "task_id", "project_id", "task_title", "status", "review_policy_outcome"],
-    {
-        "id": STRING,
-        "task_id": STRING,
-        "project_id": STRING,
-        "task_title": STRING,
-        "status": STRING,
-        "result_ref": STRING,
-        "review_verdict": STRING,
-        "review_policy_outcome": object_schema(),
-        "started_at": STRING,
-        "submitted_at": STRING,
-        "completed_at": STRING,
-    },
-)
-
-QUEUE_WORKER_TEAM_REVIEW_SCHEMA = object_schema(
-    ["id", "task_id", "project_id", "task_title", "status"],
-    {
-        "id": STRING,
-        "task_id": STRING,
-        "project_id": STRING,
-        "task_title": STRING,
-        "status": STRING,
-        "completed_at": STRING,
-        "recommended_action": STRING,
-        "policy_outcome": object_schema(),
-        "last_decision": STRING,
-    },
-)
-
-QUEUE_ASYNC_DISPATCH_JOB_SCHEMA = object_schema(
-    ["id", "status", "created_at", "metadata"],
-    {
-        "id": STRING,
-        "project_id": STRING,
-        "status": STRING,
-        "sprint_worker_run_id": STRING,
-        "error": STRING,
-        "created_at": STRING,
-        "started_at": STRING,
-        "completed_at": STRING,
-        "metadata": object_schema(),
-    },
-)
-
-WORKFLOW_GATE_SCHEMA = object_schema(
-    ["id", "project_id", "gate_type", "source", "target_type", "target_id", "status", "owner", "reason", "allowed_actions", "created_at", "updated_at"],
-    {
-        "id": STRING,
-        "project_id": STRING,
-        "task_id": STRING,
-        "gate_type": STRING,
-        "source": STRING,
-        "source_id": STRING,
-        "target_type": STRING,
-        "target_id": STRING,
-        "status": STRING,
-        "owner": STRING,
-        "reason": STRING,
-        "allowed_actions": STRING_LIST,
-        "recommended_action": STRING,
-        "metadata": object_schema(),
-        "created_at": STRING,
-        "updated_at": STRING,
-        "resolved_at": STRING,
-        "resolved_by": STRING,
-        "resolution": STRING,
-    },
-)
-
-WORKER_TEAM_SCHEMA = object_schema(
-    ["id", "task_id", "project_id", "status", "team_lead_role", "max_internal_tasks", "started_by", "started_at", "metadata"],
-    {
-        "id": STRING,
-        "task_id": STRING,
-        "project_id": STRING,
-        "status": STRING,
-        "team_lead_role": STRING,
-        "max_internal_tasks": INTEGER,
-        "started_by": STRING,
-        "started_at": STRING,
-        "completed_at": STRING,
-        "metadata": object_schema(),
-    },
-)
-
-WORKER_TEAM_TASK_SCHEMA = object_schema(
-    [
-        "id",
-        "worker_team_id",
-        "task_id",
-        "project_id",
-        "sequence",
-        "title",
-        "goal",
-        "status",
-        "owned_paths",
-        "acceptance_criteria",
-        "test_expectations",
-        "dependencies",
-        "assigned_role",
-        "metadata",
-    ],
-    {
-        "id": STRING,
-        "worker_team_id": STRING,
-        "task_id": STRING,
-        "project_id": STRING,
-        "sequence": INTEGER,
-        "title": STRING,
-        "goal": STRING,
-        "status": STRING,
-        "owned_paths": STRING_LIST,
-        "acceptance_criteria": STRING_LIST,
-        "test_expectations": STRING_LIST,
-        "dependencies": STRING_LIST,
-        "assigned_role": STRING,
-        "worker_subloop_id": STRING,
-        "result_ref": STRING,
-        "blocker": STRING,
-        "started_at": STRING,
-        "completed_at": STRING,
-        "metadata": object_schema(),
-    },
-)
-
 
 def request_schema_for(command: tuple[str, ...]) -> dict[str, Any] | None:
     schemas = {
@@ -509,8 +368,6 @@ def request_schema_for(command: tuple[str, ...]) -> dict[str, Any] | None:
         ("task", "transition"): object_schema(["status"], {"status": STRING}),
         ("task", "replace-scope"): object_schema(["owned_paths"], {"owned_paths": STRING_LIST, "actor": STRING}),
         ("requirements", "update"): object_schema(properties=REQUIREMENTS_UPDATE_PROPERTIES),
-        ("server", "tick"): object_schema(properties=EXECUTION_PROPERTIES),
-        ("server", "run"): object_schema(["max_ticks"], RUN_PROPERTIES),
         ("architecture", "package", "create"): object_schema(
             ["project_id", "summary", "stack_direction", "data_model_direction", "api_boundaries", "testing_strategy", "security_assumptions"],
             ARCHITECTURE_PACKAGE_PROPERTIES,
@@ -582,25 +439,6 @@ def query_parameters_for(command: tuple[str, ...]) -> tuple[ApiParameter, ...]:
         ),
     }
     return parameters.get(command, ())
-
-
-def run_job_request_schema() -> dict[str, Any]:
-    return object_schema(properties=RUN_PROPERTIES)
-
-
-def run_job_schema() -> dict[str, Any]:
-    return object_schema(
-        ["id", "status", "request", "created_at", "updated_at"],
-        {
-            "id": STRING,
-            "status": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled"]},
-            "request": object_schema(properties=RUN_PROPERTIES),
-            "results": array_of(object_schema()),
-            "error": STRING,
-            "created_at": STRING,
-            "updated_at": STRING,
-        },
-    )
 
 
 def id_response_schema(field_name: str) -> dict[str, Any]:
@@ -850,21 +688,6 @@ def pagination_schema() -> dict[str, Any]:
     return PAGINATION_SCHEMA
 
 
-def queue_response_schema() -> dict[str, Any]:
-    return object_schema(
-        ["status", "tasks", "worker_runs", "worker_team_reviews", "async_dispatch_jobs", "workflow_gates", "pagination"],
-        {
-            "status": object_schema(),
-            "tasks": array_of(QUEUE_TASK_SCHEMA),
-            "worker_runs": array_of(QUEUE_WORKER_RUN_SCHEMA),
-            "worker_team_reviews": array_of(QUEUE_WORKER_TEAM_REVIEW_SCHEMA),
-            "async_dispatch_jobs": array_of(QUEUE_ASYNC_DISPATCH_JOB_SCHEMA),
-            "workflow_gates": array_of(WORKFLOW_GATE_SCHEMA),
-            "pagination": pagination_schema(),
-        },
-    )
-
-
 def evidence_response_schema() -> dict[str, Any]:
     return object_schema(
         ["traces", "runtime_logs", "artifacts", "accepted_change_costs", "pagination"],
@@ -976,11 +799,7 @@ def task_inspection_response_schema() -> dict[str, Any]:
         ],
         TASK_INSPECTION_TASK_PROPERTIES,
     )
-    return object_schema(["task", "worker_teams"], {"task": task, "worker_teams": array_of(worker_team_inspection_response_schema())})
-
-
-def worker_team_inspection_response_schema() -> dict[str, Any]:
-    return object_schema(["team", "tasks"], {"team": WORKER_TEAM_SCHEMA, "tasks": array_of(WORKER_TEAM_TASK_SCHEMA)})
+    return object_schema(["task"], {"task": task})
 
 
 def artifact_response_schema() -> dict[str, Any]:
@@ -1040,20 +859,6 @@ def trace_inspection_response_schema() -> dict[str, Any]:
     )
 
 
-def run_response_schema() -> dict[str, Any]:
-    return object_schema(["run"], {"run": run_job_schema()})
-
-
-def run_drain_response_schema() -> dict[str, Any]:
-    return object_schema(
-        ["executed", "failed"],
-        {
-            "executed": array_of(run_job_schema()),
-            "failed": array_of(object_schema(["run_id", "error"], {"run_id": STRING, "error": STRING})),
-        },
-    )
-
-
 def debug_cli_response_schema() -> dict[str, Any]:
     return object_schema(
         ["argv", "exit_code", "stdout", "stderr"],
@@ -1104,7 +909,6 @@ def response_schema_for(command: tuple[str, ...]) -> dict[str, Any]:
             ["status"],
             {"status": object_schema()},
         ),
-        ("server", "async-jobs"): array_response_schema("async_dispatch_jobs"),
         ("server", "async-job", "retry"): object_schema(properties={"job_id": STRING, "status": STRING}),
         ("server", "async-job", "abandon"): object_schema(properties={"job_id": STRING, "status": STRING}),
         ("server", "async-job", "recover"): object_schema(properties={"job_id": STRING, "status": STRING}),

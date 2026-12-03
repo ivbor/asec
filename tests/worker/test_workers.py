@@ -150,44 +150,6 @@ def test_worker_result_submission_stores_reviewable_result_package(conn, config)
     assert json.loads(event["metadata"])["result_ref"] == result_ref
 
 
-def test_failed_worker_team_result_submission_does_not_mark_parent_needs_review(conn, config):
-    _, task_id, _ = create_ready_task_with_context(conn, config)
-    run_id = create_worker_run(
-        conn,
-        config,
-        WorkerRunCreate(
-            task_id=task_id,
-            metadata={"worker_team_id": "team-1", "worker_team_task_id": "slice-1"},
-        ),
-    )
-
-    submit_worker_result(
-        conn,
-        config,
-        WorkerResultCreate(
-            worker_run_id=run_id,
-            changed_files=[],
-            tests_run=["python -m pytest specs"],
-            test_status="failed",
-            failures=["result_contract_error: claimed change without recorded changed files"],
-            failure_records=[
-                {
-                    "error_class": "result_contract_error",
-                    "source": "result_control",
-                    "retryable": True,
-                    "operator_action": "request_changes",
-                    "summary": "claimed change without recorded changed files",
-                }
-            ],
-            acceptance_criteria_coverage=["worker module is updated"],
-            notes="The result is not reviewable.",
-        ),
-        actor="worker",
-    )
-
-    assert get_task(conn, task_id)["status"] == "running"
-
-
 def test_worker_result_submission_stores_blocker_report(conn, config):
     _, task_id, _ = create_ready_task_with_context(conn, config)
     run_id = create_worker_run(conn, config, WorkerRunCreate(task_id=task_id))
@@ -316,7 +278,7 @@ def test_worker_review_links_engineering_lead_review_to_submitted_worker_run(con
             "verdict": "approve",
             "policy_outcome": {
                 "kind": "accept",
-                "owner": "worker_team",
+                    "owner": "worker",
                 "retryable": False,
                 "reason": "worker review verdict",
             },
@@ -413,60 +375,6 @@ def test_operator_can_accept_reviewed_worker_run_with_approve_review(conn, confi
     event = next(event for event in list_events(conn) if event["event_type"] == "worker_run.decided")
     assert event["target_id"] == run_id
     assert json.loads(event["metadata"])["approval_id"] == approval_id
-
-
-def test_operator_accepting_worker_team_internal_run_keeps_parent_running_for_team_rollup(conn, config):
-    _, task_id, _ = create_ready_task_with_context(conn, config)
-    run_id = create_worker_run(
-        conn,
-        config,
-        WorkerRunCreate(
-            task_id=task_id,
-            metadata={
-                "worker_team_id": "team-1",
-                "worker_team_task_id": "team-task-1",
-            },
-        ),
-    )
-    submit_worker_result(
-        conn,
-        config,
-        WorkerResultCreate(
-            worker_run_id=run_id,
-            changed_files=[],
-            tests_run=[],
-            test_status="not_run",
-            acceptance_criteria_coverage=["read-only audit slice accepted by team lead"],
-        ),
-    )
-    create_worker_review(
-        conn,
-        config,
-        WorkerReviewCreate(
-            worker_run_id=run_id,
-            verdict="approve",
-            findings=["read-only internal slice reviewed"],
-            tests_reviewed=["no tests run because no code changed"],
-        ),
-    )
-
-    approval_id = decide_worker_run(
-        conn,
-        config,
-        WorkerDecisionCreate(
-            worker_run_id=run_id,
-            decision="accept",
-            actor="operator",
-            reason="accepted internal team slice",
-        ),
-    )
-
-    assert get_worker_run(conn, run_id)["status"] == "accepted"
-    assert get_task(conn, task_id)["status"] == "running"
-    assert list_code_audit_triggers(conn, project_id=get_worker_run(conn, run_id)["project_id"]) == []
-    approval = list_approvals(conn, target_type="worker_run", target_id=run_id)[0]
-    assert approval["id"] == approval_id
-    assert approval["decision"] == "approved"
 
 
 def test_operator_can_request_changes_after_worker_review(conn, config):

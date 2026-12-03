@@ -335,8 +335,6 @@ def _append_model_call_jsonl(
             "project_id": context.project_id,
             "task_id": context.task_id,
             "worker_run_id": context.worker_run_id,
-            "worker_team_id": context.worker_team_id,
-            "worker_team_task_id": context.worker_team_task_id,
             "model_invocation_id": context.model_invocation_id,
             "metadata": {key: value for key, value in metadata.items() if value is not None},
             "payload": payload or {},

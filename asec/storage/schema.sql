@@ -291,24 +291,6 @@ CREATE TABLE IF NOT EXISTS sprint_worker_runs (
     FOREIGN KEY(sprint_plan_id) REFERENCES sprint_plans(id)
 );
 
-CREATE TABLE IF NOT EXISTS async_dispatch_jobs (
-    id TEXT PRIMARY KEY,
-    project_id TEXT,
-    sprint_plan_id TEXT,
-    status TEXT NOT NULL,
-    dispatch_options TEXT NOT NULL DEFAULT '{}',
-    sprint_worker_run_id TEXT,
-    error TEXT,
-    requested_by TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    started_at TEXT,
-    completed_at TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(project_id) REFERENCES projects(id),
-    FOREIGN KEY(sprint_plan_id) REFERENCES sprint_plans(id),
-    FOREIGN KEY(sprint_worker_run_id) REFERENCES sprint_worker_runs(id)
-);
-
 CREATE TABLE IF NOT EXISTS worker_runs (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -330,120 +312,6 @@ CREATE TABLE IF NOT EXISTS worker_runs (
     FOREIGN KEY(plan_ref) REFERENCES artifacts(id),
     FOREIGN KEY(result_ref) REFERENCES artifacts(id),
     UNIQUE(task_id, attempt_number)
-);
-
-CREATE TABLE IF NOT EXISTS worker_subloops (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    max_attempts INTEGER NOT NULL,
-    started_by TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    completed_at TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(task_id) REFERENCES tasks(id),
-    FOREIGN KEY(project_id) REFERENCES projects(id)
-);
-
-CREATE TABLE IF NOT EXISTS worker_teams (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    team_lead_role TEXT NOT NULL,
-    max_internal_tasks INTEGER NOT NULL,
-    started_by TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    completed_at TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(task_id) REFERENCES tasks(id),
-    FOREIGN KEY(project_id) REFERENCES projects(id)
-);
-
-CREATE TABLE IF NOT EXISTS engineering_team_plans (
-    id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    rationale TEXT NOT NULL,
-    max_parallel_teams INTEGER NOT NULL,
-    created_by TEXT NOT NULL,
-    model_invocation_id TEXT,
-    created_at TEXT NOT NULL,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(task_id) REFERENCES tasks(id),
-    FOREIGN KEY(project_id) REFERENCES projects(id)
-);
-
-CREATE TABLE IF NOT EXISTS engineering_team_plan_packages (
-    id TEXT PRIMARY KEY,
-    engineering_team_plan_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    sequence INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    goal TEXT NOT NULL,
-    owned_paths TEXT NOT NULL DEFAULT '[]',
-    acceptance_criteria TEXT NOT NULL DEFAULT '[]',
-    test_expectations TEXT NOT NULL DEFAULT '[]',
-    dependencies TEXT NOT NULL DEFAULT '[]',
-    team_lead_role TEXT NOT NULL,
-    status TEXT NOT NULL,
-    worker_team_id TEXT,
-    created_at TEXT NOT NULL,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(engineering_team_plan_id) REFERENCES engineering_team_plans(id),
-    FOREIGN KEY(task_id) REFERENCES tasks(id),
-    FOREIGN KEY(project_id) REFERENCES projects(id),
-    FOREIGN KEY(worker_team_id) REFERENCES worker_teams(id),
-    UNIQUE(engineering_team_plan_id, sequence)
-);
-
-CREATE TABLE IF NOT EXISTS worker_team_tasks (
-    id TEXT PRIMARY KEY,
-    worker_team_id TEXT NOT NULL,
-    task_id TEXT NOT NULL,
-    project_id TEXT NOT NULL,
-    sequence INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    goal TEXT NOT NULL,
-    status TEXT NOT NULL,
-    owned_paths TEXT NOT NULL DEFAULT '[]',
-    acceptance_criteria TEXT NOT NULL DEFAULT '[]',
-    test_expectations TEXT NOT NULL DEFAULT '[]',
-    dependencies TEXT NOT NULL DEFAULT '[]',
-    assigned_role TEXT NOT NULL,
-    worker_subloop_id TEXT,
-    result_ref TEXT,
-    blocker TEXT,
-    started_at TEXT,
-    completed_at TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(worker_team_id) REFERENCES worker_teams(id),
-    FOREIGN KEY(task_id) REFERENCES tasks(id),
-    FOREIGN KEY(project_id) REFERENCES projects(id),
-    FOREIGN KEY(worker_subloop_id) REFERENCES worker_subloops(id),
-    FOREIGN KEY(result_ref) REFERENCES artifacts(id),
-    UNIQUE(worker_team_id, sequence)
-);
-
-CREATE TABLE IF NOT EXISTS worker_attempts (
-    id TEXT PRIMARY KEY,
-    worker_subloop_id TEXT NOT NULL,
-    worker_run_id TEXT NOT NULL,
-    attempt_number INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    review_id TEXT,
-    critique TEXT,
-    started_at TEXT NOT NULL,
-    completed_at TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY(worker_subloop_id) REFERENCES worker_subloops(id),
-    FOREIGN KEY(worker_run_id) REFERENCES worker_runs(id),
-    FOREIGN KEY(review_id) REFERENCES reviews(id),
-    UNIQUE(worker_subloop_id, attempt_number),
-    UNIQUE(worker_run_id)
 );
 
 CREATE TABLE IF NOT EXISTS worker_reviews (
@@ -820,8 +688,6 @@ CREATE TABLE IF NOT EXISTS trace_events (
     project_id TEXT,
     task_id TEXT,
     worker_run_id TEXT,
-    worker_team_id TEXT,
-    worker_team_task_id TEXT,
     model_invocation_id TEXT,
     tool_execution_id TEXT,
     lock_id TEXT,
@@ -1068,4 +934,129 @@ CREATE TABLE IF NOT EXISTS locks (
     owner TEXT NOT NULL,
     acquired_at TEXT NOT NULL,
     expires_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS plan_revisions (
+    id TEXT PRIMARY KEY,
+    objective_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    revision_number INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    proposal TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    activated_at TEXT,
+    superseded_at TEXT,
+    UNIQUE(objective_id, revision_number),
+    FOREIGN KEY(objective_id) REFERENCES tasks(id),
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_items (
+    id TEXT PRIMARY KEY,
+    plan_revision_id TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    contract TEXT NOT NULL,
+    dependencies TEXT NOT NULL DEFAULT '[]',
+    owned_paths TEXT NOT NULL DEFAULT '[]',
+    acceptance_criteria TEXT NOT NULL DEFAULT '[]',
+    validation_contract TEXT NOT NULL DEFAULT '{}',
+    required_capabilities TEXT NOT NULL DEFAULT '[]',
+    attempt_budget INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(plan_revision_id, stable_id),
+    FOREIGN KEY(plan_revision_id) REFERENCES plan_revisions(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_attempts (
+    id TEXT PRIMARY KEY,
+    work_item_id TEXT NOT NULL,
+    attempt_number INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE(work_item_id, attempt_number),
+    FOREIGN KEY(work_item_id) REFERENCES work_items(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_leases (
+    id TEXT PRIMARY KEY,
+    work_item_id TEXT NOT NULL,
+    holder TEXT NOT NULL,
+    status TEXT NOT NULL,
+    acquired_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    released_at TEXT,
+    FOREIGN KEY(work_item_id) REFERENCES work_items(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_lease_paths (
+    id TEXT PRIMARY KEY,
+    lease_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    active_path TEXT,
+    created_at TEXT NOT NULL,
+    released_at TEXT,
+    UNIQUE(active_path),
+    FOREIGN KEY(lease_id) REFERENCES work_item_leases(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_evidence (
+    id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    evidence_type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    artifact_id TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(attempt_id) REFERENCES work_item_attempts(id),
+    FOREIGN KEY(artifact_id) REFERENCES artifacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_decisions (
+    id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    rationale TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(attempt_id) REFERENCES work_item_attempts(id)
+);
+
+CREATE TABLE IF NOT EXISTS objective_escalations (
+    id TEXT PRIMARY KEY,
+    objective_id TEXT NOT NULL,
+    work_item_id TEXT,
+    reason TEXT NOT NULL,
+    resolution_ref TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(objective_id, work_item_id, reason),
+    FOREIGN KEY(objective_id) REFERENCES tasks(id),
+    FOREIGN KEY(work_item_id) REFERENCES work_items(id)
+);
+
+CREATE TABLE IF NOT EXISTS work_item_retry_authorizations (
+    id TEXT PRIMARY KEY,
+    work_item_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    authorized_by TEXT NOT NULL,
+    authorized_at TEXT NOT NULL,
+    FOREIGN KEY(work_item_id) REFERENCES work_items(id)
+);
+
+CREATE TABLE IF NOT EXISTS objective_exceptions (
+    id TEXT PRIMARY KEY,
+    objective_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    accepted_by TEXT NOT NULL,
+    accepted_at TEXT NOT NULL,
+    FOREIGN KEY(objective_id) REFERENCES tasks(id)
+);
+
+CREATE TABLE IF NOT EXISTS execution_commands (
+    idempotency_key TEXT PRIMARY KEY,
+    command_name TEXT NOT NULL,
+    response TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );

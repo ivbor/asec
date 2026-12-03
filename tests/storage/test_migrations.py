@@ -4,7 +4,7 @@ import sqlite3
 import json
 
 from asec.storage.db import SQLITE_BUSY_TIMEOUT_MS, connect, init_db
-from asec.storage.migration_steps.helpers import execute_schema_statement, schema_table_statement
+from asec.storage.migration_steps.helpers import execute_schema_statement, schema_table_statement, schema_table_statements
 from asec.storage.migration_steps.prompt_registry import apply as apply_prompt_registry_migration
 from asec.storage.migration_steps.worker_review_policy import apply as apply_worker_review_policy_migration
 from asec.storage.migration_steps.allowlist_paths import apply as apply_allowlist_paths_migration
@@ -49,12 +49,8 @@ def test_migration_steps_load_table_ddl_from_canonical_schema() -> None:
     assert "model_invocation_ids TEXT NOT NULL DEFAULT '[]'" in statement
 
 
-def test_async_dispatch_jobs_schema_is_loaded_from_canonical_schema() -> None:
-    statement = schema_table_statement("async_dispatch_jobs")
-
-    assert statement.startswith("CREATE TABLE IF NOT EXISTS async_dispatch_jobs")
-    assert "dispatch_options TEXT NOT NULL DEFAULT '{}'" in statement
-    assert "sprint_worker_run_id TEXT" in statement
+def test_removed_async_dispatch_jobs_schema_is_not_reintroduced() -> None:
+    assert "async_dispatch_jobs" not in schema_table_statements()
 
 
 def test_api_run_jobs_schema_is_loaded_from_canonical_schema() -> None:
@@ -90,6 +86,23 @@ def test_a2a_tasks_schema_is_loaded_from_canonical_schema() -> None:
     assert "attempts TEXT NOT NULL DEFAULT '[]'" in push_statement
     assert "last_error TEXT" in push_statement
     assert "next_attempt_at TEXT" in push_statement
+
+
+def test_execution_kernel_operator_command_schema_is_loaded_from_canonical_schema() -> None:
+    retry_statement = schema_table_statement("work_item_retry_authorizations")
+    exception_statement = schema_table_statement("objective_exceptions")
+
+    assert retry_statement.startswith("CREATE TABLE IF NOT EXISTS work_item_retry_authorizations")
+    assert "authorized_by TEXT NOT NULL" in retry_statement
+    assert exception_statement.startswith("CREATE TABLE IF NOT EXISTS objective_exceptions")
+    assert "accepted_by TEXT NOT NULL" in exception_statement
+
+
+def test_execution_kernel_lease_path_schema_is_loaded_from_canonical_schema() -> None:
+    statement = schema_table_statement("work_item_lease_paths")
+
+    assert statement.startswith("CREATE TABLE IF NOT EXISTS work_item_lease_paths")
+    assert "UNIQUE(active_path)" in statement
 
 
 def test_schema_statement_execution_uses_backend_client_hook() -> None:

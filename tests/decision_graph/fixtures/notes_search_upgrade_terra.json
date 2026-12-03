@@ -1,0 +1,22 @@
+{
+  "fixture_version": 1,
+  "source": "live notes_search_upgrade with gpt-6.1-terra",
+  "steps": [
+    {
+      "evidence": {"has_context": false, "has_writable_scope": true, "has_changed_files": false, "verification": "absent"},
+      "allowed_choices": ["inspect"]
+    },
+    {
+      "evidence": {"has_context": true, "has_writable_scope": true, "has_changed_files": false, "verification": "absent"},
+      "allowed_choices": ["implement"]
+    },
+    {
+      "evidence": {"has_context": true, "has_writable_scope": true, "has_changed_files": true, "verification": "absent"},
+      "allowed_choices": ["verify"]
+    },
+    {
+      "evidence": {"has_context": true, "has_writable_scope": true, "has_changed_files": true, "verification": "passed"},
+      "allowed_choices": ["stop"]
+    }
+  ]
+}

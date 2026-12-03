@@ -18,6 +18,7 @@ def record_trace_event(conn: DatabaseConnection, event: TraceEventCreate) -> str
     event.validate()
     event_id = str(uuid.uuid4())
     context = event.context
+    metadata = dict(event.metadata)
     try:
         monitoring_repo.insert_trace_event(
             conn,
@@ -31,8 +32,6 @@ def record_trace_event(conn: DatabaseConnection, event: TraceEventCreate) -> str
             project_id=context.project_id,
             task_id=context.task_id,
             worker_run_id=context.worker_run_id,
-            worker_team_id=context.worker_team_id,
-            worker_team_task_id=context.worker_team_task_id,
             model_invocation_id=context.model_invocation_id,
             tool_execution_id=context.tool_execution_id,
             lock_id=context.lock_id,
@@ -42,7 +41,7 @@ def record_trace_event(conn: DatabaseConnection, event: TraceEventCreate) -> str
             target_id=event.target_id,
             status=event.status,
             summary=event.summary,
-            metadata_json=json.dumps(event.metadata, sort_keys=True),
+            metadata_json=json.dumps(metadata, sort_keys=True),
             created_at=now(),
         )
     except sqlite3.OperationalError as exc:

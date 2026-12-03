@@ -67,43 +67,6 @@ def test_synthetic_small_task_completion_prefers_passing_validation_over_prior_t
     assert result["tests_run"] == ["python -m pytest specs/spec_config_merge.py::test_cli"]
 
 
-def test_synthetic_worker_team_completion_after_successful_edit_and_validation():
-    result = _synthetic_small_task_result(
-        task={
-            "metadata": {"validation_scope": "deferred_parent"},
-            "acceptance_criteria": ["invoice totals are deterministic"],
-        },
-        execution_metadata={"worker_team_task_id": "team-task-1"},
-        changed_files=["billing_platform/invoices.py"],
-        tool_traces=[
-            ToolTrace(
-                request_id="edit-1",
-                tool_name="edit_file",
-                arguments={"path": "billing_platform/invoices.py"},
-                working_directory=".",
-                status="succeeded",
-                exit_code=0,
-                summary="edited invoice code",
-            ),
-            ToolTrace(
-                request_id="test-1",
-                tool_name="test_command",
-                arguments={"command": ["python", "-m", "pytest", "specs/spec_billing.py::test_invoice"]},
-                working_directory=".",
-                status="succeeded",
-                exit_code=0,
-                summary="focused test passed",
-            ),
-        ],
-        pending_tool_failures=[],
-    )
-
-    assert result is not None
-    assert result["test_status"] == "passed"
-    assert result["tests_run"] == ["python -m pytest specs/spec_billing.py::test_invoice"]
-    assert result["acceptance_criteria_coverage"] == ["invoice totals are deterministic"]
-
-
 def test_synthetic_small_task_response_clears_stale_model_continuation():
     response = _synthetic_small_task_response(
         response=ModelResponse(content="kept exploring", exit_code=0, model="fake-worker"),

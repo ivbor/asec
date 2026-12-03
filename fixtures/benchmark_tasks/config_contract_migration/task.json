@@ -1,0 +1,35 @@
+{
+  "id": "calibration_config_contract_migration",
+  "kind": "calibration_candidate_contract_migration",
+  "title": "Migrate Versioned Service Configuration",
+  "task": "Evolve the existing config_service package from persisted v1 configuration files to v2 without breaking existing callers. V1 files contain endpoint, retries, and flags; v2 files contain version: 2, service: {url, timeout_seconds}, policy: {max_retries}, and features as a sorted object of booleans. load_config must accept both versions and return a canonical v2 dictionary. save_config must write deterministic, sorted v2 JSON. Preserve load_legacy_endpoint(path) for the sample application. Add a CLI: python -m config_service migrate INPUT OUTPUT and python -m config_service show PATH. Reject malformed or unknown versions with clear ConfigError messages. Update README with the v1-to-v2 mapping and commands. Keep public exports in __init__.py, domain logic in core.py, and CLI in __main__.py.",
+  "owned_paths": ["config_service", "sample_app.py", "README.md"],
+  "acceptance_criteria": [
+    "v1 files load into the canonical v2 shape while the legacy sample API keeps working",
+    "v2 files validate required nested fields and unknown versions fail clearly",
+    "saving and migrating produce deterministic sorted v2 JSON",
+    "the migrate and show CLI commands work with persisted files",
+    "README documents the migration mapping and commands"
+  ],
+  "acceptance_evidence": [
+    ["specs/spec_config_service.py::test_v1_loads_as_v2_and_legacy_consumer_remains_compatible"],
+    ["verifier_specs/spec_contract_migration.py::test_v2_validation_and_unknown_versions"],
+    ["verifier_specs/spec_contract_migration.py::test_save_and_migrate_are_canonical"],
+    ["specs/spec_config_service.py::test_cli_migrate_and_show"],
+    ["verifier_specs/spec_contract_migration.py::test_readme_documents_contract_migration"]
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "size_label": "candidate_contract_migration",
+    "purpose": "uncalibrated replacement ladder candidate for compatibility and persistence evolution",
+    "run_by_default": false,
+    "require_acceptance_evidence": true,
+    "calibration_status": "observed_three_trials",
+    "observed_calibration": {
+      "model": "gpt-6.1-terra",
+      "trials": 3,
+      "tokens": {"min": 12247, "median": 12286, "max": 12347},
+      "duration_ms": {"min": 55569, "median": 56514, "max": 57074}
+    }
+  }
+}

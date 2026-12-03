@@ -217,7 +217,7 @@ def test_destructive_request_is_denied(conn, config):
     assert metadata["reason"] == "destructive actions are denied by default"
     assert metadata["policy_outcome"] == {
         "kind": "request_changes",
-        "owner": "worker_team",
+            "owner": "worker",
         "retryable": True,
         "reason": "destructive actions are denied by default",
     }

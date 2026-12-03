@@ -9,7 +9,7 @@ def failure_report_policy_outcome(*, recommended_action: str, severity: str, sta
     if recommended_action == "create_reconciliation_task":
         return make_policy_outcome("needs_capability", owner="engineering_lead", retryable=True, reason=reason)
     if recommended_action == "retry":
-        return make_policy_outcome("retryable_block", owner="worker_team", retryable=True, reason=reason)
+        return make_policy_outcome("retryable_block", owner="worker", retryable=True, reason=reason)
     if recommended_action == "ask_human":
         return make_policy_outcome("needs_operator", owner="operator", retryable=severity != "blocking", reason=reason)
     if recommended_action == "block":

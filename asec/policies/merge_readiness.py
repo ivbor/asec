@@ -8,7 +8,7 @@ def merge_readiness_policy_outcome(*, status: str, blocking_reasons: list[str]) 
     if status == "ready":
         return make_policy_outcome("accept", owner="engineering_lead", retryable=False, reason=reason)
     if status == "blocked":
-        return make_policy_outcome("request_changes", owner="worker_team", retryable=True, reason=reason)
+        return make_policy_outcome("request_changes", owner="worker", retryable=True, reason=reason)
     if status == "needs_reconciliation":
         return make_policy_outcome("hard_block", owner="engineering_lead", retryable=False, reason=reason)
     if status == "pending":

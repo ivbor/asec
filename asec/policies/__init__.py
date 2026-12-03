@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .control_plane import async_unblock_policy_outcome, safe_review_policy_outcome
+from .control_plane import safe_review_policy_outcome
 from .failure_reports import failure_report_policy_outcome
 from .merge_readiness import merge_readiness_policy_outcome
 from .outcomes import PolicyOutcome, PolicyOutcomeKind, make_policy_outcome, policy_is_retryable, policy_kind, policy_owner
@@ -22,14 +22,11 @@ from .tools import (
     tool_execution_policy_outcome,
     tool_request_policy_outcome,
 )
-from .worker_subloop import worker_subloop_review_policy_outcome
-from .worker_team import worker_team_review_policy_outcome
 from .worker_triage import worker_triage_policy_outcome
 
 __all__ = [
     "PolicyOutcome",
     "PolicyOutcomeKind",
-    "async_unblock_policy_outcome",
     "failure_report_policy_outcome",
     "make_policy_outcome",
     "merge_readiness_policy_outcome",
@@ -56,7 +53,5 @@ __all__ = [
     "command_allowlist_policy_outcome",
     "tool_execution_policy_outcome",
     "tool_request_policy_outcome",
-    "worker_subloop_review_policy_outcome",
-    "worker_team_review_policy_outcome",
     "worker_triage_policy_outcome",
 ]

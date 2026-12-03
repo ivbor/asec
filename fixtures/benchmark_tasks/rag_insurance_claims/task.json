@@ -1,0 +1,25 @@
+{
+  "id": "benchmark_rag_insurance_claims",
+  "kind": "benchmark_real_product_rag_insurance",
+  "title": "Build Local Insurance Claims Decision Support",
+  "task": "Build a local, deterministic insurance-claims decision-support service from the client brief. Implement document ingestion for versioned policy clauses, endorsements, prior decisions, adjuster notes, invoices, and claim submissions. Preserve canonical document metadata, extract deterministic chunks with section/type/version/jurisdiction/security labels, and support reindexing. Resolve the applicable policy version by policy number and incident date; retrieve eligible evidence using a hybrid lexical plus local semantic-score adapter; rank evidence deterministically; apply hard business rules for policy lapse, coverage limits, deductible, fraud escalation, mandatory-document gaps, and jurisdiction restrictions; then return a structured recommendation with coverage rationale, cited evidence, similar outcomes, exceptions, confidence, missing information, and human-review status. Expose a CLI for ingest, reindex, evaluate, and inspect. Persist deterministic JSON state and document architecture, data model, commands, privacy assumptions, and limitations. Do not connect external databases, search engines, OCR, or LLMs: define replaceable local ports/adapters and deterministic implementations suitable for test fixtures.",
+  "owned_paths": ["claims_assistant", "README.md"],
+  "acceptance_criteria": [
+    "documents, chunks, and metadata ingest and persist deterministically",
+    "policy version and jurisdiction eligibility filter evidence correctly",
+    "hybrid retrieval and deterministic ranking return cited relevant evidence",
+    "hard rules override unsupported recommendations and identify missing information",
+    "evaluation returns the published structured recommendation contract",
+    "CLI, reindexing, and documentation support local operation"
+  ],
+  "acceptance_evidence": [
+    ["specs/spec_claims_contract.py::test_public_ingestion_and_evaluation_contract"],
+    ["verifier_specs/spec_claims_behavior.py::test_policy_version_and_jurisdiction_filtering"],
+    ["verifier_specs/spec_claims_behavior.py::test_hybrid_retrieval_citations_and_ranking"],
+    ["verifier_specs/spec_claims_behavior.py::test_hard_rules_missing_information_and_human_review"],
+    ["specs/spec_claims_contract.py::test_public_ingestion_and_evaluation_contract"],
+    ["specs/spec_claims_contract.py::test_cli_reindex_and_documentation"]
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {"size_label": "candidate_real_product_rag_insurance", "purpose": "direct client-brief benchmark with independent deterministic evaluator", "run_by_default": false, "require_acceptance_evidence": true, "calibration_status": "uncalibrated"}
+}

@@ -69,7 +69,7 @@ def test_reconciliation_proposal_creates_draft_task_candidate_from_merge_conflic
     assert candidate["status"] == "draft"
     assert candidate["owner_role"] == "platform"
     assert json.loads(candidate["owned_paths"]) == ["pkg/module.py"]
-    assert json.loads(candidate["test_expectations"]) == ["re-run merge readiness check after reconciliation"]
+    assert json.loads(candidate["test_expectations"]) == ["python -m pytest"]
     assert json.loads(candidate["dependencies"]) == [
         f"source_failure_report:{failure_report_id}",
         f"source_worker_run:{run_id}",

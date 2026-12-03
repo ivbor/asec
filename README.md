@@ -1,25 +1,26 @@
 # ASEC
 
-ASEC is a local supervised control plane for an agent-based software engineering company.
+ASEC is a local, single-user control plane for supervised software-engineering
+agents. A case takes one explicit serial path:
 
-It currently provides local supervised primitives:
+```text
+inspect → implement → verify → repair (only when verification has evidence of failure)
+```
 
-1. SQLite-backed project and task state.
-2. Audit events and artifact files.
-3. Task lifecycle validation.
-4. Capability, review, and failure records.
-5. Permission classification and path ownership checks.
-6. Safe Phase 0 tool execution with locks, approval records, and owned-path write/edit tools.
-7. Prompt seed registration.
-8. PM interview turns, deterministic requirements updates, requirements history, and a requirements gate.
-9. Test-evidence merge guards for tasks with declared test expectations.
-10. Static prompt tests, replay response tests, and dry-run model-call tests for PM behavior.
-11. A model-client interface with a Codex CLI adapter.
-12. Worker run/result records, engineering-lead review, operator decisions, code audits, follow-up proposals, merge-readiness checks, post-merge validation, runtime logs, and model-facing tests.
+It provides:
 
-The current implementation covers the pragmatic MVP: local supervised state, requirements, architecture, sprint planning, hardened tool execution, deterministic code intelligence, supervised worker execution, engineering-lead review/audit workflows, merge readiness, failure triage, reconciliation proposals, post-merge validation, runtime logging, and dogfoodable server ticks.
+1. Local SQLite state for projects, tasks, cases, model invocations, approvals,
+   traces, artifacts, and logs.
+2. A CLI, local HTTP API/dashboard, and MCP server.
+3. Supervised Codex CLI and Claude CLI model adapters.
+4. Evidence-based verification and bounded repair runs.
+5. A tool approval lifecycle, path ownership checks, and audited tool requests.
+6. Benchmark fixtures and observed run metrics.
+7. A safe plugin discovery contract for locally installed tool extensions.
 
-The MVP can execute real supervised repository work, but the loop is slow. V2 focuses on bringing the runtime closer to the original `plan.md` graph with faster worker subloops, better task packaging, architecture drift control, and benchmarks.
+The old nested graph, worker-team, and subloop runtime has been removed. The
+current runtime intentionally favors a small, inspectable decision graph over
+additional orchestration layers.
 
 ## Development Setup
 
@@ -36,52 +37,55 @@ Optional Docker-based development infrastructure is available:
 docker compose up --build
 ```
 
-The compose stack starts:
-
-1. `asec`: a dev container with this repo mounted at `/workspace`.
-2. `broker`: Redis for future cross-process pub/sub event collection.
-3. `postgres`: PostgreSQL for the future durable store adapter path.
-4. `logging`: a stdout/file logging sidecar subscribed to Redis channel `asec.runtime.logs`.
-
-The tool checks for PostgreSQL at the known dev address `postgres:5432` and falls back to SQLite under `.asec/` when PostgreSQL is unavailable or the optional PostgreSQL driver is not installed. The compose environment installs the PostgreSQL extra and exposes `ASEC_BROKER_URL` and `ASEC_DATABASE_URL` for the dev topology.
+The compose environment is optional for development. A normal self-hosted
+installation uses SQLite under `.asec/`; when configured, ASEC can use the
+PostgreSQL adapter instead.
 
 ## Local Usage
 
-Run a task against a repository through the main graph:
+Run a task against a repository through the serial decision graph.  A declared
+verifier is required for a live run, so the case can progress through
+`inspect → implement → verify → repair` and stop only on evidence:
 
 ```bash
-python -m asec execute --repo-path /path/to/repo --task "Implement the requested change"
+python -m asec execute \
+  --repo-path /path/to/repo \
+  --task "Implement the requested change" \
+  --test "python -m pytest"
 ```
 
-Use `--prepare-only` to stop after project/task creation, code-map scanning, context assembly, and readiness promotion without dispatching live worker models.
+Use `--prepare-only` to create the case and run only its initial inspection;
+it does not need `--test` or dispatch a live worker.  `--max-ticks` bounds the
+number of serial choices (default: 8).
 Use `--model <model-id>` to pin every live Codex CLI invocation launched by the command to a specific model, for example `--model gpt-5-codex`.
+Use `--provider claude` to run the same supervised serial case loop through a
+locally authenticated Claude CLI instead.
+
+Installed local tool plugins can be inspected without enabling them:
+
+```bash
+asec plugin discover
+```
+
+Plugin descriptors must still enter the custom-tool registry and pass the
+normal operator approval lifecycle before execution. See `docs/plugin-sdk.md`.
+
+Start the local dashboard/API after initializing a repository:
 
 ```bash
 python -m asec init
-python -m asec database status
-python -m asec project create --name "ASEC Dogfood" --description "Build Phase 0" --repo-path .
-python -m asec prompt register-seeds
-python -m asec prompt list
-python -m asec pm ask --project-id <project-id>
-python -m asec pm answer <turn-id> --answer "..."
-python -m asec requirements check --project-id <project-id>
-python -m asec requirements history --project-id <project-id>
-python -m asec approval list --project-id <project-id>
-python -m asec lock list
-python -m asec worker run list --task-id <task-id>
-python -m asec lead worker triage --worker-run-id <run-id> --sprint-plan-id <plan-id>
-python -m asec worker blocker propose-follow-up --worker-run-id <run-id> --sprint-plan-id <plan-id>
-python -m asec code-audit trigger list --project-id <project-id>
-python -m asec server status --project-id <project-id>
-python -m asec server tick --project-id <project-id>
-python -m asec runtime-log list --project-id <project-id>
-.venv/bin/pytest tests/model_calls/test_*_model_calls.py
+python -m asec api serve
 ```
 
-The deterministic product benchmark suite exercises three real coding task fixtures: a simple bug fix, a substantial upgrade, and a greenfield client build. It records task pass/fail status, durations, model invocations, tool requests, and changed-file counts:
+Open `http://127.0.0.1:8765/` to inspect cases, stages, model calls, tool
+requests, artifacts, traces, and logs. The default server binds to loopback.
+
+The benchmark ladder records pass/fail status, duration, model invocations,
+tool requests, changed-file counts, and task-brief audit evidence. Run the
+offline fixture checks with:
 
 ```bash
-.venv/bin/python -m pytest tests/product/test_e2e_task_execution.py tests/benchmarking/test_metrics.py
+.venv/bin/python -m pytest tests/product/test_benchmark_task_fixtures.py tests/benchmarking/test_metrics.py
 ```
 
 ## Test Modes
@@ -92,7 +96,10 @@ Local pytest runs default to SQLite and should be run from the host:
 .venv/bin/python -m pytest
 ```
 
-PostgreSQL pytest runs are explicit and must run inside the dev container. They use the separate `asec_test` database and reset its schema per test:
+Runtime database selection defaults to `auto`: it uses PostgreSQL when the
+driver and server are available, otherwise it falls back to SQLite. Set
+`ASEC_DATABASE_BACKEND=postgresql` to require PostgreSQL. PostgreSQL pytest
+runs are explicit and must run inside the dev container. They use the separate `asec_test` database and reset its schema per test:
 
 ```bash
 docker compose exec -T asec python -m pytest --asec-db-backend=postgres

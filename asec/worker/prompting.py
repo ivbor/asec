@@ -41,6 +41,7 @@ def build_worker_execution_prompt(
     model_timeout_seconds: float | None = None,
     small_task_mode: bool = False,
     inline_file_context: list[dict[str, Any]] | None = None,
+    allow_context_reads: bool = False,
 ) -> str:
     instruction = (
         "Plan the task and return supervised tool requests only. Do not edit files directly. "
@@ -55,7 +56,7 @@ def build_worker_execution_prompt(
             "additional files. Keep changes bounded to the acceptance criteria. Do not perform merge, "
             "review, approval, or post-merge validation work."
         )
-    prompt_task, parent_task = team_task_prompt_scope(task, plan)
+    prompt_task, parent_task = task, None
     read_budget_remaining = max(max_read_file_requests - read_file_requests_used, 0)
     timeout = model_timeout_seconds if model_timeout_seconds is not None else 300.0
     if enforce_tool_loop and small_task_mode and (tool_round is None or tool_round == 1):
@@ -63,6 +64,7 @@ def build_worker_execution_prompt(
             _small_task_initial_prompt_payload(
                 task=prompt_task,
                 parent_task=parent_task,
+                plan=plan,
                 context_bundle=context_bundle,
                 inline_file_context=inline_file_context or [],
                 tool_round=tool_round,
@@ -116,7 +118,12 @@ def build_worker_execution_prompt(
                     "remaining": read_budget_remaining,
                     "status": _read_file_budget_status(read_budget_remaining),
                     "rules": [
-                        "A raw read_file is policy-blocked until a successful code_intelligence_query has been used in this worker run.",
+                        (
+                            "The serial case has already completed inspect; read_file is permitted for an owned "
+                            "path or a path supplied by the context bundle."
+                            if allow_context_reads else
+                            "A raw read_file is policy-blocked until a successful code_intelligence_query has been used in this worker run."
+                        ),
                         "Use read_file only for files you truly need to inspect or edit.",
                         "Prefer start_line/end_line for focused reads.",
                         "When task metadata read_policy.mode is focused, use the smallest start_line/end_line range needed.",
@@ -402,6 +409,7 @@ def _small_task_initial_prompt_payload(
     *,
     task: dict[str, Any],
     parent_task: dict[str, Any] | None,
+    plan: str | dict[str, Any] | list[Any] | None,
     context_bundle: dict[str, Any],
     inline_file_context: list[dict[str, Any]],
     tool_round: int | None,
@@ -416,6 +424,7 @@ def _small_task_initial_prompt_payload(
         ),
         "task": task,
         "parent_task": parent_task,
+        "plan": plan,
         "context_bundle": _compact_small_task_context(context_bundle),
         "inline_file_context": inline_file_context,
         "tool_loop": {
@@ -544,7 +553,7 @@ def scope_worker_context_bundle(
     task: dict[str, Any],
     plan: str | dict[str, Any] | list[Any] | None,
 ) -> dict[str, Any]:
-    prompt_task, _ = team_task_prompt_scope(task, plan)
+    prompt_task = task
     owned_paths = prompt_task.get("owned_paths", task.get("owned_paths", []))
     if not isinstance(owned_paths, list):
         owned_paths = task.get("owned_paths", [])
@@ -691,25 +700,6 @@ def _compact_symbols(items: Any) -> list[dict[str, Any]]:
             }
         )
     return compacted
-
-
-def team_task_prompt_scope(
-    task: dict[str, Any],
-    plan: str | dict[str, Any] | list[Any] | None,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    if not isinstance(plan, dict) or plan.get("mode") != "worker_team_internal_task":
-        return task, None
-    team_task = plan.get("team_task")
-    if not isinstance(team_task, dict):
-        return task, None
-    scoped_task = dict(task)
-    for key in ["title", "goal", "owned_paths", "acceptance_criteria", "test_expectations", "metadata"]:
-        if key in team_task:
-            scoped_task[key] = team_task[key]
-    scoped_task["validation_obligations"] = task_validation_obligations(scoped_task)
-    scoped_task["parent_task_id"] = task.get("id")
-    scoped_task["worker_team_task_id"] = team_task.get("id")
-    return scoped_task, task
 
 
 def _limit_context_items(items: Any, *, owned_paths: list[Any], limit: int) -> list[Any]:

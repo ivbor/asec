@@ -1,0 +1,38 @@
+{
+  "id": "calibration_job_api_evolution",
+  "kind": "calibration_candidate_repository_evolution",
+  "title": "Evolve a Synchronous Export API into a Persistent Job API",
+  "task": "Evolve this existing multi-package export repository. The legacy exports_core service synchronously renders CSV reports; exports_sdk and dashboard_app are independent consumers. Introduce a persistent asynchronous job API while preserving the synchronous create_export(report, rows) SDK method and dashboard behavior. Add submit_export(report, rows, request_id), run_next_job(), get_job(job_id), and retry_job(job_id). Jobs must be persisted in deterministic JSON and migrate legacy state files containing completed_exports into v2 state. A duplicate request_id with the same payload returns the original job; a conflicting payload fails clearly. Jobs transition queued -> running -> succeeded or failed; retry is permitted only from failed and increments attempts. Rendering failures must be recorded without losing the queued payload. Update the CLI with submit, run-next, status, and retry commands. Keep domain state in exports_core, the compatibility adapter in exports_sdk, the dashboard consumer unchanged except for using the adapter, and document API migration, state migration, operational recovery, and CLI commands in README.",
+  "owned_paths": ["exports_core", "exports_sdk", "dashboard_app", "README.md"],
+  "acceptance_criteria": [
+    "legacy synchronous SDK and dashboard consumers retain their existing behavior",
+    "job submission is idempotent by request_id and detects conflicting reuse",
+    "job state transitions, failure capture, and retry rules are enforced",
+    "legacy persisted state migrates to deterministic v2 JSON without data loss",
+    "CLI supports submit, run-next, status, and retry across persisted process invocations",
+    "README documents compatibility, migration, and operational recovery"
+  ],
+  "acceptance_evidence": [
+    ["specs/spec_export_jobs.py::test_legacy_sdk_and_dashboard_remain_compatible"],
+    ["verifier_specs/spec_export_recovery.py::test_request_id_idempotency_and_conflicts"],
+    ["verifier_specs/spec_export_recovery.py::test_failure_and_retry_state_machine"],
+    ["verifier_specs/spec_export_recovery.py::test_legacy_state_migration_is_canonical"],
+    ["specs/spec_export_jobs.py::test_cli_persists_job_lifecycle"],
+    ["specs/spec_export_jobs.py::test_readme_documents_migration_and_recovery"]
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "size_label": "candidate_repository_evolution",
+    "purpose": "uncalibrated larger ladder candidate for cross-package API and persistence migration",
+    "run_by_default": false,
+    "require_acceptance_evidence": true,
+    "calibration_status": "observed_three_trials_not_higher",
+    "observed_calibration": {
+      "model": "gpt-6.1-terra",
+      "trials": 3,
+      "tokens": {"min": 16217, "median": 16265, "max": 16290},
+      "duration_ms": {"min": 62926, "median": 64126, "max": 65700},
+      "finding": "stable but not higher than the repair-heavy cross-module candidate"
+    }
+  }
+}

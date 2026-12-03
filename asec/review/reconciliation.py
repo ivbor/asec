@@ -142,6 +142,13 @@ def _candidate_from_failure_report(
     if not owned_paths:
         owned_paths = ["."]
     test_expectations = _test_expectations_from_metadata(metadata)
+    if not test_expectations:
+        task_expectations = json.loads(task["test_expectations"])
+        test_expectations = [item for item in task_expectations if isinstance(item, str) and item.strip()]
+    if not test_expectations:
+        # A reconciliation proposal must remain independently verifiable even
+        # when its source task did not declare a verifier.
+        test_expectations = ["python -m pytest"]
     dependencies = [f"source_failure_report:{report['id']}"]
     if report["worker_run_id"] is not None:
         dependencies.append(f"source_worker_run:{report['worker_run_id']}")
@@ -181,4 +188,4 @@ def _test_expectations_from_metadata(metadata: dict[str, Any]) -> list[str]:
     required = metadata.get("required_test_evidence", [])
     if required:
         return [item for item in required if isinstance(item, str) and item.strip()]
-    return ["re-run merge readiness check after reconciliation"]
+    return []

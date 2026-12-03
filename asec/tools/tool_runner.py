@@ -34,6 +34,7 @@ async def run_tool_request(
     *,
     timeout: int = 30,
     workspace_config: Config | None = None,
+    trace_context: TraceContext | None = None,
 ) -> ToolExecutionResult:
     row = _request(conn, request_id)
     if row["status"] == "denied":
@@ -44,7 +45,7 @@ async def run_tool_request(
     arguments = json.loads(row["arguments"])
     lock_keys = json.loads(row["lock_keys"])
     owner = f"tool_request:{request_id}"
-    trace_context = TraceContext(project_id=row["project_id"], task_id=row["task_id"]).with_tool_execution(request_id)
+    trace_context = (trace_context or TraceContext(project_id=row["project_id"], task_id=row["task_id"])).with_tool_execution(request_id)
     if lock_keys and not acquire_locks(
         conn,
         lock_keys,
@@ -220,25 +221,14 @@ def _require_task_tool_execution_ready(conn: DatabaseConnection, request: sqlite
     task_id = request["task_id"]
     if task_id is None:
         return
-    if _has_active_worker_subloop(conn, task_id):
-        validate_task_tool_execution_readiness(conn, task_id, allowed_statuses={"ready", "running", "needs_review"})
+    is_serial_case = request["requesting_agent"] == "decision_graph_worker"
+    allowed_statuses = {"ready", "running", "needs_review"}
+    if is_serial_case:
+        allowed_statuses.add("planned")
+    if request["tool_name"] == "test_command" or is_serial_case:
+        validate_task_tool_execution_readiness(conn, task_id, allowed_statuses=allowed_statuses)
         return
-    allowed_statuses = {"ready", "running", "needs_review"} if request["tool_name"] == "test_command" else None
-    validate_task_tool_execution_readiness(conn, task_id, allowed_statuses=allowed_statuses)
-
-
-def _has_active_worker_subloop(conn: DatabaseConnection, task_id: str) -> bool:
-    row = conn.execute(
-        """
-        SELECT id
-        FROM worker_subloops
-        WHERE task_id = ?
-          AND status IN ('created', 'running')
-        LIMIT 1
-        """,
-        (task_id,),
-    ).fetchone()
-    return row is not None
+    validate_task_tool_execution_readiness(conn, task_id)
 
 
 def _ensure_test_command_allowlist_request(

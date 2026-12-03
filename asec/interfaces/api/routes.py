@@ -112,23 +112,16 @@ def _create_architecture_package_record(record_type: str) -> RouteHandler:
     return call
 
 
-def _async_job_unblock(action: str) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return public_server.async_job_unblock(app, params["job_id"], action, body)
+def _case_step() -> RouteHandler:
+    async def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
+        return await public_server.case_step(app, params["task_id"], body)
 
     return call
 
 
-def _worker_run_unblock(action: str) -> RouteHandler:
+def _case_stop() -> RouteHandler:
     def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return public_server.worker_run_unblock(app, params["worker_run_id"], action, body)
-
-    return call
-
-
-def _worker_team_unblock(action: str) -> RouteHandler:
-    def call(app: AppContext, query: dict[str, list[str]], body: dict[str, Any], params: dict[str, str]) -> ApiResponse:
-        return public_server.worker_team_unblock(app, params["worker_team_id"], action, body)
+        return public_server.case_stop(app, params["task_id"], body)
 
     return call
 
@@ -152,15 +145,14 @@ def _tool_gap_action(action: str) -> RouteHandler:
 
 
 ROUTES: tuple[RouteDefinition, ...] = (
+    RouteDefinition("GET", "/", _app(public_inspection.gui)),
     RouteDefinition("GET", "/health", _health),
+    RouteDefinition("GET", "/gui", _app(public_inspection.gui)),
     RouteDefinition("GET", "/.well-known/agent.json", _app(public_a2a.agent_card)),
     RouteDefinition("GET", "/a2a/v1/card", _app(public_a2a.agent_card)),
     RouteDefinition("GET", "/openapi.json", _openapi),
     RouteDefinition("GET", "/api/parity", _parity),
-    RouteDefinition("GET", "/control-plane/status", _query(public_inspection.status)),
-    RouteDefinition("GET", "/control-plane/queue", _query(public_inspection.queue)),
     RouteDefinition("GET", "/control-plane/evidence", _query(public_inspection.evidence)),
-    RouteDefinition("GET", "/control-plane/graph", _query(public_inspection.graph)),
     RouteDefinition("GET", "/control-plane/benchmarks", _query(public_inspection.benchmarks)),
     RouteDefinition("GET", "/control-plane/projects", _app(public_workflow.projects)),
     RouteDefinition("GET", "/a2a/v1/tasks", _query(public_a2a.list_tasks)),
@@ -168,7 +160,6 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("GET", "/a2a/v1/tasks/<task_id>/events", _param("task_id", public_a2a.task_events)),
     RouteDefinition("GET", "/a2a/v1/tasks/<task_id>/stream", _param("task_id", public_a2a.task_event_stream)),
     RouteDefinition("GET", "/a2a/v1/push-notifications", _query(public_a2a.list_push_notifications)),
-    RouteDefinition("GET", "/control-plane/async-jobs", _query(public_server.async_jobs)),
     RouteDefinition("GET", "/control-plane/custom-tool-capabilities", _query(public_tool_gap.list_custom_tool_capabilities)),
     RouteDefinition("GET", "/control-plane/custom-tool-capabilities/<registry_id>", _param("registry_id", public_tool_gap.show_custom_tool_capability)),
     RouteDefinition("GET", "/control-plane/tool-gaps", _query(public_tool_gap.list_tool_gaps)),
@@ -188,14 +179,11 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("GET", "/control-plane/artifacts/<artifact_id>", _param_query("artifact_id", public_inspection.artifact_inspection)),
     RouteDefinition("GET", "/control-plane/traces/<event_id>", _param_query("event_id", public_inspection.trace_inspection)),
     RouteDefinition("GET", "/control-plane/tasks/<task_id>", _param_query("task_id", public_inspection.task_inspection)),
-    RouteDefinition("GET", "/control-plane/worker-teams/<team_id>/inspect", _param_query("team_id", public_inspection.worker_team_inspection)),
-    RouteDefinition("POST", "/control-plane/tick", _body(public_server.tick_route)),
-    RouteDefinition("POST", "/control-plane/run", _body(public_server.run_route)),
-    RouteDefinition("POST", "/control-plane/runs", _body(public_server.create_run_job_route)),
-    RouteDefinition("POST", "/control-plane/runs/execute-queued", _body(public_server.execute_queued_run_jobs_route)),
-    RouteDefinition("GET", "/control-plane/runs/<run_id>", _param("run_id", public_server.get_run_job_route)),
-    RouteDefinition("POST", "/control-plane/runs/<run_id>/execute", _param_body("run_id", public_server.execute_run_job_route)),
-    RouteDefinition("POST", "/control-plane/runs/<run_id>/cancel", _param("run_id", public_server.cancel_run_job_route)),
+    RouteDefinition("GET", "/control-plane/cases", _query(public_inspection.cases)),
+    RouteDefinition("GET", "/control-plane/cases/<task_id>", _param("task_id", public_inspection.case)),
+    RouteDefinition("GET", "/control-plane/cases/<task_id>/activity", _param("task_id", public_inspection.case_activity)),
+    RouteDefinition("POST", "/control-plane/cases/<task_id>/step", _case_step()),
+    RouteDefinition("POST", "/control-plane/cases/<task_id>/stop", _case_stop()),
     RouteDefinition("POST", "/a2a/v1/rpc", _body(public_a2a.rpc)),
     RouteDefinition("POST", "/a2a/v1/message:send", _body(public_a2a.send_message)),
     RouteDefinition("POST", "/a2a/v1/tasks/<task_id>/complete", _param_body("task_id", public_a2a.complete_task)),
@@ -224,11 +212,6 @@ ROUTES: tuple[RouteDefinition, ...] = (
     RouteDefinition("POST", "/control-plane/architecture/packages/<package_id>/boundaries", _create_architecture_package_record("boundaries")),
     RouteDefinition("POST", "/control-plane/architecture/revisions", _body(public_architecture.create_architecture_revision_route)),
     RouteDefinition("POST", "/control-plane/architecture/packages/<package_id>/approve-for-sprint", _param_body("package_id", public_architecture.approve_architecture_for_sprint)),
-    RouteDefinition("POST", "/control-plane/unblock/async-jobs/<job_id>/retry", _async_job_unblock("retry")),
-    RouteDefinition("POST", "/control-plane/unblock/async-jobs/<job_id>/abandon", _async_job_unblock("abandon")),
-    RouteDefinition("POST", "/control-plane/unblock/async-jobs/<job_id>/recover", _async_job_unblock("recover")),
-    RouteDefinition("POST", "/control-plane/unblock/worker-runs/<worker_run_id>/safe-decide", _worker_run_unblock("safe-decide")),
-    RouteDefinition("POST", "/control-plane/unblock/worker-teams/<worker_team_id>/apply-review", _worker_team_unblock("apply-review")),
     RouteDefinition("POST", "/debug/cli", _body(debug_handlers.debug_cli)),
 )
 

@@ -1,105 +1,71 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 
-from ...control_plane.unblock import (
-    abandon_async_dispatch,
-    apply_safe_worker_review,
-    apply_worker_team_review,
-    recover_async_dispatch,
-    retry_async_dispatch,
-)
-from ...control_plane.work_queue import get_work_queue
+from ...decision_graph import Choice, execute_case_choice, get_case_projection, record_case_stop
+from ...model_clients.codex_cli import CodexCliClient
 from ...storage.db import transaction
 from .context import conn_from_args
 
 
 def register_control_plane_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    queue = sub.add_parser("queue")
-    queue_sub = queue.add_subparsers()
-    queue_show = queue_sub.add_parser("show")
-    queue_show.add_argument("--project-id")
-    queue_show.add_argument("--limit", type=int, default=50)
-    queue_show.set_defaults(func=cmd_queue_show)
-    unblock = sub.add_parser("unblock")
-    unblock_sub = unblock.add_subparsers()
-    async_job = unblock_sub.add_parser("async-job")
-    async_job_sub = async_job.add_subparsers()
-    async_job_retry = async_job_sub.add_parser("retry")
-    async_job_retry.add_argument("job_id")
-    async_job_retry.add_argument("--actor", default="operator")
-    async_job_retry.set_defaults(func=cmd_unblock_async_job_retry)
-    async_job_abandon = async_job_sub.add_parser("abandon")
-    async_job_abandon.add_argument("job_id")
-    async_job_abandon.add_argument("--reason", required=True)
-    async_job_abandon.add_argument("--actor", default="operator")
-    async_job_abandon.set_defaults(func=cmd_unblock_async_job_abandon)
-    async_job_recover = async_job_sub.add_parser("recover")
-    async_job_recover.add_argument("job_id")
-    async_job_recover.add_argument("--reason", required=True)
-    async_job_recover.add_argument("--actor", default="operator")
-    async_job_recover.set_defaults(func=cmd_unblock_async_job_recover)
-
-    worker_run = unblock_sub.add_parser("worker-run")
-    worker_run_sub = worker_run.add_subparsers()
-    worker_run_safe_decide = worker_run_sub.add_parser("safe-decide")
-    worker_run_safe_decide.add_argument("worker_run_id")
-    worker_run_safe_decide.add_argument("--actor", default="autonomy")
-    worker_run_safe_decide.set_defaults(func=cmd_unblock_worker_run_safe_decide)
-
-    worker_team = unblock_sub.add_parser("worker-team")
-    worker_team_sub = worker_team.add_subparsers()
-    worker_team_apply_review = worker_team_sub.add_parser("apply-review")
-    worker_team_apply_review.add_argument("worker_team_id")
-    worker_team_apply_review.add_argument("--decision", choices=["accept", "retry_some", "retry_all"])
-    worker_team_apply_review.add_argument("--actor", default="operator")
-    worker_team_apply_review.set_defaults(func=cmd_unblock_worker_team_apply_review)
+    case = sub.add_parser("case")
+    case_sub = case.add_subparsers()
+    case_show = case_sub.add_parser("show")
+    case_show.add_argument("task_id")
+    case_show.set_defaults(func=cmd_case_show)
+    case_step = case_sub.add_parser("step")
+    case_step.add_argument("task_id")
+    case_step.add_argument("choice", choices=[choice.value for choice in Choice])
+    case_step.add_argument("--model", help="Codex model ID; required for implement and repair")
+    case_step.add_argument("--model-timeout-seconds", type=float, default=300)
+    case_step.add_argument("--max-tool-rounds", type=int, default=3)
+    case_step.set_defaults(func=cmd_case_step)
+    case_stop = case_sub.add_parser("stop")
+    case_stop.add_argument("task_id")
+    case_stop.add_argument("--reason", required=True)
+    case_stop.add_argument("--actor", default="operator")
+    case_stop.set_defaults(func=cmd_case_stop)
 
 
-def cmd_queue_show(args: argparse.Namespace) -> None:
-    _, conn = conn_from_args(args)
+def cmd_case_show(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
     with conn:
-        queue = get_work_queue(conn, project_id=args.project_id, limit=args.limit)
-    print(json.dumps(queue, indent=2, sort_keys=True))
+        print(json.dumps(get_case_projection(conn, config, task_id=args.task_id), indent=2, sort_keys=True))
 
 
-def cmd_unblock_async_job_retry(args: argparse.Namespace) -> None:
+def cmd_case_step(args: argparse.Namespace) -> None:
+    choice = Choice(args.choice)
+    if choice in {Choice.IMPLEMENT, Choice.REPAIR} and not args.model:
+        raise ValueError("--model is required for implement and repair")
     config, conn = conn_from_args(args)
+    client = (
+        CodexCliClient(model=args.model, timeout_seconds=args.model_timeout_seconds)
+        if choice in {Choice.IMPLEMENT, Choice.REPAIR} else None
+    )
     with conn, transaction(conn):
-        result = retry_async_dispatch(conn, config, job_id=args.job_id, actor=args.actor)
-    print(json.dumps(result, indent=2, sort_keys=True))
-
-
-def cmd_unblock_async_job_abandon(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = abandon_async_dispatch(conn, config, job_id=args.job_id, reason=args.reason, actor=args.actor)
-    print(json.dumps(result, indent=2, sort_keys=True))
-
-
-def cmd_unblock_async_job_recover(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = recover_async_dispatch(conn, config, job_id=args.job_id, reason=args.reason, actor=args.actor)
-    print(json.dumps(result, indent=2, sort_keys=True))
-
-
-def cmd_unblock_worker_run_safe_decide(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = apply_safe_worker_review(conn, config, worker_run_id=args.worker_run_id, actor=args.actor)
-    print(json.dumps(result, indent=2, sort_keys=True))
-
-
-def cmd_unblock_worker_team_apply_review(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn, transaction(conn):
-        result = apply_worker_team_review(
+        result = asyncio.run(execute_case_choice(
             conn,
             config,
-            worker_team_id=args.worker_team_id,
-            decision=args.decision,
-            actor=args.actor,
-        )
-    print(json.dumps(result, indent=2, sort_keys=True))
+            task_id=args.task_id,
+            choice_id=choice.value,
+            client=client,
+            max_tool_rounds=args.max_tool_rounds,
+        ))
+    print(json.dumps({
+        "choice": result.choice.value,
+        "worker_run_id": result.worker_run_id,
+        "verification_artifact_id": result.verification_artifact_id,
+        "request_artifact_id": result.request_artifact_id,
+        "case": result.projection,
+    }, indent=2, sort_keys=True))
+
+
+def cmd_case_stop(args: argparse.Namespace) -> None:
+    config, conn = conn_from_args(args)
+    with conn, transaction(conn):
+        artifact_id = record_case_stop(conn, config, task_id=args.task_id, reason=args.reason, actor=args.actor)
+        projection = get_case_projection(conn, config, task_id=args.task_id)
+    print(json.dumps({"stop_artifact_id": artifact_id, "case": projection}, indent=2, sort_keys=True))

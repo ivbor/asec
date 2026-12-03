@@ -39,8 +39,12 @@ def create_worker_run(
     actor: str = "operator",
 ) -> str:
     worker_run.validate()
-    is_internal_run = _is_internal_worker_run(worker_run.metadata)
-    allowed_statuses = {"ready", "running", "needs_review", "changes_requested"} if is_internal_run else None
+    is_serial_run = _is_decision_graph_run(worker_run.metadata)
+    allowed_statuses = (
+        {"planned", "ready", "running", "needs_review", "changes_requested"}
+        if is_serial_run
+        else None
+    )
     readiness = validate_task_tool_execution_readiness(conn, worker_run.task_id, allowed_statuses=allowed_statuses)
     task = worker_repo.get_task(
         conn,
@@ -214,12 +218,7 @@ def submit_worker_result(
     if (
         task is not None
         and task["status"] == "running"
-        and not _worker_team_has_remaining_tasks(conn, metadata)
-        # A worker-team result is only slice evidence.  The team rollup owns
-        # the parent transition after it has reconciled every slice lineage;
-        # otherwise a reviewable last retry can advance the parent before the
-        # team records a failed sibling or contract gap.
-        and not _is_worker_team_internal_run(metadata)
+        and not _is_lifecycle_managed_run(metadata)
     ):
         transition_task(conn, config, task_id=row["task_id"], new_status="needs_review", actor=actor)
     return result_ref
@@ -271,8 +270,7 @@ def decide_worker_run(
     }[decision.decision]
     worker_repo.decide_worker_run(conn, worker_run_id=decision.worker_run_id, status=status, completed_at=timestamp)
     metadata = json.loads(worker_run["metadata"])
-    is_internal_run = _is_internal_worker_run(metadata)
-    if not is_internal_run:
+    if not _is_lifecycle_managed_run(metadata):
         task_status = {
             "accept": "merged",
             "request_changes": "changes_requested",
@@ -280,7 +278,7 @@ def decide_worker_run(
         }[decision.decision]
         transition_task(conn, config, task_id=worker_run["task_id"], new_status=task_status, actor=decision.actor)
     code_audit_trigger_id = None
-    if decision.decision == "accept" and not is_internal_run:
+    if decision.decision == "accept" and not _is_lifecycle_managed_run(metadata):
         code_audit_trigger_id = evaluate_code_audit_trigger(
             conn,
             config,
@@ -307,36 +305,14 @@ def decide_worker_run(
     return approval_id
 
 
-def _is_internal_worker_run(metadata: dict[str, Any]) -> bool:
-    return bool(
-        metadata.get("worker_subloop_id")
-        or (metadata.get("worker_team_id") and metadata.get("worker_team_task_id"))
-    )
+def _is_lifecycle_managed_run(metadata: dict[str, Any]) -> bool:
+    """External serial runtimes own projection rather than task transitions."""
+    return isinstance(metadata.get("decision_graph"), dict)
 
 
-def _is_worker_team_internal_run(metadata: dict[str, Any]) -> bool:
-    return bool(metadata.get("worker_team_id") and metadata.get("worker_team_task_id"))
-
-
-def _worker_team_has_remaining_tasks(conn: DatabaseConnection, metadata: dict[str, Any]) -> bool:
-    if not _is_worker_team_internal_run(metadata):
-        return False
-    worker_team_id = str(metadata.get("worker_team_id"))
-    worker_team_task_id = str(metadata.get("worker_team_task_id"))
-    rows = conn.execute(
-        """
-        SELECT id, status
-        FROM worker_team_tasks
-        WHERE worker_team_id = ?
-        """,
-        (worker_team_id,),
-    ).fetchall()
-    if not rows:
-        return False
-    return any(
-        str(row["id"]) != worker_team_task_id and row["status"] in {"pending", "running"}
-        for row in rows
-    )
+def _is_decision_graph_run(metadata: dict[str, Any]) -> bool:
+    """Only the replacement serial path may start from a planned task."""
+    return isinstance(metadata.get("decision_graph"), dict)
 
 
 def _worker_result_is_reviewable(result: WorkerResultCreate) -> bool:

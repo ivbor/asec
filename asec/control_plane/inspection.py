@@ -11,7 +11,6 @@ from typing import Any
 
 from asec.control.storage.repositories.tasks import get_task
 from asec.storage.types import DatabaseConnection
-from asec.worker.worker_teams import get_worker_team, list_worker_team_tasks, list_worker_teams
 
 
 def get_task_inspection(
@@ -43,28 +42,7 @@ def get_task_inspection(
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
-    teams = list_worker_teams(conn, task_id=task_id)
-    return {"task": task, "worker_teams": [_team_inspection(conn, team["id"]) for team in teams]}
-
-
-def get_worker_team_inspection(
-    conn: DatabaseConnection,
-    *,
-    worker_team_id: str,
-    project_id: str | None = None,
-) -> dict[str, Any]:
-    team = get_worker_team(conn, worker_team_id)
-    if project_id is not None and team["project_id"] != project_id:
-        raise ValueError(f"worker team not found: {worker_team_id}")
-    return _team_inspection(conn, worker_team_id)
-
-
-def _team_inspection(conn: DatabaseConnection, worker_team_id: str) -> dict[str, Any]:
-    team = get_worker_team(conn, worker_team_id)
-    return {
-        "team": team,
-        "tasks": list_worker_team_tasks(conn, worker_team_id),
-    }
+    return {"task": task}
 
 
 def _json_list(raw: str | None) -> list[Any]:

@@ -9,6 +9,11 @@ import asyncio
 import json
 
 from asec.application import AsecApplication, AsecPorts
+from asec.application import runtime_ports_from_context
+from asec.runtime.app import AppContext
+from asec.control.models import ProjectCreate, TaskCreate
+from asec.control.projects import create_project
+from asec.control.tasks import create_task
 from asec.interfaces.mcp import AsecMcpServer, create_mcp_server, serve_stdio_async
 from asec.ports import LockHandle, ToolExecutionResult, WorkspaceHandle
 
@@ -23,6 +28,31 @@ def handle_json_rpc(server: AsecMcpServer, *args, **kwargs):
 
 def serve_stdio(server: AsecMcpServer, *args, **kwargs):
     return asyncio.run(serve_stdio_async(server, *args, **kwargs))
+
+
+def test_runtime_mcp_exposes_serial_case_projection(conn, config):
+    project_id = create_project(conn, config, ProjectCreate("Case", "Desc", str(config.root)))
+    task_id = create_task(
+        conn, config,
+        TaskCreate(project_id=project_id, title="Case", goal="Inspect", owner_role="engineer", owned_paths=["src"], acceptance_criteria=["inspected"]),
+    )
+    server = create_mcp_server(AsecApplication(runtime_ports_from_context(AppContext(config), conn)))
+
+    result = tool_payload(call_tool(server, "asec.cases.get_projection", {"task_id": task_id}))
+    validation = tool_payload(call_tool(server, "asec.cases.validate_choice", {"task_id": task_id, "choice_id": "inspect"}))
+    inspected = tool_payload(call_tool(server, "asec.cases.step", {"task_id": task_id, "choice": "inspect"}))
+    stopped = tool_payload(call_tool(server, "asec.cases.stop", {"task_id": task_id, "reason": "operator review complete"}))
+
+    assert result["case"]["case_id"] == task_id
+    assert validation["validation"]["accepted"] is True
+    assert validation["validation"]["allowed_choices"] == ["inspect"]
+    assert inspected["choice"] == "inspect"
+    assert inspected["case"]["available_choices"] == ["implement"]
+    assert stopped["case"]["available_choices"] == ["stop"]
+    assert stopped["stop_artifact_id"]
+    tool_names = {tool["name"] for tool in server.list_tools()["tools"]}
+    assert {"asec.cases.get_projection", "asec.cases.step", "asec.cases.stop"} <= tool_names
+    assert not {name for name in tool_names if name.startswith("asec.objectives.")}
 
 
 @dataclass
@@ -226,6 +256,7 @@ def test_mcp_server_lists_initial_asec_tools():
     assert "asec.tool_gap.registry.list" in names
     assert "asec.tool_gap.registry.show" in names
     assert "asec.tool_gap.registry.update" in names
+
 
 
 def test_mcp_generic_mutation_tools_require_explicit_opt_in():

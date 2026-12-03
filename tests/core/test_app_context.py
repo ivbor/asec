@@ -10,14 +10,6 @@ def test_debug_namespace_forwards_to_existing_command():
     assert args.func.__name__ == "cmd_database_status"
 
 
-def test_debug_namespace_exposes_detailed_command_tree():
-    parser = build_parser()
-    args = parser.parse_args(["debug", "worker", "dispatch", "show", "dispatch-1"])
-
-    assert args.func.__name__ == "cmd_worker_dispatch_show"
-    assert args.sprint_worker_run_id == "dispatch-1"
-
-
 def test_create_app_uses_root_config(tmp_path):
     app = create_app(str(tmp_path))
 

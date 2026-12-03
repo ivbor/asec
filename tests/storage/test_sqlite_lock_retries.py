@@ -5,7 +5,6 @@ from asec.monitoring.audit import record_event
 from asec.storage import retries
 from asec.storage.db import ResilientConnection
 from asec.tracing import TraceEventCreate, record_trace_event
-from asec.worker.storage.repositories import worker_dispatcher
 
 
 class _Cursor:
@@ -119,22 +118,6 @@ def test_lock_repository_uses_connection_level_retry_for_lock_release(monkeypatc
     conn = ResilientConnection(raw)
 
     assert controls_repo.delete_lock(conn, key="worker:path:README.md", owner="worker") == 1
-    assert raw.calls == 3
-
-
-def test_async_dispatch_job_failure_write_uses_connection_level_retry(monkeypatch):
-    monkeypatch.setattr(retries.time, "sleep", lambda seconds: None)
-    raw = _FlakyConnection(failures=2)
-    conn = ResilientConnection(raw)
-
-    worker_dispatcher.mark_async_dispatch_job_failed(
-        conn,
-        job_id="job-1",
-        error="RuntimeError: failed",
-        completed_at="2026-10-13T00:00:00+00:00",
-        metadata_json="{}",
-    )
-
     assert raw.calls == 3
 
 

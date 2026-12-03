@@ -121,14 +121,14 @@ def retry_policy_for_blocker(
     if normalized in {"architecture_conflict", "scope_too_large"}:
         return _policy(normalized, "replan", "team_lead", True, "replan the affected work before retrying")
     if normalized == "implementation_repair":
-        return _policy(normalized, "implementation_repair", "worker_team", True, "repair the implementation contract, then run focused validation")
+        return _policy(normalized, "implementation_repair", "worker", True, "repair the implementation contract, then run focused validation")
     if normalized == "validation_contract_error":
-        return _policy(normalized, "validation_only", "worker_team", True, "repair the focused validation contract before expanding implementation scope")
+        return _policy(normalized, "validation_only", "worker", True, "repair the focused validation contract before expanding implementation scope")
     if normalized in {"test_failure", "validation_failure", "result_contract_error"}:
         mode: RetryMode = "validation_only" if prior_changes else "same_slice"
-        return _policy(normalized, mode, "worker_team", True, "rerun focused validation before expanding the implementation scope")
+        return _policy(normalized, mode, "worker", True, "rerun focused validation before expanding the implementation scope")
     if normalized in {"context_missing", "read_budget_exhausted", "tool_contract_error", "tool_failure", "transport_failure", "timeout"}:
-        return _policy(normalized, "same_slice", "worker_team", True, "retry the affected slice after correcting the execution condition")
+        return _policy(normalized, "same_slice", "worker", True, "retry the affected slice after correcting the execution condition")
     if normalized in {"implementation_error", "ownership_violation"}:
         return _policy(normalized, "replan", "team_lead", True, "replan the affected implementation slice with the failure evidence")
     return _policy(normalized or "unknown", "human_review", "operator", False, "blocker type is not recognized safely")

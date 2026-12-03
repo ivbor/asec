@@ -19,11 +19,26 @@
     "README documents architecture, data model, commands, and assumptions"
   ],
   "test_expectations": ["python -m pytest specs"],
+  "acceptance_evidence": [
+    ["specs/spec_marketplace_ops.py::test_validation_and_deterministic_reservations"],
+    ["specs/spec_marketplace_ops.py::test_validation_and_deterministic_reservations"],
+    ["specs/spec_marketplace_ops.py::test_quote_order_fulfillment_and_report"],
+    ["specs/spec_marketplace_ops.py::test_orders_are_idempotent_and_reject_insufficient_stock"],
+    ["specs/spec_marketplace_ops.py::test_quote_order_fulfillment_and_report"],
+    ["specs/spec_marketplace_ops.py::test_returns_and_payouts_handle_holds_and_releases"],
+    ["specs/spec_marketplace_ops.py::test_returns_and_payouts_handle_holds_and_releases"],
+    ["specs/spec_marketplace_ops.py::test_returns_and_payouts_handle_holds_and_releases"],
+    ["specs/spec_marketplace_ops.py::test_quote_order_fulfillment_and_report"],
+    ["specs/spec_marketplace_ops.py::test_cli_end_to_end"],
+    ["specs/spec_marketplace_ops.py::test_state_is_deterministic_and_readme_is_operational"],
+    ["specs/spec_marketplace_ops.py::test_state_is_deterministic_and_readme_is_operational"]
+  ],
   "benchmark": {
     "expected_token_band": {"min": 120000, "target": 180000, "max": 280000},
     "size_label": "expensive_180k",
     "purpose": "opt-in expensive benchmark above the repaired 50k live stress result",
     "run_by_default": false,
+    "require_acceptance_evidence": true,
     "calibration_status": "uncalibrated"
   }
 }

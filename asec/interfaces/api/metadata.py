@@ -5,8 +5,6 @@ from typing import Any
 
 from .schemas import (
     ApiParameter,
-    RUN_DRAIN_PROPERTIES,
-    RUN_PROPERTIES,
     STRING_LIST,
     a2a_agent_card_schema,
     a2a_json_rpc_response_schema,
@@ -21,21 +19,14 @@ from .schemas import (
     debug_cli_response_schema,
     error_response_schema,
     evidence_response_schema,
-    graph_response_schema,
     health_response_schema,
     object_schema,
     path_parameters,
     parity_response_schema,
-    queue_response_schema,
     query_parameters_for,
     request_schema_for,
     response_schema_for,
-    run_drain_response_schema,
-    run_job_request_schema,
-    run_response_schema,
-    task_inspection_response_schema,
     trace_inspection_response_schema,
-    worker_team_inspection_response_schema,
 )
 
 
@@ -69,13 +60,6 @@ PUBLIC_CLI_API_PARITY: dict[tuple[str, ...], str] = {
     ("requirements", "approve"): "POST /control-plane/projects/<project_id>/requirements/approve",
     ("requirements", "reject"): "POST /control-plane/projects/<project_id>/requirements/reject",
     ("requirements", "history"): "GET /control-plane/projects/<project_id>/requirements/history",
-    ("server", "tick"): "POST /control-plane/tick",
-    ("server", "run"): "POST /control-plane/run",
-    ("server", "status"): "GET /control-plane/status",
-    ("server", "async-jobs"): "GET /control-plane/async-jobs",
-    ("server", "async-job", "retry"): "POST /control-plane/unblock/async-jobs/<job_id>/retry",
-    ("server", "async-job", "abandon"): "POST /control-plane/unblock/async-jobs/<job_id>/abandon",
-    ("server", "async-job", "recover"): "POST /control-plane/unblock/async-jobs/<job_id>/recover",
     ("architecture", "package", "create"): "POST /control-plane/architecture/packages",
     ("architecture", "package", "approve"): "POST /control-plane/architecture/packages/<package_id>/approve",
     ("architecture", "package", "request-revision"): "POST /control-plane/architecture/packages/<package_id>/request-revision",
@@ -109,6 +93,7 @@ PUBLIC_CLI_API_EXCEPTIONS: dict[tuple[str, ...], str] = {
     ("api", "serve"): "The HTTP API server process is the API surface itself.",
     ("execute",): "CLI convenience command that composes project/task creation with graph execution.",
     ("mcp", "serve"): "The MCP server process is an alternate interface over ASEC capabilities.",
+    ("plugin", "discover"): "Local package inspection; discovery is intentionally not exposed as a remote execution API.",
 }
 
 DEBUG_CLI_API_PARITY = {
@@ -138,22 +123,8 @@ def _inspection_query_parameters(kind: str) -> tuple[ApiParameter, ...]:
         ApiParameter("limit", "query", False, {"type": "integer", "minimum": 1, "maximum": 200}),
         ApiParameter("offset", "query", False, {"type": "integer", "minimum": 0}),
     )
-    if kind == "queue":
-        return (
-            *paged,
-            ApiParameter("task_status", "query", False, {"type": "string"}),
-            ApiParameter("worker_run_status", "query", False, {"type": "string"}),
-            ApiParameter("worker_team_status", "query", False, {"type": "string"}),
-            ApiParameter("async_job_status", "query", False, {"type": "string", "enum": ["queued", "running", "completed", "failed", "abandoned"]}),
-        )
     if kind == "evidence":
         return paged
-    if kind == "graph":
-        return (
-            *project,
-            ApiParameter("graph", "query", False, {"type": "string", "enum": ["main", "pm_interview", "architecture_council", "sprint_planning", "worker_team_task"]}),
-            ApiParameter("worker_team_id", "query", False, {"type": "string"}),
-        )
     if kind == "artifact":
         return (
             *project,
@@ -161,6 +132,51 @@ def _inspection_query_parameters(kind: str) -> tuple[ApiParameter, ...]:
         )
     return project
 
+
+CUTOVER_ENDPOINTS = (
+    ApiEndpoint("GET", "/", "public", "Local dashboard", response_schema={"type": "string"}, tags=("gui",)),
+    ApiEndpoint("GET", "/gui", "public", "Local dashboard", response_schema={"type": "string"}, tags=("gui",)),
+    ApiEndpoint(
+        "GET", "/control-plane/cases", "public", "List compact serial case summaries",
+        query_parameters=_inspection_query_parameters("project"),
+        response_schema=object_schema(
+            ["cases", "pagination"],
+            {
+                "cases": array_of(object_schema(["task_id", "title", "task_status", "available_choices", "verification", "requires_operator_input", "updated_at"])),
+                "pagination": object_schema(["limit", "offset"], {"limit": {"type": "integer"}, "offset": {"type": "integer"}}),
+            },
+        ),
+        tags=("cases",),
+    ),
+    ApiEndpoint(
+        "GET", "/control-plane/cases/<task_id>", "public", "Read a serial case projection",
+        response_schema=object_schema(["case"], {"case": object_schema()}), tags=("cases",),
+    ),
+    ApiEndpoint(
+        "GET", "/control-plane/cases/<task_id>/activity", "public", "Read serial case activity",
+        response_schema=object_schema(["activity"], {"activity": object_schema()}), tags=("cases",),
+    ),
+    ApiEndpoint(
+        "POST", "/control-plane/cases/<task_id>/step", "public", "Execute one serial case choice",
+        request_schema=object_schema(
+            ["choice"],
+            {
+                "choice": {"type": "string", "enum": ["inspect", "implement", "verify", "repair"]},
+                "model": {"type": "string"},
+                "model_timeout_seconds": {"type": "number", "minimum": 1},
+                "max_tool_rounds": {"type": "integer", "minimum": 1},
+            },
+        ),
+        response_schema=object_schema(["choice", "case"], {"choice": {"type": "string"}, "case": object_schema()}),
+        tags=("cases",),
+    ),
+    ApiEndpoint(
+        "POST", "/control-plane/cases/<task_id>/stop", "public", "Record an operator stop for a serial case",
+        request_schema=object_schema(["reason"], {"reason": {"type": "string"}, "actor": {"type": "string"}}),
+        response_schema=object_schema(["stop_artifact_id", "case"], {"stop_artifact_id": {"type": "string"}, "case": object_schema()}),
+        tags=("cases",),
+    ),
+)
 
 ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
     ApiEndpoint(
@@ -176,7 +192,7 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
         tags=(command[0],),
     )
     for command, route in PUBLIC_CLI_API_PARITY.items()
-) + (
+) + CUTOVER_ENDPOINTS + (
     ApiEndpoint("GET", "/health", "public", "Health check", response_schema=health_response_schema(), tags=("health",)),
     ApiEndpoint(
         "GET",
@@ -289,15 +305,6 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
     ),
     ApiEndpoint(
         "GET",
-        "/control-plane/queue",
-        "public",
-        "Control-plane queue snapshot",
-        query_parameters=_inspection_query_parameters("queue"),
-        response_schema=queue_response_schema(),
-        tags=("inspection",),
-    ),
-    ApiEndpoint(
-        "GET",
         "/control-plane/evidence",
         "public",
         "Evidence snapshot",
@@ -307,29 +314,11 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
     ),
     ApiEndpoint(
         "GET",
-        "/control-plane/graph",
-        "public",
-        "Executable graph topology",
-        query_parameters=_inspection_query_parameters("graph"),
-        response_schema=graph_response_schema(),
-        tags=("inspection",),
-    ),
-    ApiEndpoint(
-        "GET",
         "/control-plane/benchmarks",
         "public",
         "Observed benchmark snapshot",
         query_parameters=_inspection_query_parameters("project"),
         response_schema=benchmark_response_schema(),
-        tags=("inspection",),
-    ),
-    ApiEndpoint(
-        "GET",
-        "/control-plane/worker-teams/<team_id>/inspect",
-        "public",
-        "Worker-team inspection",
-        query_parameters=_inspection_query_parameters("project"),
-        response_schema=worker_team_inspection_response_schema(),
         tags=("inspection",),
     ),
     ApiEndpoint(
@@ -368,73 +357,12 @@ ENDPOINTS: tuple[ApiEndpoint, ...] = tuple(
     ),
     ApiEndpoint(
         "POST",
-        "/control-plane/runs",
-        "public",
-        "Create a persisted run job; bounded jobs execute inline, unbounded jobs remain queued",
-        success_statuses=(201, 202),
-        request_schema=run_job_request_schema(),
-        response_schema=run_response_schema(),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "POST",
-        "/control-plane/runs/execute-queued",
-        "public",
-        "Execute queued persisted run jobs with bounded HTTP execution controls",
-        request_schema=object_schema(["max_ticks"], RUN_DRAIN_PROPERTIES),
-        response_schema=run_drain_response_schema(),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "GET",
-        "/control-plane/runs/<run_id>",
-        "public",
-        "Read a persisted run job",
-        response_schema=run_response_schema(),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "POST",
-        "/control-plane/runs/<run_id>/execute",
-        "public",
-        "Execute a queued persisted run job with bounded HTTP execution controls",
-        request_schema=object_schema(["max_ticks"], RUN_PROPERTIES),
-        response_schema=run_response_schema(),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "POST",
-        "/control-plane/runs/<run_id>/cancel",
-        "public",
-        "Cancel a pending/running run job",
-        request_schema=object_schema(),
-        response_schema=run_response_schema(),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "POST",
         "/control-plane/architecture/revisions",
         "public",
         "Create an architecture package revision",
         success_statuses=(201,),
         response_schema=object_schema(["revision_id"], {"revision_id": {"type": "string"}}),
         tags=("architecture",),
-    ),
-    ApiEndpoint(
-        "POST",
-        "/control-plane/unblock/worker-runs/<worker_run_id>/safe-decide",
-        "public",
-        "Apply safe worker-run review decision",
-        response_schema=object_schema(["worker_run"], {"worker_run": object_schema()}),
-        tags=("server",),
-    ),
-    ApiEndpoint(
-        "POST",
-        "/control-plane/unblock/worker-teams/<worker_team_id>/apply-review",
-        "public",
-        "Apply worker-team review decision",
-        response_schema=object_schema(["worker_team"], {"worker_team": object_schema()}),
-        tags=("server",),
     ),
     ApiEndpoint("GET", "/openapi.json", "public", "OpenAPI document", response_schema=object_schema(), tags=("metadata",)),
     ApiEndpoint(

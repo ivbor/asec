@@ -88,53 +88,17 @@ class LocalApiClient:
     async def requirements_history(self, project_id: str) -> dict[str, Any]:
         return await self.request("GET", f"/control-plane/projects/{_path_arg(project_id)}/requirements/history")
 
-    async def status(self, **query: Any) -> dict[str, Any]:
-        return await self.request("GET", _target("/control-plane/status", query))
-
-    async def queue(self, **query: Any) -> dict[str, Any]:
-        return await self.request("GET", _target("/control-plane/queue", query))
-
     async def evidence(self, **query: Any) -> dict[str, Any]:
         return await self.request("GET", _target("/control-plane/evidence", query))
 
-    async def graph(self, **query: Any) -> dict[str, Any]:
-        return await self.request("GET", _target("/control-plane/graph", query))
+    async def cases(self, **query: Any) -> dict[str, Any]:
+        return await self.request("GET", _target("/control-plane/cases", query))
+
+    async def case_activity(self, task_id: str) -> dict[str, Any]:
+        return await self.request("GET", f"/control-plane/cases/{_path_arg(task_id)}/activity")
 
     async def benchmarks(self, **query: Any) -> dict[str, Any]:
         return await self.request("GET", _target("/control-plane/benchmarks", query))
-
-    async def async_jobs(self, **query: Any) -> dict[str, Any]:
-        return await self.request("GET", _target("/control-plane/async-jobs", query))
-
-    async def retry_async_job(self, job_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/unblock/async-jobs/{_path_arg(job_id)}/retry", body or {})
-
-    async def abandon_async_job(self, job_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/unblock/async-jobs/{_path_arg(job_id)}/abandon", body)
-
-    async def recover_async_job(self, job_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/unblock/async-jobs/{_path_arg(job_id)}/recover", body)
-
-    async def tick(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self.request("POST", "/control-plane/tick", body or {})
-
-    async def run(self, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", "/control-plane/run", body)
-
-    async def create_run(self, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", "/control-plane/runs", body)
-
-    async def get_run(self, run_id: str) -> dict[str, Any]:
-        return await self.request("GET", f"/control-plane/runs/{_path_arg(run_id)}")
-
-    async def execute_run(self, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/runs/{_path_arg(run_id)}/execute", body)
-
-    async def execute_queued_runs(self, body: dict[str, Any]) -> dict[str, Any]:
-        return await self.request("POST", "/control-plane/runs/execute-queued", body)
-
-    async def cancel_run(self, run_id: str) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/runs/{_path_arg(run_id)}/cancel")
 
     async def architecture_packages(self, **query: Any) -> dict[str, Any]:
         return await self.request("GET", _target("/control-plane/architecture/packages", query))
@@ -190,20 +154,11 @@ class LocalApiClient:
     async def create_architecture_revision(self, body: dict[str, Any]) -> dict[str, Any]:
         return await self.request("POST", "/control-plane/architecture/revisions", body)
 
-    async def worker_team_inspection(self, team_id: str, **query: Any) -> dict[str, Any]:
-        return await self.request("GET", _target(f"/control-plane/worker-teams/{_path_arg(team_id)}/inspect", query))
-
     async def artifact(self, artifact_id: str, **query: Any) -> dict[str, Any]:
         return await self.request("GET", _target(f"/control-plane/artifacts/{_path_arg(artifact_id)}", query))
 
     async def trace(self, event_id: str, **query: Any) -> dict[str, Any]:
         return await self.request("GET", _target(f"/control-plane/traces/{_path_arg(event_id)}", query))
-
-    async def safe_decide_worker_run(self, worker_run_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/unblock/worker-runs/{_path_arg(worker_run_id)}/safe-decide", body or {})
-
-    async def apply_worker_team_review(self, worker_team_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self.request("POST", f"/control-plane/unblock/worker-teams/{_path_arg(worker_team_id)}/apply-review", body or {})
 
     async def debug_cli(self, argv: list[str]) -> dict[str, Any]:
         return await self.request("POST", "/debug/cli", {"argv": argv})

@@ -1,0 +1,35 @@
+{
+  "id": "calibration_order_amendment_workflow",
+  "kind": "calibration_candidate_cross_module_workflow",
+  "title": "Add Idempotent Order Amendments to a Modular Fulfillment Application",
+  "task": "Extend the existing order_workflow application with amend_order and cancel_order. The repository already separates catalogue, pricing, inventory, orders, fulfillment, audit, persistence, and CLI concerns. An amendment replaces all order lines before shipment, recalculates the order total, adjusts reservations by the delta, and writes one audit event containing the old and new lines. Repeating the same request_id must return the prior result without reserving, releasing, or auditing again. A request_id reused with a different replacement must fail clearly. Cancellation must release all active reservations once and be idempotent. Shipped orders cannot be amended or cancelled. Preserve create_order and fulfill_order behavior, deterministic JSON persistence, and the existing CLI. Add CLI commands amend ORDER_ID REQUEST_ID ITEM:QTY... and cancel ORDER_ID REQUEST_ID. Update the operator README with amendment and cancellation recovery semantics.",
+  "owned_paths": ["order_workflow", "README.md"],
+  "acceptance_criteria": [
+    "amendments recalculate totals and adjust inventory reservations by the exact delta",
+    "repeated amendment and cancellation requests are idempotent and conflicting request reuse fails clearly",
+    "shipment state prevents amendment and cancellation while normal creation and fulfillment remain compatible",
+    "CLI persists and exposes amend and cancel workflows",
+    "audit records and README explain recovery semantics"
+  ],
+  "acceptance_evidence": [
+    ["specs/spec_order_workflow.py::test_amendment_reprices_and_adjusts_reservations"],
+    ["verifier_specs/spec_order_recovery.py::test_repeated_requests_and_conflicts_are_safe"],
+    ["verifier_specs/spec_order_recovery.py::test_shipped_orders_cannot_change"],
+    ["specs/spec_order_workflow.py::test_cli_persists_amendment_and_cancellation"],
+    ["verifier_specs/spec_order_recovery.py::test_audit_and_runbook_document_recovery"]
+  ],
+  "test_expectations": ["python -m pytest specs"],
+  "benchmark": {
+    "size_label": "candidate_cross_module_workflow",
+    "purpose": "uncalibrated replacement ladder candidate for cross-module state transitions and recovery",
+    "run_by_default": false,
+    "require_acceptance_evidence": true,
+    "calibration_status": "observed_three_trials",
+    "observed_calibration": {
+      "model": "gpt-6.1-terra",
+      "trials": 3,
+      "tokens": {"min": 21125, "median": 24491, "max": 24548},
+      "duration_ms": {"min": 72651, "median": 84364, "max": 86450}
+    }
+  }
+}

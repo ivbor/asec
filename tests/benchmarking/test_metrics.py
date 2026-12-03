@@ -1,6 +1,47 @@
 from __future__ import annotations
 
+import pytest
+
 from asec.benchmarking import metrics
+from asec.benchmarking.brief_audit import build_brief_audit_prompt, normalize_brief_audit, summarize_brief_audits
+
+
+def test_brief_audit_normalizes_only_published_criteria():
+    fixture = {"task": "Build a durable service", "acceptance_criteria": ["persists records", "has a CLI"]}
+    prompt = build_brief_audit_prompt(fixture)
+    assert "Build a durable service" in prompt
+    audit = normalize_brief_audit(
+        {
+            "score": 67, "verdict": "substantial_partial", "confidence": 0.8,
+            "requirements": [
+                {"requirement_index": 1, "status": "complete", "evidence": ["app/store.py"], "reason": "writes JSON"},
+                {"requirement_index": 2, "status": "not_verifiable", "evidence": [], "reason": "not inspected"},
+            ],
+            "critical_gaps": ["CLI absent"],
+        },
+        criteria=fixture["acceptance_criteria"],
+    )
+    assert audit["requirements"] == [
+        {"name": "persists records", "status": "complete", "evidence": ["app/store.py"], "reason": "writes JSON"},
+        {"name": "has a CLI", "status": "not_verifiable", "evidence": [], "reason": "not inspected"},
+    ]
+    summary = summarize_brief_audits([{"brief_audit": audit}])
+    assert summary["average_score"] == 67.0
+    assert summary["requirement_statuses"] == {"complete": 1, "not_verifiable": 1}
+
+
+def test_brief_audit_rejects_a_response_that_skips_a_published_criterion():
+    with pytest.raises(ValueError, match="assess every published criterion"):
+        normalize_brief_audit(
+            {
+                "score": 100, "verdict": "complete", "confidence": 1,
+                "requirements": [
+                    {"requirement_index": 1, "status": "complete", "evidence": ["store.py"], "reason": "implemented"},
+                ],
+                "critical_gaps": [],
+            },
+            criteria=["persistence", "CLI"],
+        )
 from asec.control.models import ProjectCreate
 from asec.control.projects import create_project
 from asec.model_clients.invocations import create_model_invocation_result
@@ -238,6 +279,35 @@ def test_task_benchmark_summary_aggregates_e2e_records():
     }
     assert summary["totals"] == {"model_invocations": 3, "tool_requests": 5, "changed_files": 3}
     assert summary["duration_ms"] == {"min": 100, "max": 300, "average": 200}
+
+
+def test_task_calibration_reports_observed_ranges_only_after_three_successful_trials():
+    calibration = metrics.summarize_task_calibration(
+        [
+            {"fixture_id": "migration", "passed": True, "tokens": 40, "duration_ms": 400},
+            {"fixture_id": "migration", "passed": True, "tokens": 20, "duration_ms": 200},
+            {"fixture_id": "migration", "passed": True, "tokens": 30, "duration_ms": 300},
+            {"fixture_id": "incident", "passed": True, "tokens": 100, "duration_ms": 1000},
+        ]
+    )
+
+    assert calibration["fixtures"] == {
+        "incident": {
+            "trials": 1,
+            "passed": 1,
+            "status": "insufficient_trials",
+            "tokens": {"min": 100, "median": 100, "max": 100},
+            "duration_ms": {"min": 1000, "median": 1000, "max": 1000},
+        },
+        "migration": {
+            "trials": 3,
+            "passed": 3,
+            "status": "ready_for_comparison",
+            "tokens": {"min": 20, "median": 30, "max": 40},
+            "duration_ms": {"min": 200, "median": 300, "max": 400},
+        },
+    }
+    assert calibration["measurement"]["status"] == "observed"
 
 
 def test_project_activity_metrics_reports_worker_rounds(conn, config):

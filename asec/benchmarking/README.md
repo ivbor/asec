@@ -8,6 +8,8 @@ graph state, or decide whether a result passes a gate.
 ## Start Here
 
 - `metrics.py`: builds an observed project benchmark snapshot.
+- `brief_audit.py`: normalizes an independent, read-only assessment of delivery
+  against a live benchmark's original client brief.
 - `__init__.py`: public interface for application and API callers.
 
 ## Current Measurements
@@ -40,6 +42,18 @@ The expected later evolution is an optional ML-based recommender once there is
 enough local history to learn from real outcomes. Until that data exists, and as
 the fallback even after ML is introduced, deterministic rules remain the source
 of truth for explainable model and effort selection.
+
+For live ladder runs, an independent read-only reviewer runs after the
+deterministic verifier passes. It records completion evidence against the
+original brief, including missing or only partial requirements. This is an
+observational measure, not a quality gate: deterministic tests remain the
+pass/fail signal until several audits establish a useful score threshold.
+Temporary live worktrees must be audited before cleanup; removed historical
+worktrees cannot be backfilled honestly.
+
+Set `ASEC_LIVE_BENCHMARK_REPORT=/path/to/report.json` when running the live
+ladder to retain its deterministic result, token record, and brief audit after
+pytest cleans its temporary worktree.
 
 ## Execution
 

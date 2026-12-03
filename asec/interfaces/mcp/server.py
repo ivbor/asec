@@ -10,6 +10,7 @@ from asec.ports.contracts import JsonObject, JsonValue
 from asec.interfaces.mcp.resources import default_resources
 from asec.interfaces.mcp.types import McpToolSpec
 from asec.interfaces.mcp.tools.a2a import a2a_tools
+from asec.interfaces.mcp.tools.cases import case_tools
 from asec.interfaces.mcp.tools.project_task import project_task_tools
 from asec.interfaces.mcp.tools.state_runtime import runtime_operation_tools, state_artifact_bundle_tools
 from asec.interfaces.mcp.tools.tool_gap import tool_gap_tools
@@ -23,10 +24,7 @@ from asec.interfaces.mcp.utils import (
 DEFAULT_GENERIC_STATE_COLLECTIONS = frozenset(
     {
         "capabilities",
-        "async_dispatch_jobs",
         "worker_runs",
-        "worker_teams",
-        "worker_team_tasks",
         "workflow_gates",
         "api_run_jobs",
     }
@@ -141,6 +139,7 @@ def _default_tools(
     tools.update(project_task_tools(app))
     tools.update(tool_gap_tools(app))
     tools.update(a2a_tools(app))
+    tools.update(case_tools(app))
     return tools
 
 

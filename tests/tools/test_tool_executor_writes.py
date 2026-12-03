@@ -11,7 +11,6 @@ from asec.monitoring.audit import list_events
 from asec.tools.executor import create_tool_request
 from asec.tools.locks import list_locks
 from asec.tools.models import ToolRequestCreate
-from asec.worker.worker_subloops import create_worker_subloop
 
 from tests.tools.test_tool_executor import _ready_write_task, _write_task, run_tool_request
 
@@ -90,22 +89,6 @@ def test_task_scoped_write_requires_current_capability_readiness(conn, config):
 
     assert conn.execute("SELECT * FROM tool_results WHERE tool_request_id = ?", (request_id,)).fetchone() is None
     assert not (config.root / "src/example.txt").exists()
-
-
-def test_task_scoped_write_allows_needs_review_when_active_subloop_exists(conn, config):
-    task_id = _ready_write_task(conn, config)
-    create_worker_subloop(conn, config, task_id=task_id)
-    conn.execute("UPDATE tasks SET status = 'needs_review' WHERE id = ?", (task_id,))
-    request_id = create_tool_request(
-        conn,
-        config,
-        ToolRequestCreate("tester", "write_file", {"path": "src/example.txt", "content": "hello"}, ".", task_id=task_id),
-    )
-
-    result = run_tool_request(conn, config, request_id)
-
-    assert result.exit_code == 0
-    assert (config.root / "src/example.txt").read_text(encoding="utf-8") == "hello"
 
 
 def test_write_file_inside_owned_path_succeeds(conn, config):

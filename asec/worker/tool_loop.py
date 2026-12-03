@@ -17,6 +17,7 @@ from asec.tools.results import ToolExecutionResult
 from asec.worker.execution_results import ToolTrace
 from asec.worker.storage.repositories import worker_execution as worker_execution_repo
 from asec.worker.tool_contracts import tool_contract_correction
+from asec.tracing import TraceContext
 
 MAX_NARROW_SCOPE_READ_LINES = 20
 
@@ -30,7 +31,9 @@ async def execute_reported_tool_requests(
     requests: list[dict[str, Any]],
     actor: str,
     code_intelligence_used: bool = False,
+    allow_context_reads: bool = False,
     allow_test_failure_reads: bool = False,
+    trace_context: TraceContext | None = None,
 ) -> tuple[list[str], list[str], list[ToolTrace]]:
     path_config = workspace_config or config
     request_ids: list[str] = []
@@ -48,6 +51,7 @@ async def execute_reported_tool_requests(
         if (
             tool_name == "read_file"
             and not code_intelligence_used
+            and not allow_context_reads
             and not _is_allowed_test_failure_read(arguments, allow_test_failure_reads=allow_test_failure_reads)
         ):
             failure = code_intelligence_required_failure(index)
@@ -64,7 +68,7 @@ async def execute_reported_tool_requests(
                 conn,
                 config,
                 ToolRequestCreate(
-                    requesting_agent="worker",
+                    requesting_agent="decision_graph_worker" if actor == "decision_graph_worker" else "worker",
                     tool_name=tool_name,
                     arguments=arguments,
                     working_directory=working_directory,
@@ -95,7 +99,9 @@ async def execute_reported_tool_requests(
                     )
                 )
                 continue
-            result = await run_tool_request(conn, config, request_id, workspace_config=path_config)
+            result = await run_tool_request(
+                conn, config, request_id, workspace_config=path_config, trace_context=trace_context
+            )
             traces.append(
                 tool_result_trace(
                     path_config,
@@ -173,7 +179,7 @@ def deferred_edit_budget_trace(deferred_count: int, *, remaining_edit_attempts: 
         blocking=False,
         policy_outcome=make_policy_outcome(
             "request_changes",
-            owner="worker_team",
+            owner="worker",
             retryable=True,
             reason=summary,
         ).to_dict(),
@@ -213,7 +219,7 @@ def policy_trace(
         blocking=True,
         policy_outcome=make_policy_outcome(
             "request_changes",
-            owner="worker_team",
+            owner="worker",
             retryable=True,
             reason=summary,
         ).to_dict(),
@@ -242,7 +248,7 @@ def read_scope_failure_trace(
         blocking=False,
         policy_outcome=make_policy_outcome(
             "request_changes",
-            owner="worker_team",
+            owner="worker",
             retryable=True,
             reason=summary,
         ).to_dict(),
@@ -278,7 +284,7 @@ def code_intelligence_required_trace(
         blocking=False,
         policy_outcome=make_policy_outcome(
             "request_changes",
-            owner="worker_team",
+            owner="worker",
             retryable=True,
             reason=summary,
         ).to_dict(),
@@ -336,7 +342,7 @@ def tool_exception_trace(
         blocking=not is_contract_error,
         policy_outcome=make_policy_outcome(
             "request_changes" if is_contract_error else "retryable_block",
-            owner="worker_team" if is_contract_error else "tool_executor",
+            owner="worker" if is_contract_error else "tool_executor",
             retryable=True,
             reason=summary,
         ).to_dict(),

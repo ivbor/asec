@@ -23,10 +23,6 @@ from asec.planning.storage.repositories.sprint_planning import get_architecture_
 from asec.planning.storage.repositories.sprint_work import get_sprint_plan as get_sprint_plan_row
 from asec.planning.storage.repositories.sprint_work import get_sprint_task_candidate as get_sprint_task_candidate_row
 from asec.planning.storage.repositories.sprint_work import get_team_boundary as get_team_boundary_row
-from asec.planning.storage.repositories.team_plans import get_team_plan as get_team_plan_row
-from asec.planning.storage.repositories.team_plans import get_team_plan_package as get_team_plan_package_row
-from asec.planning.storage.repositories.team_plans import insert_team_plan, insert_team_plan_package
-from asec.planning.storage.repositories.team_plans import list_team_plan_packages, update_team_plan_status
 from asec.planning.team_boundaries import create_team_boundary
 from tests.planning.test_architecture import approve_project_requirements, decision_create, package_create, review_create
 from tests.planning.test_sprint_planning import make_approved_package as make_sprint_planning_ready_package
@@ -110,55 +106,6 @@ def test_sprint_work_repository_reads_plan_candidate_and_team_boundary(conn, con
     assert get_sprint_plan_row(conn, plan_id)["project_id"] == project_id
     assert get_team_boundary_row(conn, boundary_id)["architecture_package_id"] == package_id
     assert get_sprint_task_candidate_row(conn, candidate_id)["team_boundary_id"] == boundary_id
-
-
-def test_team_plan_repository_reads_plan_packages_and_status(conn, config):
-    project_id = create_project(conn, config, ProjectCreate("Team Plan Repo", "Desc", "."))
-    task_id = create_task(
-        conn,
-        config,
-        TaskCreate(project_id, "Task", "Do it", "engineer", ["asec"], ["works"]),
-    )
-    timestamp = now()
-
-    insert_team_plan(
-        conn,
-        plan_id="team-plan-1",
-        task_id=task_id,
-        project_id=project_id,
-        status="created",
-        rationale="Split by package.",
-        max_parallel_teams=2,
-        created_by="test",
-        model_invocation_id="invocation-1",
-        created_at=timestamp,
-        metadata_json='{"coordination_ledger": {"packages": []}}',
-    )
-    insert_team_plan_package(
-        conn,
-        package_id="team-package-1",
-        engineering_team_plan_id="team-plan-1",
-        task_id=task_id,
-        project_id=project_id,
-        sequence=1,
-        title="Package",
-        goal="Do package",
-        owned_paths_json='["asec"]',
-        acceptance_criteria_json='["works"]',
-        test_expectations_json="[]",
-        dependencies_json="[]",
-        team_lead_role="team_lead",
-        status="pending",
-        worker_team_id=None,
-        created_at=timestamp,
-        metadata_json="{}",
-    )
-
-    update_team_plan_status(conn, plan_id="team-plan-1", status="running")
-
-    assert get_team_plan_row(conn, "team-plan-1")["status"] == "running"
-    assert get_team_plan_package_row(conn, "team-package-1")["title"] == "Package"
-    assert [row["id"] for row in list_team_plan_packages(conn, "team-plan-1")] == ["team-package-1"]
 
 
 def test_sprint_planning_repository_reads_readiness_inputs(conn, config):

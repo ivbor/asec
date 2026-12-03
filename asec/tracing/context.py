@@ -17,8 +17,6 @@ class TraceContext:
     project_id: str | None = None
     task_id: str | None = None
     worker_run_id: str | None = None
-    worker_team_id: str | None = None
-    worker_team_task_id: str | None = None
 
     @classmethod
     def new_graph_run(cls, *, project_id: str | None = None, task_id: str | None = None) -> "TraceContext":
@@ -51,18 +49,6 @@ class TraceContext:
     def with_worker_run(self, worker_run_id: str) -> "TraceContext":
         return replace(self, worker_run_id=worker_run_id)
 
-    def with_worker_team(
-        self,
-        *,
-        worker_team_id: str | None = None,
-        worker_team_task_id: str | None = None,
-    ) -> "TraceContext":
-        return replace(
-            self,
-            worker_team_id=worker_team_id or self.worker_team_id,
-            worker_team_task_id=worker_team_task_id or self.worker_team_task_id,
-        )
-
     def to_dict(self) -> dict[str, str | None]:
         return {
             "graph_run_id": self.graph_run_id,
@@ -76,8 +62,6 @@ class TraceContext:
             "project_id": self.project_id,
             "task_id": self.task_id,
             "worker_run_id": self.worker_run_id,
-            "worker_team_id": self.worker_team_id,
-            "worker_team_task_id": self.worker_team_task_id,
         }
 
 

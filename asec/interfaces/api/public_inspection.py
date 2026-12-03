@@ -1,46 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from asec.benchmarking import get_project_benchmark_snapshot
+from asec.control.storage.repositories.projects import get_project
 from asec.control_plane.evidence import get_artifact_inspection, get_evidence_views, get_trace_inspection
-from asec.control_plane.inspection import get_task_inspection, get_worker_team_inspection
-from asec.control_plane.work_queue import get_work_queue
-from asec.graph.main.status import get_main_tick_status
-from asec.graph.view import GRAPH_BUILDERS, get_graph_view
+from asec.control_plane.evidence import get_case_activity
+from asec.control_plane.inspection import get_task_inspection
+from asec.decision_graph import get_case_projection
 from asec.runtime.app import AppContext
-from asec.runtime.constants import TASK_STATUSES, WORKER_RUN_STATUSES, WORKER_TEAM_STATUSES
 
 from . import parsing
-from .errors import InvalidRequest
 from .types import ApiResponse
-
-
-def queue(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
-    project_id = parsing.query_one(query, "project_id")
-    page_limit = parsing.limit(query)
-    page_offset = parsing.offset(query)
-    task_status = parsing.status_filter(query, "task_status", TASK_STATUSES)
-    worker_run_status = parsing.status_filter(query, "worker_run_status", WORKER_RUN_STATUSES)
-    worker_team_status = parsing.status_filter(query, "worker_team_status", WORKER_TEAM_STATUSES)
-    async_job_status = parsing.status_filter(query, "async_job_status", {"queued", "running", "completed", "failed", "abandoned"})
-    with app.connect() as conn:
-        snapshot = get_work_queue(
-            conn,
-            project_id=project_id,
-            limit=page_limit,
-            offset=page_offset,
-            task_status=task_status,
-            worker_run_status=worker_run_status,
-            worker_team_status=worker_team_status,
-            async_job_status=async_job_status,
-        )
-    return ApiResponse(200, snapshot)
-
-
-def status(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
-    project_id = parsing.query_one(query, "project_id")
-    with app.connect() as conn:
-        tick_status = get_main_tick_status(conn, app.config, project_id=project_id).to_dict()
-    return ApiResponse(200, {"status": tick_status})
 
 
 def evidence(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
@@ -57,22 +28,6 @@ def evidence(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
         )
 
 
-def graph(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
-    graph_name = parsing.query_one(query, "graph") or "main"
-    if graph_name not in GRAPH_BUILDERS:
-        raise InvalidRequest(f"unknown graph: {graph_name}")
-    with app.connect() as conn:
-        return ApiResponse(
-            200,
-            get_graph_view(
-                conn,
-                graph_name=graph_name,
-                project_id=parsing.query_one(query, "project_id"),
-                worker_team_id=parsing.query_one(query, "worker_team_id"),
-            ),
-        )
-
-
 def benchmarks(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
     with app.connect() as conn:
         return ApiResponse(200, get_project_benchmark_snapshot(conn, app.config, project_id=parsing.query_one(query, "project_id")))
@@ -83,11 +38,54 @@ def task_inspection(app: AppContext, task_id: str, query: dict[str, list[str]]) 
         return ApiResponse(200, get_task_inspection(conn, task_id=task_id, project_id=parsing.query_one(query, "project_id")))
 
 
-def worker_team_inspection(app: AppContext, worker_team_id: str, query: dict[str, list[str]]) -> ApiResponse:
+def case(app: AppContext, task_id: str) -> ApiResponse:
     with app.connect() as conn:
+        return ApiResponse(200, get_case_projection(conn, app.config, task_id=task_id))
+
+
+def case_activity(app: AppContext, task_id: str) -> ApiResponse:
+    with app.connect() as conn:
+        return ApiResponse(200, get_case_activity(conn, app.config, task_id=task_id))
+
+
+def gui(app: AppContext) -> ApiResponse:
+    content = (Path(__file__).parents[1] / "gui" / "dashboard.html").read_bytes()
+    return ApiResponse(200, {}, content_type="text/html; charset=utf-8", raw_body=content)
+
+
+def cases(app: AppContext, query: dict[str, list[str]]) -> ApiResponse:
+    project_id = parsing.query_one(query, "project_id")
+    limit = parsing.limit(query)
+    offset = parsing.offset(query)
+    with app.connect() as conn:
+        if project_id is not None and get_project(conn, project_id) is None:
+            raise ValueError(f"project not found: {project_id}")
+        where = "WHERE project_id = ?" if project_id is not None else ""
+        params: list[object] = [project_id] if project_id is not None else []
+        rows = conn.execute(
+            f"SELECT id, title, status, created_at, updated_at FROM tasks {where} ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+        cases = []
+        for row in rows:
+            projection = get_case_projection(conn, app.config, task_id=row["id"])
+            cases.append(
+                {
+                    "task_id": row["id"],
+                    "title": row["title"],
+                    "task_status": row["status"],
+                    "available_choices": projection["available_choices"],
+                    "verification": projection["verification"],
+                    "requires_operator_input": projection["requires_operator_input"],
+                    "updated_at": row["updated_at"],
+                }
+            )
         return ApiResponse(
             200,
-            get_worker_team_inspection(conn, worker_team_id=worker_team_id, project_id=parsing.query_one(query, "project_id")),
+            {
+                "cases": cases,
+                "pagination": {"limit": limit, "offset": offset},
+            },
         )
 
 

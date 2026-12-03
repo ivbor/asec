@@ -254,7 +254,6 @@ WORKFLOW_GATE_TYPES = {
     "sprint_approval",
     "sprint_clarification",
     "worker_review",
-    "worker_team_review",
     "tool_approval",
 }
 

@@ -567,6 +567,59 @@ class RuntimeTaskManager:
         return task_id
 
 
+@dataclass(frozen=True)
+class RuntimeCaseProjection:
+    conn: DatabaseConnection
+    config: Config
+
+    def projection(self, task_id: str) -> dict[str, Any]:
+        from asec.decision_graph import get_case_projection
+        return get_case_projection(self.conn, self.config, task_id=task_id)
+
+    def validate_choice(self, *, task_id: str, choice_id: str, reason: str = "") -> dict[str, Any]:
+        from asec.decision_graph import validate_case_choice
+        result = validate_case_choice(self.conn, self.config, task_id=task_id, choice_id=choice_id, reason=reason)
+        return {
+            "accepted": result.accepted,
+            "choice": result.choice.value if result.choice is not None else None,
+            "allowed_choices": [choice.value for choice in result.allowed_choices],
+            "reason": result.reason,
+        }
+
+    def stop(self, *, task_id: str, reason: str, actor: str = "operator") -> dict[str, Any]:
+        from asec.decision_graph import get_case_projection, record_case_stop
+        artifact_id = record_case_stop(self.conn, self.config, task_id=task_id, reason=reason, actor=actor)
+        return {
+            "stop_artifact_id": artifact_id,
+            "case": get_case_projection(self.conn, self.config, task_id=task_id),
+        }
+
+    async def execute_choice(
+        self,
+        *,
+        task_id: str,
+        choice_id: str,
+        client: ModelClient | None = None,
+        max_tool_rounds: int = 3,
+    ) -> dict[str, Any]:
+        from asec.decision_graph import execute_case_choice
+        result = await execute_case_choice(
+            self.conn,
+            self.config,
+            task_id=task_id,
+            choice_id=choice_id,
+            client=client,
+            max_tool_rounds=max_tool_rounds,
+        )
+        return {
+            "choice": result.choice.value,
+            "worker_run_id": result.worker_run_id,
+            "verification_artifact_id": result.verification_artifact_id,
+            "request_artifact_id": result.request_artifact_id,
+            "case": result.projection,
+        }
+
+
 def runtime_ports_from_context(
     app: AppContext,
     conn: DatabaseConnection,
@@ -593,6 +646,7 @@ def runtime_ports_from_context(
         approvals=RuntimeApprovalManager(conn, app.config),
         tasks=RuntimeTaskManager(conn, app.config),
         bundles=RuntimeBundleCodec(conn),
+        cases=RuntimeCaseProjection(conn, app.config),
     )
 
 

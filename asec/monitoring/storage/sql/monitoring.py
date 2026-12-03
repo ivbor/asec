@@ -35,10 +35,10 @@ SELECT_TASK_BY_ID = "SELECT id FROM tasks WHERE id = ?"
 INSERT_TRACE_EVENT = """
 INSERT INTO trace_events
     (id, event_type, graph_run_id, subgraph_run_id, node_run_id, edge_run_id,
-     parent_event_id, project_id, task_id, worker_run_id, worker_team_id,
-     worker_team_task_id, model_invocation_id, tool_execution_id, lock_id,
+     parent_event_id, project_id, task_id, worker_run_id, model_invocation_id,
+     tool_execution_id, lock_id,
      actor, source, target_type, target_id, status, summary, metadata, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 SELECT_TRACE_EVENT_BY_ID = "SELECT * FROM trace_events WHERE id = ?"

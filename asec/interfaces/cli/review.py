@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 
 from ...storage.db import transaction
-from ...model_clients.codex_cli import CodexCliClient
 from ...review.failure_triage import (
     create_failure_report,
     create_failure_reports_for_merge_readiness,
@@ -19,11 +17,6 @@ from ...review.merge_readiness import (
 )
 from asec.review.models import FailureReportCreate, PostMergeValidationCreate
 from ...review.post_merge import create_post_merge_validation, get_post_merge_validation, list_post_merge_validations
-from ...review.product_validation import (
-    ProductAcceptanceSuiteOptions,
-    collect_product_scenario_run,
-    run_product_acceptance_suite_async,
-)
 from ...review.reconciliation import create_reconciliation_proposal_from_failure_report
 from .arguments import add_metadata_argument
 from .context import conn_from_args
@@ -120,42 +113,6 @@ def register_review_commands(sub: argparse._SubParsersAction[argparse.ArgumentPa
     post_merge_validation_list.add_argument("--status")
     post_merge_validation_list.set_defaults(func=cmd_post_merge_validation_list)
 
-    product_validation = sub.add_parser("product-validation")
-    product_validation_sub = product_validation.add_subparsers()
-    product_validation_collect = product_validation_sub.add_parser("collect")
-    product_validation_collect.add_argument("--project-id")
-    product_validation_collect.set_defaults(func=cmd_product_validation_collect)
-    product_validation_run = product_validation_sub.add_parser("run")
-    product_validation_run.add_argument("--repo-path", required=True)
-    product_validation_run.add_argument("--project-id")
-    product_validation_run.add_argument("--owned-path", action="append")
-    product_validation_run.add_argument("--actor", default="product_validator")
-    product_validation_run.add_argument("--model-sandbox", default="danger-full-access")
-    product_validation_run.add_argument("--model", help="Codex model ID to use for live Codex CLI invocations")
-    product_validation_run.add_argument("--model-timeout-seconds", type=float, default=300)
-    product_validation_run.add_argument("--max-edits", type=int, default=3)
-    product_validation_run.add_argument("--allow-direct-edits", action="store_true")
-    product_validation_run.add_argument(
-        "--pm-answers-file",
-        help="JSON object mapping PM interview questions to explicit client answers.",
-    )
-    product_validation_run.add_argument(
-        "--approve-requirements",
-        action="store_true",
-        help="Approve requirements after all supplied PM questions are answered.",
-    )
-    product_validation_run.add_argument(
-        "--execute-planning-models",
-        action="store_true",
-        help="Call architecture, engineering-lead, and sprint-planning models during the preflight tick.",
-    )
-    product_validation_run.add_argument(
-        "--isolate-worktrees",
-        action="store_true",
-        help="Run workers in isolated worktrees instead of editing the supplied repository.",
-    )
-    product_validation_run.set_defaults(func=cmd_product_validation_run)
-
 
 def cmd_merge_readiness_create(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
@@ -194,8 +151,6 @@ def cmd_merge_readiness_list(args: argparse.Namespace) -> None:
                 sort_keys=True,
             )
         )
-
-
 def cmd_failure_report_create(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
@@ -259,8 +214,6 @@ def cmd_failure_report_list(args: argparse.Namespace) -> None:
                 sort_keys=True,
             )
         )
-
-
 def cmd_reconciliation_propose(args: argparse.Namespace) -> None:
     config, conn = conn_from_args(args)
     with conn, transaction(conn):
@@ -318,59 +271,3 @@ def cmd_post_merge_validation_list(args: argparse.Namespace) -> None:
                 sort_keys=True,
             )
         )
-
-
-def cmd_product_validation_collect(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    with conn:
-        scenario_run = collect_product_scenario_run(conn, config, project_id=args.project_id)
-    print(json.dumps(scenario_run.to_dict(), indent=2, sort_keys=True))
-
-
-async def cmd_product_validation_run(args: argparse.Namespace) -> None:
-    config, conn = conn_from_args(args)
-    planning_factory = (
-        lambda: CodexCliClient(
-            model=args.model,
-            sandbox=args.model_sandbox,
-            timeout_seconds=args.model_timeout_seconds,
-        )
-        if args.execute_planning_models
-        else None
-    )
-    pm_answers = None
-    if args.pm_answers_file:
-        payload = json.loads(Path(args.pm_answers_file).read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("--pm-answers-file must contain a JSON object")
-        pm_answers = payload
-    with conn:
-        result = await run_product_acceptance_suite_async(
-            conn,
-            config,
-            options=ProductAcceptanceSuiteOptions(
-                repo_path=args.repo_path,
-                project_id=args.project_id,
-                owned_paths=args.owned_path or ["pkg", "tests"],
-                actor=args.actor,
-                max_tool_rounds=args.max_edits,
-                enforce_tool_loop=not args.allow_direct_edits,
-                isolate_worktrees=args.isolate_worktrees,
-                architecture_client_factory=planning_factory,
-                engineering_lead_client_factory=planning_factory,
-                sprint_planner_client_factory=planning_factory,
-                pm_answers=pm_answers,
-                approve_requirements=args.approve_requirements,
-            ),
-            client_factory=lambda: CodexCliClient(
-                model=args.model,
-                sandbox=args.model_sandbox,
-                timeout_seconds=args.model_timeout_seconds,
-            ),
-            team_lead_client_factory=lambda: CodexCliClient(
-                model=args.model,
-                sandbox=args.model_sandbox,
-                timeout_seconds=args.model_timeout_seconds,
-            ),
-        )
-    print(json.dumps(result.to_dict(), indent=2, sort_keys=True))

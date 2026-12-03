@@ -79,8 +79,6 @@ async def complete_worker_model_with_trace_async(
     project_id: str,
     task_id: str,
     worker_run_id: str,
-    worker_team_id: str | None,
-    worker_team_task_id: str | None,
     actor: str,
     trace_context: TraceContext | None = None,
 ) -> tuple[ModelResponse, str, TraceContext]:
@@ -89,14 +87,11 @@ async def complete_worker_model_with_trace_async(
         (trace_context or TraceContext())
         .with_task(task_id, project_id=project_id)
         .with_worker_run(worker_run_id)
-        .with_worker_team(worker_team_id=worker_team_id, worker_team_task_id=worker_team_task_id)
         .with_model_invocation(invocation_id)
     )
     metadata = {
         "role": request.metadata.get("role"),
         "worker_run_id": worker_run_id,
-        "worker_team_id": worker_team_id,
-        "worker_team_task_id": worker_team_task_id,
         **model_request_debug_metadata(request),
         "tool_round": request.metadata.get("tool_round"),
         "model_timeout_seconds": request.metadata.get("model_timeout_seconds"),
@@ -258,13 +253,6 @@ async def complete_worker_model_async(client: ModelClient, request: ModelRequest
         )
 
 
-def metadata_text(metadata: dict[str, Any] | None, key: str) -> str | None:
-    if metadata is None:
-        return None
-    value = metadata.get(key)
-    return str(value) if value else None
-
-
 def _record_model_trace_event(
     conn: DatabaseConnection,
     event_type: str,
@@ -332,8 +320,6 @@ def _record_execution_snapshot(
                 "estimated_prompt_tokens": metadata.get("estimated_prompt_tokens"),
                 "tool_round": metadata.get("tool_round"),
                 "worker_run_id": metadata.get("worker_run_id"),
-                "worker_team_id": metadata.get("worker_team_id"),
-                "worker_team_task_id": metadata.get("worker_team_task_id"),
                 "exit_code": metadata.get("exit_code"),
             },
         ),

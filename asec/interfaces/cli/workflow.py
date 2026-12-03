@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ...graph.main import run_main_loop_async
 from ...model_clients.codex_cli import CodexCliClient
+from ...model_clients.claude_cli import ClaudeCliClient
 from ...storage.db import transaction
+from ...decision_graph import execute_case_choice, get_case_projection
 from asec.control.models import ProjectCreate, TaskCreate
 from asec.planning.models import RequirementsUpdate
 from ...control.projects import create_project, list_projects
@@ -39,19 +40,16 @@ def register_workflow_commands(sub: argparse._SubParsersAction[argparse.Argument
     execute.add_argument("--required-capability", action="append", default=[])
     execute.add_argument("--test", action="append", default=[])
     execute.add_argument("--actor", default="operator")
-    execute.add_argument("--max-ticks", type=int, default=1)
-    execute.add_argument("--interval", type=float, default=0.01)
-    execute.add_argument("--max-workers", type=int, default=1)
+    execute.add_argument("--max-ticks", type=int, default=8, help="Maximum serial case choices to execute")
     execute.add_argument("--max-tool-rounds", type=int, default=3)
     execute.add_argument("--model-sandbox", default="danger-full-access", choices=["read-only", "workspace-write", "danger-full-access"])
     execute.add_argument("--model", help="Codex model ID to use for every live Codex CLI invocation in this command")
+    execute.add_argument("--provider", choices=["codex", "claude"], default="codex", help="Local model CLI provider")
     execute.add_argument("--model-timeout-seconds", type=float, default=300)
-    execute.add_argument("--no-worktree-isolation", action="store_true")
-    execute.add_argument("--allow-direct-edits", action="store_true")
     execute.add_argument(
         "--prepare-only",
         action="store_true",
-        help="Run graph preparation without dispatching worker models",
+        help="Create the case and run inspect only; do not dispatch a worker model",
     )
     execute.set_defaults(func=cmd_execute)
 
@@ -134,13 +132,8 @@ def register_workflow_commands(sub: argparse._SubParsersAction[argparse.Argument
 async def cmd_execute(args: argparse.Namespace) -> None:
     if args.max_ticks < 1:
         raise SystemExit("--max-ticks must be at least 1")
-    if args.interval <= 0:
-        raise SystemExit("--interval must be greater than 0")
-    if not args.prepare_only and args.model_sandbox != "read-only" and args.no_worktree_isolation:
-        raise SystemExit(
-            "live worker dispatch requires worktree isolation when the Codex model sandbox is not read-only; "
-            "enable worktree isolation or use read-only model sandbox"
-        )
+    if not args.prepare_only and not args.test:
+        raise SystemExit("--test is required for live serial execution")
 
     config, conn = conn_from_args(args)
     repo_path = str(Path(args.repo_path).resolve())
@@ -171,40 +164,52 @@ async def cmd_execute(args: argparse.Namespace) -> None:
                 ),
                 actor=args.actor,
             )
-        results = await run_main_loop_async(
-            conn,
-            config,
-            project_id=project_id,
-            actor=args.actor,
-            interval_seconds=args.interval,
-            max_ticks=args.max_ticks,
-            dispatch_workers=not args.prepare_only,
-            client_factory=_codex_client_factory(args) if not args.prepare_only else None,
-            team_lead_client_factory=_codex_client_factory(args) if not args.prepare_only else None,
-            max_workers=args.max_workers,
-            max_tool_rounds=args.max_tool_rounds,
-            enforce_tool_loop=not args.allow_direct_edits,
-            isolate_worktrees=not args.no_worktree_isolation,
-            execute_metadata={
-                "mode": "cli_execute",
-                "model_timeout_seconds": args.model_timeout_seconds,
-                "model": args.model,
-            },
-        )
-        final_task = get_task(conn, task_id)
+        steps = []
+        projection = get_case_projection(conn, config, task_id=task_id)
+        client = None if args.prepare_only else _model_client(args)
+        for _ in range(args.max_ticks):
+            choices = projection["available_choices"]
+            if choices in (["stop"], ["request_input"]):
+                break
+            choice = str(choices[0])
+            if args.prepare_only and choice != "inspect":
+                break
+            result = await execute_case_choice(
+                conn,
+                config,
+                task_id=task_id,
+                choice_id=choice,
+                client=client if choice in {"implement", "repair"} else None,
+                max_tool_rounds=args.max_tool_rounds,
+            )
+            projection = result.projection
+            steps.append({
+                "choice": result.choice.value,
+                "worker_run_id": result.worker_run_id,
+                "verification_artifact_id": result.verification_artifact_id,
+                "request_artifact_id": result.request_artifact_id,
+            })
+            conn.commit()
 
     print(
         json.dumps(
             {
                 "project_id": project_id,
                 "task_id": task_id,
-                "task_status": final_task["status"],
-                "results": [result.to_dict() for result in results],
+                "execution_mode": "serial_decision_graph",
+                "case": projection,
+                "steps": steps,
             },
             indent=2,
             sort_keys=True,
         )
     )
+
+
+def _model_client(args: argparse.Namespace):
+    if args.provider == "claude":
+        return ClaudeCliClient(model=args.model, timeout_seconds=args.model_timeout_seconds)
+    return CodexCliClient(model=args.model, sandbox=args.model_sandbox, timeout_seconds=args.model_timeout_seconds)
 
 
 def cmd_project_create(args: argparse.Namespace) -> None:
@@ -347,11 +352,3 @@ def _print_row(row: Any) -> None:
 def _default_task_title(task: str) -> str:
     first_line = next((line.strip() for line in task.splitlines() if line.strip()), "Task")
     return first_line[:80]
-
-
-def _codex_client_factory(args: argparse.Namespace):
-    return lambda: CodexCliClient(
-        model=args.model,
-        sandbox=args.model_sandbox,
-        timeout_seconds=args.model_timeout_seconds,
-    )

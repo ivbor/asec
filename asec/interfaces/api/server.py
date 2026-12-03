@@ -6,7 +6,6 @@ import asyncio
 from typing import Any
 
 from asec.runtime.app import AppContext
-from asec.interfaces.gui import render_dashboard
 
 from .routes import ApiRequest, handle_api_request_async
 
@@ -48,14 +47,6 @@ def _handler_for_app(app: AppContext) -> type[BaseHTTPRequestHandler]:
             return
 
         def _handle(self) -> None:
-            if self.command == "GET" and self.path == "/":
-                payload = render_dashboard().encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length else b""
             response = asyncio.run(

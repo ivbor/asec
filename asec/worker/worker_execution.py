@@ -25,7 +25,6 @@ from .prompting import (
     build_worker_execution_prompt,
     read_worker_system_prompt,
     scope_worker_context_bundle,
-    team_task_prompt_scope,
 )
 from .result_reporting import (
     acceptance_coverage,
@@ -43,9 +42,13 @@ from .result_reporting import (
     structured_report_from_response,
     worker_result_from_response,
 )
-from .result_control import enforce_result_control
+from .result_control import ControlledWorkerResult, enforce_result_control
 from ..review.quality_benchmarks import get_project_regression_benchmarks
-from .tool_contracts import MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS, MAX_WORKER_READ_FILE_REQUESTS
+from .tool_contracts import (
+    MAX_READ_ONLY_ANALYSIS_READ_FILE_REQUESTS,
+    MAX_SERIAL_WORKER_READ_FILE_REQUESTS,
+    MAX_WORKER_READ_FILE_REQUESTS,
+)
 from .tool_loop import (
     bound_requests_to_edit_budget,
     count_edit_attempts,
@@ -54,7 +57,7 @@ from .tool_loop import (
     execute_reported_tool_requests,
 )
 from ..tracing import TraceContext
-from .model_calls import complete_worker_model_with_trace_async, metadata_text, worker_model_request
+from .model_calls import complete_worker_model_with_trace_async, worker_model_request
 from .worker_execution_payloads import (
     context_bundle_payload,
     execution_failure_records,
@@ -100,6 +103,7 @@ async def execute_worker_task_async(
     enforce_tool_loop: bool = True,
     max_tool_rounds: int = 3,
     trace_context: TraceContext | None = None,
+    system_prompt_override: str | None = None,
 ) -> WorkerExecutionResult:
     """Async worker execution entry point."""
 
@@ -124,16 +128,22 @@ async def execute_worker_task_async(
     workspace_config = config.with_root(task["repo_path"])
     context_bundle = context_bundle_payload(conn, config, run["context_bundle_id"])
     scoped_context_bundle = scope_worker_context_bundle(context_bundle, task=task, plan=plan)
-    tool_policy_task, _ = team_task_prompt_scope(task, plan)
+    tool_policy_task = task
+    serial_decision_graph_run = _is_serial_decision_graph_run(metadata)
     max_read_file_requests = _max_read_file_requests_for_plan(plan)
-    small_task_mode = _is_direct_small_task_execution(task=task, execution_metadata=metadata)
+    if serial_decision_graph_run:
+        max_read_file_requests = max(max_read_file_requests, MAX_SERIAL_WORKER_READ_FILE_REQUESTS)
+    small_task_mode = serial_decision_graph_run or _is_direct_small_task_execution(
+        task=task,
+        execution_metadata=metadata,
+    )
     inline_file_context = _inline_small_file_context(
         workspace_config.root,
         scoped_context_bundle,
         task=task,
         execution_metadata=metadata,
     )
-    system_prompt = read_worker_system_prompt(config)
+    system_prompt = system_prompt_override if system_prompt_override is not None else read_worker_system_prompt(config)
 
     execution_root = workspace_config.root
     worktree = None
@@ -178,7 +188,7 @@ async def execute_worker_task_async(
                 model_round = 0
                 edit_attempts = 0
                 read_file_requests_used = 0
-                code_intelligence_used = False
+                code_intelligence_used = serial_decision_graph_run
                 max_model_rounds = max_tool_rounds
                 while model_round < max_model_rounds:
                     model_round += 1
@@ -198,6 +208,7 @@ async def execute_worker_task_async(
                         model_timeout_seconds=_model_timeout_seconds(metadata),
                         small_task_mode=small_task_mode,
                         inline_file_context=inline_file_context,
+                        allow_context_reads=serial_decision_graph_run,
                     )
                     before = snapshot_workspace(execution_root)
                     before_root = snapshot_workspace(workspace_config.root) if isolate_worktree else None
@@ -222,8 +233,6 @@ async def execute_worker_task_async(
                         project_id=run["project_id"],
                         task_id=task_id,
                         worker_run_id=worker_run_id,
-                        worker_team_id=metadata_text(metadata, "worker_team_id"),
-                        worker_team_task_id=metadata_text(metadata, "worker_team_task_id"),
                         actor=actor,
                         trace_context=trace_context,
                     )
@@ -304,7 +313,9 @@ async def execute_worker_task_async(
                         requests=executable_requests,
                         actor=actor,
                         code_intelligence_used=code_intelligence_used,
+                        allow_context_reads=serial_decision_graph_run,
                         allow_test_failure_reads=_has_failed_test_trace(tool_traces),
+                        trace_context=trace_context,
                     )
                     if inspect.isawaitable(maybe_tool_batch):
                         maybe_tool_batch = await maybe_tool_batch
@@ -364,6 +375,12 @@ async def execute_worker_task_async(
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         break
+                    if serial_decision_graph_run and changed_files and not pending_tool_failures:
+                        # A serial case does not need a model-authored final
+                        # report after an observed edit. Its next owner is the
+                        # runtime verifier; keeping the legacy completion
+                        # round only adds prompt state and another failure edge.
+                        break
                     synthetic_response = _synthetic_small_task_response(
                         response=response,
                         task=task,
@@ -384,6 +401,7 @@ async def execute_worker_task_async(
                         changed_files=changed_files,
                         actor=actor,
                         code_intelligence_used=code_intelligence_used,
+                        trace_context=trace_context,
                     )
                     if final_validation is not None:
                         final_request_ids, final_failures, final_traces = final_validation
@@ -415,6 +433,49 @@ async def execute_worker_task_async(
                         tool_failures.extend(pending_tool_failures)
                         pending_tool_failures = []
                         tool_failures.append("worker tool loop reached max_tool_rounds before completion")
+
+                # A model turn can be the last allowed turn while still
+                # containing perfectly valid supervised requests.  Requests
+                # are evidence only after the executor has recorded a trace;
+                # make one final bounded dispatch attempt before closing a
+                # serial case so that a valid final edit cannot become a
+                # spurious no-change repair.
+                if serial_decision_graph_run:
+                    outstanding = _undispatched_tool_requests(response.content, tool_traces)
+                    if outstanding:
+                        before_tools = snapshot_workspace(workspace_config.root)
+                        maybe_tool_batch = execute_reported_tool_requests(
+                            conn,
+                            config,
+                            workspace_config=workspace_config,
+                            task=tool_policy_task,
+                            requests=outstanding,
+                            actor=actor,
+                            code_intelligence_used=code_intelligence_used,
+                            allow_context_reads=True,
+                            allow_test_failure_reads=_has_failed_test_trace(tool_traces),
+                            trace_context=trace_context,
+                        )
+                        if inspect.isawaitable(maybe_tool_batch):
+                            maybe_tool_batch = await maybe_tool_batch
+                        batch_ids, batch_failures, batch_traces = maybe_tool_batch
+                        tool_request_ids.extend(batch_ids)
+                        tool_traces.extend(batch_traces)
+                        if batch_failures:
+                            tool_failures.extend(batch_failures)
+                        after_tools = snapshot_workspace(workspace_config.root)
+                        changed_file_set.update(
+                            path for path in after_tools.changed_paths(before_tools) if path_in_scope(path, owned_paths)
+                        )
+                        changed_files = sorted(changed_file_set)
+                        if changed_files and not batch_failures:
+                            # The serial runtime verifies the observed edit next;
+                            # a model-turn cap is no longer a worker failure.
+                            tool_failures = [
+                                failure for failure in tool_failures
+                                if failure != "worker tool loop reached max_tool_rounds before completion"
+                            ]
+                            pending_tool_failures = []
             else:
                 prompt = build_worker_execution_prompt(
                     task=task,
@@ -448,8 +509,6 @@ async def execute_worker_task_async(
                     project_id=run["project_id"],
                     task_id=task_id,
                     worker_run_id=worker_run_id,
-                    worker_team_id=metadata_text(metadata, "worker_team_id"),
-                    worker_team_task_id=metadata_text(metadata, "worker_team_task_id"),
                     actor=actor,
                     trace_context=trace_context,
                 )
@@ -503,6 +562,27 @@ async def execute_worker_task_async(
         response = synthetic_response
         tool_failures = []
         pending_tool_failures = []
+    # A model response is not execution evidence.  If it still contains a
+    # request which has no corresponding durable trace, do not let the serial
+    # graph mistake that dropped work for a genuine no-change outcome.
+    undispatched_requests = _undispatched_tool_requests(response.content, tool_traces)
+    if undispatched_requests:
+        for request in undispatched_requests:
+            summary = f"supervised tool request was not dispatched: {request['tool_name']}"
+            tool_failures.append(summary)
+            tool_traces.append(
+                ToolTrace(
+                    request_id=None,
+                    tool_name=request["tool_name"],
+                    arguments=request["arguments"],
+                    working_directory=request["working_directory"],
+                    status="failed",
+                    exit_code=None,
+                    summary=summary,
+                    error_class="tool_dispatch_error",
+                    blocking=True,
+                )
+            )
     # A continuation/pivot is one logical repair lineage.  Its validation
     # must see both the edits from this attempt and verified prior edits; a
     # local delta alone can otherwise reject a truthful deliverable claim.
@@ -531,26 +611,37 @@ async def execute_worker_task_async(
     observed_tests_passed = bool(observed_passing_tests) and not _has_failed_test_trace(tool_traces)
     reported_status = reported_test_status(reported_result, base_failures)
     effective_test_status = "passed" if observed_tests_passed else reported_status
-    controlled_result = enforce_result_control(
-        changed_files=changed_files,
-        current_changed_files=current_changed_files,
-        deliverables=reported_deliverables(reported_result),
-        reported_acceptance_coverage=reported_acceptance,
-        allowed_acceptance_criteria=[str(item) for item in tool_policy_task.get("acceptance_criteria", [])],
-        reported_validation_obligations=reported_validation_obligations(reported_result),
-        # A deferred-parent implementation slice may run a diagnostic command
-        # before its dependent slices exist.  It must not be required to prove
-        # parent acceptance here; that is the job of the explicit parent
-        # validation slice after the team has completed.
-        validation_obligations=(
-            []
-            if _defers_parent_validation(metadata)
-            else [item for item in tool_policy_task.get("validation_obligations", []) if isinstance(item, dict)]
-        ),
-        tests_run=tests_run,
-        test_status=effective_test_status,
-        strict_acceptance_coverage=_strict_acceptance_coverage_for_plan(plan),
-    )
+    if _is_serial_decision_graph_run(metadata):
+        # The serial runner owns acceptance through its observed diff and
+        # declared runtime verifier.  Parent/team validation obligations are
+        # competing lifecycle machinery, not additional serial evidence.
+        controlled_result = ControlledWorkerResult(
+            deliverables=reported_deliverables(reported_result),
+            acceptance_criteria_coverage=reported_acceptance,
+            validation_obligations=[],
+            failures=[],
+        )
+    else:
+        controlled_result = enforce_result_control(
+            changed_files=changed_files,
+            current_changed_files=current_changed_files,
+            deliverables=reported_deliverables(reported_result),
+            reported_acceptance_coverage=reported_acceptance,
+            allowed_acceptance_criteria=[str(item) for item in tool_policy_task.get("acceptance_criteria", [])],
+            reported_validation_obligations=reported_validation_obligations(reported_result),
+            # A deferred-parent implementation slice may run a diagnostic command
+            # before its dependent slices exist.  It must not be required to prove
+            # parent acceptance here; that is the job of the explicit parent
+            # validation slice after the team has completed.
+            validation_obligations=(
+                []
+                if _defers_parent_validation(metadata)
+                else [item for item in tool_policy_task.get("validation_obligations", []) if isinstance(item, dict)]
+            ),
+            tests_run=tests_run,
+            test_status=effective_test_status,
+            strict_acceptance_coverage=_strict_acceptance_coverage_for_plan(plan),
+        )
     failures = base_failures + controlled_result.failures
     # Successful supervised test execution is stronger evidence than a model
     # report that may describe stale state from an earlier tool round.
@@ -665,7 +756,31 @@ async def execute_worker_task_async(
         failures=all_failures,
         exit_code=response.exit_code,
         model=response.model,
+        tests_run=tests_run,
+        test_status=test_status,
     )
+
+
+def _undispatched_tool_requests(content: str, tool_traces: list[ToolTrace]) -> list[dict[str, Any]]:
+    """Return final model requests which produced no durable execution trace."""
+    traced = {
+        (
+            trace.tool_name,
+            json.dumps(trace.arguments, sort_keys=True, separators=(",", ":")),
+            trace.working_directory,
+        )
+        for trace in tool_traces
+    }
+    return [
+        request
+        for request in reported_tool_requests(content)
+        if (
+            request["tool_name"],
+            json.dumps(request["arguments"], sort_keys=True, separators=(",", ":")),
+            request["working_directory"],
+        )
+        not in traced
+    ]
 
 
 def _ensure_task_context_bundle_available(
@@ -751,17 +866,16 @@ def _prior_changed_files_from_metadata(metadata: dict[str, Any] | None) -> list[
     return [str(path) for path in values if isinstance(path, str) and path.strip()]
 
 
+def _is_serial_decision_graph_run(metadata: dict[str, Any] | None) -> bool:
+    return isinstance(metadata, dict) and isinstance(metadata.get("decision_graph"), dict)
+
+
 def _defers_parent_validation(metadata: dict[str, Any] | None) -> bool:
-    if not isinstance(metadata, dict):
-        return False
-    if metadata.get("validation_scope") == "deferred_parent":
-        return True
-    team_task_metadata = metadata.get("worker_team_task_metadata")
-    return isinstance(team_task_metadata, dict) and team_task_metadata.get("validation_scope") == "deferred_parent"
+    return isinstance(metadata, dict) and metadata.get("validation_scope") == "deferred_parent"
 
 
 def _strict_acceptance_coverage_for_plan(plan: str | dict[str, Any] | list[Any] | None) -> bool:
-    if not isinstance(plan, dict) or plan.get("mode") != "worker_team_internal_task":
+    if not isinstance(plan, dict):
         return False
     budget = plan.get("worker_effort_budget")
     if not isinstance(budget, dict):
@@ -782,6 +896,7 @@ async def _run_final_validation_before_round_cap(
     changed_files: list[str],
     actor: str,
     code_intelligence_used: bool,
+    trace_context: TraceContext | None,
 ) -> tuple[list[str], list[str], list[ToolTrace]] | None:
     if not changed_files:
         return None
@@ -797,6 +912,7 @@ async def _run_final_validation_before_round_cap(
         actor=actor,
         code_intelligence_used=code_intelligence_used,
         allow_test_failure_reads=True,
+        trace_context=trace_context,
     )
     if inspect.isawaitable(maybe_result):
         maybe_result = await maybe_result
@@ -914,7 +1030,7 @@ def _can_synthesize_supervised_completion(
 ) -> bool:
     if _is_direct_small_task_execution(task=task, execution_metadata=execution_metadata):
         return True
-    return isinstance(execution_metadata, dict) and bool(execution_metadata.get("worker_team_task_id"))
+    return False
 
 
 def _synthetic_small_task_response(

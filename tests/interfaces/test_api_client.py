@@ -44,13 +44,6 @@ def test_local_api_client_exposes_common_public_workflow_helpers(conn, config):
     assert any(project["id"] == created["project_id"] for project in asyncio.run(client.projects())["projects"])
 
 
-def test_local_api_client_exposes_run_job_batch_helper(config):
-    client = LocalApiClient(AppContext(config))
-
-    asyncio.run(client.init())
-    assert asyncio.run(client.execute_queued_runs({"max_ticks": 1})) == {"executed": [], "failed": []}
-
-
 def test_local_api_client_builds_query_strings_and_escapes_path_segments(conn, config):
     project_id = create_project(conn, config, ProjectCreate("Client Query", "Desc", "."))
     task_id = create_task(

@@ -305,7 +305,7 @@ def test_deterministic_merge_readiness_blocks_missing_required_tests(conn, confi
     check = get_merge_readiness_check(conn, check_id)
     assert check["status"] == "blocked"
     assert check["policy_outcome"]["kind"] == "request_changes"
-    assert check["policy_outcome"]["owner"] == "worker_team"
+    assert check["policy_outcome"]["owner"] == "worker"
     assert check["checks"]["test_expectations"] == "blocked"
     assert check["blocking_reasons"] == ["missing required test evidence: pytest --version"]
 

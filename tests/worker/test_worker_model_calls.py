@@ -116,8 +116,6 @@ def test_worker_model_call_writes_durable_heartbeat_while_in_flight(conn, config
                 project_id="project-1",
                 task_id="task-1",
                 worker_run_id="run-1",
-                worker_team_id="team-1",
-                worker_team_task_id="team-task-1",
                 actor="worker",
             )
         )
@@ -156,8 +154,6 @@ def test_worker_model_call_records_interruption_before_reraising(conn, config):
                 project_id="project-1",
                 task_id="task-1",
                 worker_run_id="run-1",
-                worker_team_id="team-1",
-                worker_team_task_id="team-task-1",
                 actor="worker",
             )
 
@@ -201,8 +197,6 @@ def test_worker_model_call_records_full_debug_envelope_for_base_exception(conn, 
                 project_id="project-1",
                 task_id="task-1",
                 worker_run_id="run-1",
-                worker_team_id="team-1",
-                worker_team_task_id="team-task-1",
                 actor="worker",
             )
 
@@ -215,8 +209,6 @@ def test_worker_model_call_records_full_debug_envelope_for_base_exception(conn, 
     metadata = interrupted[-1]["metadata"]
     expected = {
         "worker_run_id": "run-1",
-        "worker_team_id": "team-1",
-        "worker_team_task_id": "team-task-1",
         "tool_round": "3",
         "selected_model": "deep-model",
         "request_model": "deep-model",

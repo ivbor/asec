@@ -1,0 +1,42 @@
+{
+  "artifact_version": 1,
+  "generated_at": "2026-10-28",
+  "generation": {
+    "command": "ASEC_DATABASE_BACKEND=sqlite ASEC_LEGACY_BASELINE_OUTPUT=/tmp/legacy-product-fixtures.json .venv/bin/python -m pytest -q tests/product/test_e2e_task_execution.py::test_asec_executes_all_e2e_task_fixtures",
+    "backend": "sqlite",
+    "mode": "deterministic fixture clients",
+    "notes": "Wall-clock measurements are local reference values; compare them with tolerance rather than as fixed limits."
+  },
+  "records": [
+    {
+      "fixture_id": "simple_bug_discount_math",
+      "completion_outcome": "needs_review",
+      "wall_clock_duration_ms": 497,
+      "model_calls": 1,
+      "tool_calls": 2,
+      "retries": 0,
+      "continuation_count": 0,
+      "operator_interventions": 0
+    },
+    {
+      "fixture_id": "substantial_upgrade_todo_cli",
+      "completion_outcome": "needs_review",
+      "wall_clock_duration_ms": 700,
+      "model_calls": 1,
+      "tool_calls": 3,
+      "retries": 0,
+      "continuation_count": 0,
+      "operator_interventions": 0
+    },
+    {
+      "fixture_id": "greenfield_expense_splitter",
+      "completion_outcome": "needs_review",
+      "wall_clock_duration_ms": 572,
+      "model_calls": 1,
+      "tool_calls": 5,
+      "retries": 0,
+      "continuation_count": 0,
+      "operator_interventions": 0
+    }
+  ]
+}

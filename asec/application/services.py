@@ -52,6 +52,7 @@ class AsecPorts:
     approvals: ApprovalManager | None = None
     tasks: TaskManager | None = None
     bundles: BundleCodec | None = None
+    cases: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,45 @@ class AsecApplication:
         if self.ports.tasks is None:
             raise RuntimeError("no task manager configured for this ASEC application boundary")
         return self.ports.tasks.create_implementation_task(spec, actor=actor)
+
+    def get_case_projection(self, task_id: str) -> JsonObject:
+        if self.ports.cases is None:
+            raise RuntimeError("no serial-case projection capability configured for this application boundary")
+        return self.ports.cases.projection(task_id)
+
+    def validate_case_choice(self, *, task_id: str, choice_id: str, reason: str = "") -> JsonObject:
+        if self.ports.cases is None:
+            raise RuntimeError("no serial-case projection capability configured for this application boundary")
+        return self.ports.cases.validate_choice(task_id=task_id, choice_id=choice_id, reason=reason)
+
+    def stop_case(self, *, task_id: str, reason: str, actor: str = "operator") -> JsonObject:
+        if self.ports.cases is None:
+            raise RuntimeError("no serial-case projection capability configured for this application boundary")
+        return self.ports.cases.stop(task_id=task_id, reason=reason, actor=actor)
+
+    async def execute_case_choice(
+        self,
+        *,
+        task_id: str,
+        choice_id: str,
+        client: Any = None,
+        max_tool_rounds: int = 3,
+    ) -> JsonObject:
+        if self.ports.cases is None:
+            raise RuntimeError("no serial-case projection capability configured for this application boundary")
+        with self.ports.state.transaction() as transaction:
+            try:
+                result = await self.ports.cases.execute_choice(
+                    task_id=task_id,
+                    choice_id=choice_id,
+                    client=client,
+                    max_tool_rounds=max_tool_rounds,
+                )
+            except Exception:
+                transaction.rollback()
+                raise
+            transaction.commit()
+            return result
 
     def export_bundle(self, *, project_id: str, collections: tuple[str, ...] | list[str] = ()) -> bytes:
         if self.ports.bundles is None:

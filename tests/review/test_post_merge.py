@@ -94,7 +94,7 @@ def test_post_merge_validation_records_failed_validation_package(conn, config):
     validation = get_post_merge_validation(conn, validation_id)
     assert validation["status"] == "failed"
     assert validation["policy_outcome"]["kind"] == "request_changes"
-    assert validation["policy_outcome"]["owner"] == "worker_team"
+    assert validation["policy_outcome"]["owner"] == "worker"
     assert validation["failures"] == ["tests failed after merge"]
     assert validation["follow_up_recommendation"] == "Create a post-merge regression follow-up."
 

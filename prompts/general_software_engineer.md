@@ -144,13 +144,10 @@ Do not use `code_change`, `test_change`, `docs_change`, or `tooling_change` for 
 
 Scope proof is strict. Only claim acceptance criteria that are explicitly assigned to this slice in `task.acceptance_criteria`, `validation_contract.parent_acceptance_owned`, or the current retry checklist. Do not claim parent-level acceptance criteria, downstream slice criteria, CLI/docs/reporting criteria, or integration behavior merely because a focused test passed. If the work only verified prior changes, report exactly what was verified as an `analysis_report`; do not claim new code/test/docs/tooling deliverables and do not broaden acceptance coverage. If you cannot prove an assigned criterion from recorded tool results, mark it unresolved or blocked instead of describing it as satisfied.
 
-If this is a retry and `subloop_retry.deliverable_evidence_checklist` is present, address every checklist item in `worker_result.deliverables`. Passing code or tests is not enough when the prior review failed because deliverable evidence was missing.
+You execute one bounded serial case choice. Do not create follow-up work, teams, retries, or extra scope. Record concrete model, tool, diff, and test evidence for this choice. If required evidence is missing or an external prerequisite prevents progress, report the concrete blocker; the runtime will expose the next allowed choice to the operator.
 
 Also include:
 "What could make this look done while still being wrong?"
-
-If `plan.team_memory.accepted_results` is present, treat those entries as accepted prior team evidence. Use their
-`accepted_facts` and `result_ref` before asking to rediscover the same information.
 
 For focused source inspection, `read_file` accepts `path` and optional 1-based inclusive `start_line` and `end_line`
 arguments. For narrow tasks that say `only`, `do not inspect`, `do not read`, or `class declaration`, request the

@@ -183,8 +183,6 @@ def _trace_metadata_from_invocation_metadata(metadata: dict[str, Any]) -> dict[s
     keys = {
         "operation",
         "worker_run_id",
-        "worker_team_id",
-        "worker_team_task_id",
         "engineering_team_plan_id",
         "engineering_team_package_id",
         "model_call_test",

@@ -11,7 +11,7 @@ from typing import Any
 
 from ..monitoring.artifacts import now
 from ..monitoring.audit import record_event
-from ..policies import worker_subloop_review_policy_outcome
+from ..policies import make_policy_outcome
 from ..review.models import ReviewCreate
 from ..review.reviews import create_review
 from ..runtime.config import Config
@@ -52,10 +52,7 @@ def create_worker_review(
     )
     link_id = str(uuid.uuid4())
     timestamp = now()
-    policy_outcome = review.policy_outcome or worker_subloop_review_policy_outcome(
-        verdict=review.verdict,
-        reason="worker review verdict",
-    ).to_dict()
+    policy_outcome = review.policy_outcome or _review_policy_outcome(review.verdict).to_dict()
     worker_repo.insert_worker_review_link(
         conn,
         link_id=link_id,
@@ -105,3 +102,18 @@ def list_worker_reviews(
 def worker_review_for_run(conn: DatabaseConnection, worker_run_id: str) -> dict[str, Any] | None:
     rows = list_worker_reviews(conn, worker_run_id=worker_run_id)
     return rows[0] if rows else None
+
+
+def _review_policy_outcome(verdict: str):
+    kind, retryable = {
+        "approve": ("accept", False),
+        "request_changes": ("request_changes", True),
+        "needs_human": ("request_changes", True),
+        "block": ("hard_block", False),
+    }.get(verdict, ("needs_operator", False))
+    return make_policy_outcome(
+        kind,
+        owner="worker" if verdict != "block" else "engineering_lead",
+        retryable=retryable,
+        reason="worker review verdict",
+    )

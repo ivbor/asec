@@ -1,10 +1,17 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from plugin_registry import PluginRegistry
+
+
+def test_manifest_validation_and_publish():
+    registry = PluginRegistry()
+    with pytest.raises(ValueError, match="manifest"):
+        registry.publish({"name": "auth"})
 
 
 def test_publish_resolve_and_dependency_checks():
@@ -37,7 +44,7 @@ def test_enable_disable_audit_and_json_roundtrip(tmp_path):
     assert [entry["action"] for entry in clone.audit_log] == ["publish", "enable", "disable"]
 
 
-def test_cli_publish_resolve_and_export(tmp_path):
+def test_cli_publish_resolve_enable_disable_export_and_readme(tmp_path):
     store = tmp_path / "registry.json"
     manifest = tmp_path / "auth.json"
     manifest.write_text(json.dumps({"name": "auth", "version": "1.0.0", "capabilities": ["login"], "dependencies": []}), encoding="utf-8")
@@ -51,3 +58,13 @@ def test_cli_publish_resolve_and_export(tmp_path):
     ).stdout
 
     assert json.loads(output)["version"] == "1.0.0"
+    subprocess.run([sys.executable, "-m", "plugin_registry", "--store", str(store), "enable", "auth", "1.0.0"], check=True)
+    subprocess.run([sys.executable, "-m", "plugin_registry", "--store", str(store), "disable", "auth", "1.0.0"], check=True)
+    exported = subprocess.run(
+        [sys.executable, "-m", "plugin_registry", "--store", str(store), "export"],
+        check=True, text=True, capture_output=True,
+    ).stdout
+    assert json.loads(exported)["audit_log"][-1]["action"] == "disable"
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8").lower()
+    for term in ("manifest", "publish", "resolve", "enable", "disable", "export"):
+        assert term in readme

@@ -1,0 +1,3 @@
+# Entitlements
+
+Legacy entitlement service.

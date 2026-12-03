@@ -5,10 +5,9 @@ from pathlib import Path
 
 from asec.model_clients.base import ModelRequest, ModelResponse
 from asec.review.quality_benchmarks import regression_coverage_command_text
-from asec.worker.team_specs import (
-    DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK,
-    DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK,
-)
+
+DEFAULT_MAX_ESTIMATED_READS_PER_WORKER_TASK = 12
+DEFAULT_MAX_ESTIMATED_WRITES_PER_WORKER_TASK = 8
 
 
 def _validation_tests(payload: dict) -> list[str]:

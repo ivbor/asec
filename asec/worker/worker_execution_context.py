@@ -140,8 +140,7 @@ def is_direct_small_task_execution(*, task: dict[str, Any], execution_metadata: 
         return False
     if execution_metadata.get("decomposition_source") in direct_sources:
         return True
-    team_task_metadata = execution_metadata.get("worker_team_task_metadata")
-    return isinstance(team_task_metadata, dict) and team_task_metadata.get("decomposition_source") in direct_sources
+    return False
 
 
 def inline_small_file_context(
@@ -169,14 +168,6 @@ def inline_small_file_context(
             for path in value:
                 if isinstance(path, str) and path_in_scope(path, owned_paths) and path not in candidates:
                     candidates.append(path)
-        team_task_metadata = source.get("worker_team_task_metadata")
-        if isinstance(team_task_metadata, dict):
-            for value in (team_task_metadata.get("prior_changed_files"), team_task_metadata.get("changed_files")):
-                if not isinstance(value, list):
-                    continue
-                for path in value:
-                    if isinstance(path, str) and path_in_scope(path, owned_paths) and path not in candidates:
-                        candidates.append(path)
     for item in selected_paths:
         path = item if isinstance(item, str) else item.get("path") if isinstance(item, dict) else None
         if isinstance(path, str) and path_in_scope(path, owned_paths) and path not in candidates:

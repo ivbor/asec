@@ -14,6 +14,8 @@ class WorkerExecutionResult:
     failures: list[str]
     exit_code: int
     model: str | None
+    tests_run: list[str] = field(default_factory=list)
+    test_status: str = "not_run"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -25,6 +27,8 @@ class WorkerExecutionResult:
             "failures": self.failures,
             "exit_code": self.exit_code,
             "model": self.model,
+            "tests_run": self.tests_run,
+            "test_status": self.test_status,
         }
 
 

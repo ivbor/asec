@@ -228,8 +228,6 @@ def _model_invocation_phase(invocation: Any) -> str:
     except (TypeError, json.JSONDecodeError, KeyError, IndexError):
         metadata = {}
     operation = str(metadata.get("operation") or "")
-    if operation in {"decompose_worker_team_task", "decompose_worker_team_package", "replan_worker_team"}:
-        return "decomposition"
     if operation:
         return operation
     if metadata.get("worker_run_id"):

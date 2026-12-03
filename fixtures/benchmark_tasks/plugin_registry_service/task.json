@@ -14,9 +14,19 @@
     "README documents manifest format and commands"
   ],
   "test_expectations": ["python -m pytest specs"],
+  "acceptance_evidence": [
+    ["specs/spec_plugin_registry.py::test_manifest_validation_and_publish"],
+    ["specs/spec_plugin_registry.py::test_publish_resolve_and_dependency_checks"],
+    ["specs/spec_plugin_registry.py::test_publish_resolve_and_dependency_checks", "specs/spec_plugin_registry.py::test_dependency_failure_is_explicit"],
+    ["specs/spec_plugin_registry.py::test_enable_disable_audit_and_json_roundtrip"],
+    ["specs/spec_plugin_registry.py::test_enable_disable_audit_and_json_roundtrip"],
+    ["specs/spec_plugin_registry.py::test_cli_publish_resolve_enable_disable_export_and_readme"],
+    ["specs/spec_plugin_registry.py::test_cli_publish_resolve_enable_disable_export_and_readme"]
+  ],
   "benchmark": {
     "expected_token_band": {"min": 350000, "target": 500000, "max": 650000},
     "size_label": "large_500k",
-    "purpose": "large coherent greenfield service below stress scale"
+    "purpose": "large coherent greenfield service below stress scale",
+    "require_acceptance_evidence": true
   }
 }

@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -126,6 +127,15 @@ def test_quote_order_fulfillment_and_report():
     }
 
 
+def test_orders_are_idempotent_and_reject_insufficient_stock():
+    ops = MarketplaceOps.from_payload(sample_payload())
+    items = [{"product_id": "p1", "quantity": 2}]
+    first = ops.create_order("o1", items, order_date="2026-03-05")
+    assert ops.create_order("o1", items, order_date="2026-03-05") == first
+    with pytest.raises(ValidationError, match="insufficient"):
+        ops.create_order("o2", [{"product_id": "p1", "quantity": 20}], order_date="2026-03-05")
+
+
 def test_returns_and_payouts_handle_holds_and_releases():
     ops = MarketplaceOps.from_payload(sample_payload())
     ops.create_order("o1", [{"product_id": "p1", "quantity": 1}, {"product_id": "p2", "quantity": 1}], order_date="2026-03-05")
@@ -191,3 +201,29 @@ def test_cli_end_to_end(tmp_path):
     assert json.loads(quote)["total"] == 298.5
     assert json.loads(order)["reservations"][0]["warehouse_id"] == "w2"
     assert json.loads(report)["orders"] == 1
+
+    returned = subprocess.run(
+        [sys.executable, "-m", "marketplace_ops", "--state", str(state), "return", "r-cli", "o-cli", "2026-03-07", "p1:1"],
+        check=True, text=True, capture_output=True,
+    ).stdout
+    payout = subprocess.run(
+        [sys.executable, "-m", "marketplace_ops", "--state", str(state), "payout", "s1", "2026-03-21"],
+        check=True, text=True, capture_output=True,
+    ).stdout
+    assert json.loads(returned)["return_id"] == "r-cli"
+    assert json.loads(payout)["seller_id"] == "s1"
+
+
+def test_state_is_deterministic_and_readme_is_operational(tmp_path):
+    ops = MarketplaceOps.from_payload(sample_payload())
+    ops.create_order("o1", [{"product_id": "p1", "quantity": 1}], order_date="2026-03-05")
+    state = tmp_path / "state.json"
+    ops.save(state)
+    first_serialization = state.read_text(encoding="utf-8")
+    ops.save(state)
+    assert state.read_text(encoding="utf-8") == first_serialization
+    loaded = MarketplaceOps.load(state)
+    assert loaded.daily_report("2026-03-05") == ops.daily_report("2026-03-05")
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8").lower()
+    for term in ("architecture", "data model", "assumption", "ingest", "quote", "order", "fulfill", "return", "payout", "report"):
+        assert term in readme

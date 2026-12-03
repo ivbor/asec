@@ -8,7 +8,7 @@ Those policies remain owned by review and control-plane services.
 from __future__ import annotations
 
 import json
-from statistics import mean
+from statistics import mean, median
 from typing import Any
 
 from asec.monitoring.change_costs import list_accepted_change_costs
@@ -98,6 +98,34 @@ def summarize_task_benchmark(records: list[dict[str, Any]]) -> dict[str, Any]:
             "status": "observed",
         },
     }
+
+
+def summarize_task_calibration(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report repeated live trials without inferring a token band from one run."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        fixture_id = str(record.get("fixture_id") or "unknown")
+        grouped.setdefault(fixture_id, []).append(record)
+
+    fixtures = {}
+    for fixture_id, trials in sorted(grouped.items()):
+        tokens = sorted(int(trial.get("tokens", 0) or 0) for trial in trials)
+        durations = sorted(int(trial.get("duration_ms", 0) or 0) for trial in trials)
+        passed = sum(1 for trial in trials if trial.get("passed") is True)
+        fixtures[fixture_id] = {
+            "trials": len(trials),
+            "passed": passed,
+            "status": "ready_for_comparison" if len(trials) >= 3 and passed == len(trials) else "insufficient_trials",
+            "tokens": _calibration_range(tokens),
+            "duration_ms": _calibration_range(durations),
+        }
+    return {"fixtures": fixtures, "measurement": {"source": "repeated_live_task_records", "status": "observed"}}
+
+
+def _calibration_range(values: list[int]) -> dict[str, int | None]:
+    if not values:
+        return {"min": None, "median": None, "max": None}
+    return {"min": values[0], "median": int(median(values)), "max": values[-1]}
 
 
 def evaluate_phase_token_budgets(

@@ -180,6 +180,7 @@ def test_api_route_table_matches_endpoint_metadata():
     endpoint_patterns = {(endpoint.method, endpoint.path) for endpoint in metadata.ENDPOINTS}
 
     assert route_patterns == endpoint_patterns
+    assert not {path for _, path in route_patterns if "/objectives/" in path}
 
 
 def test_api_local_control_routes_are_declared_in_endpoint_metadata():

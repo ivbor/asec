@@ -8,30 +8,31 @@ from asec.runtime.config import Config, select_database
 from asec.storage import db as db_module
 
 
-def test_database_selection_requires_postgres_by_default_when_unavailable(monkeypatch, tmp_path: Path) -> None:
+def test_database_selection_falls_back_to_sqlite_by_default_when_postgres_is_unavailable(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("ASEC_DATABASE_BACKEND", raising=False)
     monkeypatch.setattr(config_module, "probe_postgres", lambda: False)
 
-    try:
-        select_database(tmp_path / "state.db")
-    except RuntimeError as exc:
-        assert "postgres is unavailable" in str(exc)
-    else:
-        raise AssertionError("default postgres selection should fail when postgres is unavailable")
+    selection = select_database(tmp_path / "state.db")
+
+    assert selection.preferred_backend == "postgresql"
+    assert selection.active_backend == "sqlite"
+    assert selection.fallback_reason == "postgresql_unavailable"
 
 
-def test_database_selection_requires_postgres_driver_by_default(monkeypatch, tmp_path: Path) -> None:
+def test_database_selection_falls_back_to_sqlite_by_default_when_postgres_driver_is_missing(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("ASEC_DATABASE_BACKEND", raising=False)
     monkeypatch.setattr(config_module, "probe_postgres", lambda: True)
     monkeypatch.setattr(config_module, "postgres_driver_available", lambda: False)
 
-    try:
-        select_database(tmp_path / "state.db")
-    except RuntimeError as exc:
-        assert "optional postgres driver is missing" in str(exc)
-    else:
-        raise AssertionError("default postgres selection should fail when driver is missing")
+    selection = select_database(tmp_path / "state.db")
+
+    assert selection.preferred_backend == "postgresql"
+    assert selection.active_backend == "sqlite"
+    assert selection.fallback_reason == "postgresql_driver_missing"
 
 
 def test_database_selection_uses_postgres_when_probe_and_driver_are_available(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("ASEC_DATABASE_BACKEND", raising=False)
     monkeypatch.setattr(config_module, "probe_postgres", lambda: True)
     monkeypatch.setattr(config_module, "postgres_driver_available", lambda: True)
 

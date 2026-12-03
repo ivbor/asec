@@ -11,45 +11,32 @@ from pathlib import Path
 
 import pytest
 
-from asec.benchmarking import get_project_benchmark_snapshot, summarize_task_benchmark
+from asec.benchmarking import (
+    build_brief_audit_prompt,
+    get_project_benchmark_snapshot,
+    normalize_brief_audit,
+    summarize_brief_audits,
+    summarize_task_benchmark,
+    summarize_task_calibration,
+)
 from asec.control.models import ProjectCreate, TaskCreate
 from asec.control.projects import create_project
-from asec.control.tasks import create_task, get_task
-from asec.control_plane.reviews import apply_worker_run_decision, apply_worker_team_review_decision
-from asec.control_plane.unblock import replan_parent
-from asec.graph.main import run_main_tick_async
+from asec.control.tasks import create_task
+from asec.decision_graph import execute_case_choice, get_case_projection
 from asec.model_clients.codex_cli import CodexCliClient
-from asec.policies import policy_kind
-from asec.worker.models import WorkerReviewCreate
-from asec.worker.worker_dispatcher import get_sprint_worker_run
-from asec.worker.worker_teams import get_worker_team_task, list_worker_team_tasks, list_worker_teams
-from asec.worker.worker_reviews import worker_review_for_run
-from asec.worker.workers import create_worker_review, get_worker_run, list_worker_runs
-
-from tests.product.test_e2e_task_execution import _copy_worker_prompt
-
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "benchmark_tasks"
-
-
-def run_main_tick(*args, **kwargs):
-    return asyncio.run(run_main_tick_async(*args, **kwargs))
-
-
-def run_main_tick_with_timeout(*args, timeout_seconds: float | None, **kwargs):
-    async def _run():
-        coroutine = run_main_tick_async(*args, **kwargs)
-        if timeout_seconds is None:
-            return await coroutine
-        return await asyncio.wait_for(coroutine, timeout=timeout_seconds)
-
-    return asyncio.run(_run())
 
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ASEC_RUN_LIVE_MODEL_TESTS") != "1",
     reason="set ASEC_RUN_LIVE_MODEL_TESTS=1 to run real Codex CLI benchmark tasks",
 )
+
+
+def _copy_worker_prompt(config) -> None:
+    source = Path(__file__).resolve().parents[2] / "prompts" / "general_software_engineer.md"
+    (config.prompts_dir / "general_software_engineer.md").write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
@@ -62,22 +49,33 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
     max_seconds = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_SECONDS", "7200"))
     max_tokens = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_TOKENS", "2000000"))
     max_tick_tokens = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_TICK_TOKENS", "300000"))
-    max_stalled_ticks = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_STALLED_TICKS", "25"))
-    max_workers = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_WORKERS", "2"))
     max_tool_rounds = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_TOOL_ROUNDS", "12"))
-    max_operator_unblocks = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_OPERATOR_UNBLOCKS", "1"))
+    max_repairs = int(os.environ.get("ASEC_LIVE_BENCHMARK_MAX_REPAIRS", "1"))
+    run_brief_audit = os.environ.get("ASEC_LIVE_BENCHMARK_BRIEF_AUDIT", "1") == "1"
+    audit_model = os.environ.get("ASEC_LIVE_BENCHMARK_AUDIT_MODEL", "gpt-6.1-sol")
+    use_brief_work_map = os.environ.get("ASEC_LIVE_BENCHMARK_BRIEF_WORK_MAP", "0") == "1"
+    work_map_model = os.environ.get("ASEC_LIVE_BENCHMARK_WORK_MAP_MODEL", "gpt-6.1-sol")
     fixture_names = _live_benchmark_fixture_names()
+    trials = _live_benchmark_trials()
     benchmark_records = []
 
-    for fixture_name in fixture_names:
+    for fixture_name, trial in ((name, run) for name in fixture_names for run in range(1, trials + 1)):
         started = time.perf_counter()
         fixture = _load_fixture(fixture_name)
-        print(f"\n[live-benchmark] start {fixture_name}", flush=True)
-        target_repo = _copy_live_target_repo(config.root, fixture_name)
+        _assert_acceptance_evidence(fixture, fixture_name=fixture_name)
+        print(f"\n[live-benchmark] start {fixture_name} trial={trial}/{trials}", flush=True)
+        target_repo = _copy_live_target_repo(config.root, fixture_name, trial=trial)
+        work_map = ""
+        if use_brief_work_map:
+            work_map = _run_brief_work_map(
+                fixture=fixture, target_repo=target_repo, model=work_map_model, timeout_seconds=timeout_seconds,
+            )
+            print(f"[live-benchmark] work-map fixture={fixture_name} chars={len(work_map)}", flush=True)
+        task_goal = fixture["task"] + (f"\n\nPre-edit delivery map (advisory):\n{work_map}" if work_map else "")
         project_id = create_project(
             conn,
             config,
-            ProjectCreate(f"Live benchmark: {fixture['title']}", fixture["task"], str(target_repo)),
+            ProjectCreate(f"Live benchmark: {fixture['title']} [{trial}/{trials}]", task_goal, str(target_repo)),
         )
         task_id = create_task(
             conn,
@@ -85,228 +83,118 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
             TaskCreate(
                 project_id=project_id,
                 title=fixture["title"],
-                goal=fixture["task"],
+                goal=task_goal,
                 owner_role="software_engineer",
                 owned_paths=fixture["owned_paths"],
                 acceptance_criteria=fixture["acceptance_criteria"],
                 test_expectations=fixture["test_expectations"],
             ),
         )
-
-        task_results = []
-        sprint_worker_run_ids = []
-        worker_team_id = None
-        previous_progress: dict[str, object] | None = None
+        worker_run_ids: list[str] = []
+        projection = get_case_projection(conn, config, task_id=task_id)
         stop_reason: str | None = None
-        parent_validation_passed = False
-        stalled_ticks = 0
-        operator_unblocks = 0
+        previous_progress: dict[str, object] | None = None
         print(
             f"[live-benchmark] config max_seconds={max_seconds} max_tokens={max_tokens} "
-            f"max_tick_tokens={max_tick_tokens} max_stalled_ticks={max_stalled_ticks} "
-            f"workers={max_workers} tool_rounds={max_tool_rounds} model={model} "
-            f"heartbeat_seconds={heartbeat_seconds} operator_unblocks={max_operator_unblocks}",
+            f"max_tick_tokens={max_tick_tokens} tool_rounds={max_tool_rounds} model={model} "
+            f"heartbeat_seconds={heartbeat_seconds} execution=serial_decision_graph",
             flush=True,
         )
-        tick_number = 0
-        while True:
-            tick_number += 1
+        for step_number in range(1, 4 + 2 * max_repairs):
             elapsed_before_tick = time.perf_counter() - started
-            remaining_seconds = _live_benchmark_remaining_seconds(
-                elapsed_seconds=elapsed_before_tick,
-                max_seconds=max_seconds,
+            if max_seconds > 0 and elapsed_before_tick >= max_seconds:
+                stop_reason = "elapsed_budget_exhausted"
+                break
+            choices = projection["available_choices"]
+            if choices == ["stop"]:
+                break
+            choice_id = str(choices[0])
+            if choice_id == "verify":
+                _materialize_verifier_specs(fixture_name, target_repo)
+            client = (
+                CodexCliClient(model=model, timeout_seconds=timeout_seconds)
+                if choice_id in {"implement", "repair"} else None
             )
-            if remaining_seconds is not None and remaining_seconds <= 0:
-                stop_reason = "elapsed_budget_exhausted"
-                print(
-                    "[live-benchmark] stop "
-                    f"tick={tick_number} reason={stop_reason} "
-                    f"elapsed_seconds={elapsed_before_tick:.1f}",
-                    flush=True,
-                )
-                break
-            try:
-                result = run_main_tick_with_timeout(
-                    conn,
-                    config,
-                    project_id=project_id,
-                    dispatch_workers=True,
-                    max_workers=max_workers,
-                    client_factory=lambda: CodexCliClient(
-                        model=model,
-                        timeout_seconds=timeout_seconds,
-                    ),
-                    team_lead_client_factory=lambda: CodexCliClient(
-                        model=model,
-                        timeout_seconds=timeout_seconds,
-                    ),
-                    isolate_worktrees=False,
-                    automatic_team_recovery=False,
-                    max_tool_rounds=max_tool_rounds,
-                    execute_metadata={
-                        "mode": "live_benchmark_task",
-                        "fixture": fixture_name,
-                        "model": model,
-                        "model_timeout_seconds": timeout_seconds,
-                        "model_heartbeat_seconds": heartbeat_seconds,
-                        **_live_model_tier_metadata(default_model=model),
-                    },
-                    timeout_seconds=remaining_seconds,
-                )
-            except TimeoutError:
-                elapsed_seconds = time.perf_counter() - started
-                stop_reason = "elapsed_budget_exhausted"
-                print(
-                    "[live-benchmark] stop "
-                    f"tick={tick_number} reason={stop_reason} "
-                    f"elapsed_seconds={elapsed_seconds:.1f}",
-                    flush=True,
-                )
-                break
+            result = asyncio.run(execute_case_choice(
+                conn, config, task_id=task_id, choice_id=choice_id,
+                client=client, max_tool_rounds=max_tool_rounds,
+            ))
+            if result.worker_run_id is not None:
+                worker_run_ids.append(result.worker_run_id)
+            projection = result.projection
             conn.commit()
-
-            if result.dispatch_result is not None:
-                assert result.dispatch_result.selected_task_ids in ([task_id], [])
-                sprint_worker_run_ids.append(result.dispatch_result.sprint_worker_run_id)
-                task_results.extend(result.dispatch_result.task_results)
-                for item in result.dispatch_result.task_results:
-                    worker_team_id = worker_team_id or item.worker_team_id
-            parent_validation_passed = parent_validation_passed or any(
-                action.action_type == "parent_validation.reconcile"
-                and action.status == "done"
-                and action.metadata.get("passed") is True
-                for action in result.actions
-            )
-            progress = _live_progress_snapshot(conn, project_id=project_id, task_id=task_id, worker_team_id=worker_team_id)
+            progress = _live_progress_snapshot(conn, project_id=project_id, projection=projection)
             tick_tokens = _live_progress_tick_tokens(progress, previous_progress)
             elapsed_seconds = time.perf_counter() - started
             print(
-                "[live-benchmark] tick="
-                f"{tick_number} task_status={progress['task_status']} "
+                "[live-benchmark] step="
+                f"{step_number} choice={choice_id} verification={projection['verification']} "
                 f"tokens={progress['tokens']} tick_tokens={tick_tokens} "
                 f"elapsed_seconds={elapsed_seconds:.1f} model_calls={progress['model_calls']} "
                 f"worker_rounds={progress['worker_rounds']} tools={progress['tools']} "
                 f"team_tasks={progress['team_tasks']}",
                 flush=True,
             )
-            stalled_ticks = _live_benchmark_stalled_ticks(progress, previous_progress, stalled_ticks)
             stop_reason = _live_benchmark_budget_stop_reason(
-                progress,
-                previous_progress,
+                progress, None,
                 elapsed_seconds=elapsed_seconds,
                 max_seconds=max_seconds,
                 max_tokens=max_tokens,
                 max_tick_tokens=max_tick_tokens,
             )
-            stop_reason = stop_reason or _live_benchmark_terminal_stop_reason(progress)
-            stop_reason = stop_reason or _live_benchmark_stall_stop_reason(
-                stalled_ticks=stalled_ticks,
-                max_stalled_ticks=max_stalled_ticks,
-            )
-            previous_progress = progress
             if stop_reason is not None:
-                if (
-                    _operator_unblock_available(
-                        stop_reason,
-                        worker_team_id=worker_team_id,
-                        used=operator_unblocks,
-                        limit=max_operator_unblocks,
-                    )
-                ):
-                    operator_unblocks += 1
-                    operator_result = replan_parent(conn, config, worker_team_id=worker_team_id, actor="benchmark_operator")
-                    conn.commit()
-                    progress_after_operator = _live_progress_snapshot(
-                        conn,
-                        project_id=project_id,
-                        task_id=task_id,
-                        worker_team_id=worker_team_id,
-                    )
-                    print(
-                        "[live-benchmark] operator_unblock="
-                        f"{operator_unblocks} decision={operator_result.get('decision')} "
-                        f"recommended={operator_result.get('recommended_action')} "
-                        f"applied={operator_result.get('applied')} "
-                        f"task_status={progress_after_operator['task_status']} "
-                        f"team_tasks={progress_after_operator['team_tasks']}",
-                        flush=True,
-                    )
-                    if progress_after_operator["task_status"] != "blocked":
-                        stop_reason = None
-                        stalled_ticks = 0
-                        previous_progress = progress_after_operator
-                        continue
-                print(
-                    "[live-benchmark] stop "
-                    f"tick={tick_number} reason={stop_reason} "
-                    f"tokens={progress['tokens']} tick_tokens={tick_tokens} "
-                    f"elapsed_seconds={elapsed_seconds:.1f} stalled_ticks={stalled_ticks}",
-                    flush=True,
-                )
                 break
-            if get_task(conn, task_id)["status"] == "needs_review":
-                completed = _run_specs(target_repo)
-                if completed.returncode == 0:
-                    break
-                if worker_team_id is not None:
-                    asyncio.run(
-                        apply_worker_team_review_decision(
-                            conn,
-                            config,
-                            worker_team_id=worker_team_id,
-                            actor="operator",
-                        )
-                    )
-                    conn.commit()
-                    continue
+            previous_progress = progress
+            if choice_id == "request_input":
+                stop_reason = "request_input_required"
                 break
+            if projection["available_choices"] == ["stop"]:
+                break
+        else:
+            stop_reason = "repair_budget_exhausted"
 
-        assert stop_reason is None, {
-            "stop_reason": stop_reason,
-            "diagnostics": _task_timeout_diagnostics(conn, task_id),
-        }
-        assert task_results, "live benchmark graph ticks did not produce worker task results"
-        assert get_task(conn, task_id)["status"] == "needs_review", _task_timeout_diagnostics(conn, task_id)
-        assert parent_validation_passed or any(_worker_team_task_validation_scope(conn, item) == "parent" for item in task_results)
+        assert stop_reason is None, {"stop_reason": stop_reason, "verification": projection["verification"]}
+        assert projection["available_choices"] == ["stop"]
+        assert worker_run_ids, "serial benchmark did not produce worker runs"
 
-        changed_files = sorted({path for item in task_results for path in item.changed_files})
         repo_changed_files = _repo_changed_files(target_repo)
-        produced_files = sorted(set(changed_files) | set(repo_changed_files))
+        produced_files = sorted(set(projection["latest_changed_files"]) | set(repo_changed_files))
         assert not any(path == "specs" or path.startswith("specs/") for path in produced_files), produced_files
         assert _expected_owned_artifacts(fixture, produced_files)
 
         completed = _run_specs(target_repo)
         assert completed.returncode == 0, completed.stdout + completed.stderr
 
-        if worker_team_id is not None:
-            asyncio.run(
-                apply_worker_team_review_decision(
-                    conn,
-                    config,
-                    worker_team_id=worker_team_id,
-                    decision="accept",
-                    actor="operator",
-                )
+        brief_audit = None
+        if run_brief_audit:
+            brief_audit = _run_independent_brief_audit(
+                fixture=fixture,
+                target_repo=target_repo,
+                model=audit_model,
+                timeout_seconds=timeout_seconds,
             )
-        accepted_worker_run_ids = _accept_reviewable_worker_runs(conn, config, task_id, task_results)
+            print(
+                "[live-benchmark] brief-audit "
+                f"fixture={fixture_name} score={brief_audit['score']} "
+                f"verdict={brief_audit['verdict']} confidence={brief_audit['confidence']}",
+                flush=True,
+            )
+
         conn.commit()
 
-        worker_runs = [get_worker_run(conn, worker_run_id) for worker_run_id in sorted(accepted_worker_run_ids)]
-        sprint_runs = [get_sprint_worker_run(conn, sprint_id) for sprint_id in sprint_worker_run_ids if sprint_id is not None]
         persisted = get_project_benchmark_snapshot(conn, config, project_id=project_id)
-        band = fixture["benchmark"]["expected_token_band"]
+        band = fixture["benchmark"].get("expected_token_band")
 
-        assert sprint_runs and all(run["status"] == "completed" for run in sprint_runs)
-        assert worker_runs and all(run["status"] == "accepted" for run in worker_runs)
-        assert persisted["accepted_changes"]["model_calls"] >= 1
         activity = persisted["project_activity"]
         worker_rounds = activity["worker_rounds"]
         total_tokens = activity["total_tokens"]
         assert total_tokens > 0
+        calibration = _token_calibration_status(total_tokens, band)
 
         benchmark_records.append(
             {
                 "fixture_id": fixture["id"],
+                "trial": trial,
                 "kind": fixture["kind"],
                 "passed": True,
                 "duration_ms": round((time.perf_counter() - started) * 1000),
@@ -319,24 +207,30 @@ def test_live_codex_executes_selected_benchmark_task_fixtures(conn, config):
                 "max_worker_round_tokens": worker_rounds["max_round_tokens"],
                 "expected_token_band": band,
                 "token_band_status": _token_band_status(total_tokens, band),
+                "calibration_status": calibration,
+                "brief_audit": brief_audit,
+                "brief_work_map": work_map or None,
             }
         )
         print(
             "[live-benchmark] done "
-            f"{fixture_name}: tokens={total_tokens} "
+            f"{fixture_name} trial={trial}/{trials}: tokens={total_tokens} "
             f"model_calls={activity['model_calls']} "
             f"tools={activity['tool_executions']} "
             f"worker_rounds={worker_rounds['round_count']} "
             f"worker_round_tokens={worker_rounds['total_tokens']} "
             f"max_worker_round_tokens={worker_rounds['max_round_tokens']} "
-            f"band={_token_band_status(total_tokens, band)}",
+            f"band={_token_band_status(total_tokens, band)} calibration={calibration}",
             flush=True,
         )
 
     summary = summarize_task_benchmark(benchmark_records)
-    assert summary["task_count"] == len(fixture_names)
-    assert summary["passed"] == len(fixture_names)
+    assert summary["task_count"] == len(fixture_names) * trials
+    assert summary["passed"] == len(fixture_names) * trials
     assert summary["failed"] == 0
+    print("[live-benchmark] calibration " + json.dumps(summarize_task_calibration(benchmark_records), sort_keys=True), flush=True)
+    print("[live-benchmark] brief-audit-summary " + json.dumps(summarize_brief_audits(benchmark_records), sort_keys=True), flush=True)
+    _write_live_benchmark_report(benchmark_records)
 
 
 def _live_benchmark_fixture_names() -> list[str]:
@@ -348,22 +242,22 @@ def _live_benchmark_fixture_names() -> list[str]:
         for name in (path.name for path in FIXTURE_ROOT.iterdir() if path.is_dir())
         if _load_fixture(name).get("benchmark", {}).get("run_by_default", True)
     ]
-    return sorted(names, key=lambda name: _load_fixture(name)["benchmark"]["expected_token_band"]["target"])
+    return sorted(names, key=lambda name: _load_fixture(name)["benchmark"].get("expected_token_band", {}).get("target", 0))
 
 
-def _live_model_tier_metadata(*, default_model: str) -> dict[str, str]:
-    return {
-        "model_fast": (os.environ.get("ASEC_MODEL_FAST") or default_model).strip(),
-        "model_balanced": (os.environ.get("ASEC_MODEL_BALANCED") or default_model).strip(),
-        "model_deep": (os.environ.get("ASEC_MODEL_DEEP") or default_model).strip(),
-    }
+def _live_benchmark_trials() -> int:
+    trials = int(os.environ.get("ASEC_LIVE_BENCHMARK_TRIALS", "1"))
+    assert trials > 0, "ASEC_LIVE_BENCHMARK_TRIALS must be positive"
+    return trials
 
 
 def _load_fixture(fixture_name: str) -> dict:
     return json.loads((FIXTURE_ROOT / fixture_name / "task.json").read_text(encoding="utf-8"))
 
 
-def _token_band_status(total_tokens: int, band: dict) -> str:
+def _token_band_status(total_tokens: int, band: dict | None) -> str:
+    if band is None:
+        return "not_set"
     if total_tokens < band["min"]:
         return "under"
     if total_tokens > band["max"]:
@@ -371,7 +265,105 @@ def _token_band_status(total_tokens: int, band: dict) -> str:
     return "within"
 
 
-def _live_progress_snapshot(conn, *, project_id: str, task_id: str, worker_team_id: str | None) -> dict[str, object]:
+def _token_calibration_status(total_tokens: int, band: dict | None) -> str:
+    """A passing spec run outside its declared range is evidence, not calibration."""
+    if band is None:
+        return "uncalibrated"
+    return "calibrated" if _token_band_status(total_tokens, band) == "within" else "incomplete"
+
+
+def _assert_acceptance_evidence(fixture: dict, *, fixture_name: str) -> None:
+    if not fixture.get("benchmark", {}).get("require_acceptance_evidence"):
+        return
+    criteria = fixture.get("acceptance_criteria")
+    evidence = fixture.get("acceptance_evidence")
+    assert isinstance(criteria, list) and criteria, f"{fixture_name}: missing acceptance criteria"
+    assert isinstance(evidence, list) and len(evidence) == len(criteria), (
+        f"{fixture_name}: every acceptance criterion must have executable evidence"
+    )
+    assert all(isinstance(references, list) and references for references in evidence), (
+        f"{fixture_name}: acceptance evidence cannot be empty"
+    )
+
+
+def _run_independent_brief_audit(*, fixture: dict, target_repo: Path, model: str, timeout_seconds: float) -> dict:
+    """Ask a separate read-only model to measure delivery beyond the verifier slice."""
+    output_path = target_repo.parent / f"{target_repo.name}_brief_audit.json"
+    result = subprocess.run(
+        [
+            "codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+            "--skip-git-repo-check", "--sandbox", "read-only", "--model", model,
+            "--output-last-message", str(output_path), "-",
+        ],
+        cwd=target_repo,
+        input=build_brief_audit_prompt(fixture),
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    try:
+        payload = json.loads(output_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise AssertionError(f"brief auditor did not return valid JSON: {error}") from error
+    return normalize_brief_audit(payload, criteria=list(fixture["acceptance_criteria"]))
+
+
+def _run_brief_work_map(*, fixture: dict, target_repo: Path, model: str, timeout_seconds: float) -> str:
+    """Create advisory pre-edit context; it cannot modify the benchmark repository."""
+    output_path = target_repo.parent / f"{target_repo.name}_brief_work_map.md"
+    prompt = (
+        "Inspect this repository read-only before implementation. Create a concise pre-edit delivery map for "
+        "the client brief below. Identify the existing modules/interfaces to inspect, the dependency order of "
+        "the requested behaviors, cross-cutting invariants, and likely omissions. Do not propose code or tests; "
+        "do not modify files. Return Markdown only.\n\n"
+        f"Client brief:\n{fixture['task']}\n\nPublished acceptance criteria:\n"
+        + "\n".join(f"- {criterion}" for criterion in fixture["acceptance_criteria"])
+    )
+    result = subprocess.run(
+        [
+            "codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+            "--skip-git-repo-check", "--sandbox", "read-only", "--model", model,
+            "--output-last-message", str(output_path), "-",
+        ],
+        cwd=target_repo,
+        input=prompt,
+        capture_output=True,
+        text=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    work_map = output_path.read_text(encoding="utf-8").strip()
+    assert work_map, "brief work-map model returned no context"
+    return work_map
+
+
+def _write_live_benchmark_report(records: list[dict]) -> None:
+    """Optionally retain live evidence after pytest cleans its temporary worktree."""
+    configured = os.environ.get("ASEC_LIVE_BENCHMARK_REPORT")
+    if not configured:
+        return
+    report_path = Path(configured)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(
+            {
+                "records": records,
+                "benchmark": summarize_task_benchmark(records),
+                "calibration": summarize_task_calibration(records),
+                "brief_audit": summarize_brief_audits(records),
+            },
+            indent=2,
+            sort_keys=True,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    print(f"[live-benchmark] report={report_path}", flush=True)
+
+
+def _live_progress_snapshot(conn, *, project_id: str, projection: dict[str, object]) -> dict[str, object]:
     rows = conn.execute(
         "SELECT token_usage, metadata FROM model_invocation_results WHERE project_id = ?",
         (project_id,),
@@ -392,18 +384,13 @@ def _live_progress_snapshot(conn, *, project_id: str, task_id: str, worker_team_
         "SELECT COUNT(*) AS count FROM tool_requests WHERE project_id = ?",
         (project_id,),
     ).fetchone()["count"]
-    team_task_counts: dict[str, int] = {}
-    if worker_team_id is not None:
-        for team_task in list_worker_team_tasks(conn, worker_team_id):
-            status = str(team_task["status"])
-            team_task_counts[status] = team_task_counts.get(status, 0) + 1
     return {
-        "task_status": get_task(conn, task_id)["status"],
+        "task_status": "succeeded" if projection.get("verification") == "passed" else "incomplete",
         "tokens": tokens,
         "model_calls": len(rows),
         "worker_rounds": worker_rounds,
         "tools": int(tools or 0),
-        "team_tasks": ",".join(f"{status}:{count}" for status, count in sorted(team_task_counts.items())) or "none",
+        "team_tasks": "none",
     }
 
 
@@ -427,57 +414,6 @@ def _live_benchmark_budget_stop_reason(
     return None
 
 
-def _live_benchmark_terminal_stop_reason(progress: dict[str, object]) -> str | None:
-    if progress.get("task_status") == "blocked":
-        return "task_blocked"
-    return None
-
-
-def _operator_unblock_available(
-    stop_reason: str | None,
-    *,
-    worker_team_id: str | None,
-    used: int,
-    limit: int,
-) -> bool:
-    return stop_reason == "task_blocked" and worker_team_id is not None and used < limit
-
-
-def _live_benchmark_remaining_seconds(*, elapsed_seconds: float, max_seconds: int) -> float | None:
-    if max_seconds <= 0:
-        return None
-    return max_seconds - elapsed_seconds
-
-
-def _live_benchmark_stalled_ticks(
-    progress: dict[str, object],
-    previous_progress: dict[str, object] | None,
-    stalled_ticks: int,
-) -> int:
-    if previous_progress is None:
-        return 0
-    if _live_progress_signature(progress) == _live_progress_signature(previous_progress):
-        return stalled_ticks + 1
-    return 0
-
-
-def _live_benchmark_stall_stop_reason(*, stalled_ticks: int, max_stalled_ticks: int) -> str | None:
-    if max_stalled_ticks > 0 and stalled_ticks >= max_stalled_ticks:
-        return "no_progress_stall"
-    return None
-
-
-def _live_progress_signature(progress: dict[str, object]) -> tuple[object, ...]:
-    return (
-        progress.get("task_status"),
-        progress.get("tokens"),
-        progress.get("model_calls"),
-        progress.get("worker_rounds"),
-        progress.get("tools"),
-        progress.get("team_tasks"),
-    )
-
-
 def _live_progress_tick_tokens(
     progress: dict[str, object],
     previous_progress: dict[str, object] | None,
@@ -492,42 +428,9 @@ def _live_progress_tokens(progress: dict[str, object] | None) -> int:
     return int(progress.get("tokens", 0) or 0)
 
 
-def _task_timeout_diagnostics(conn, task_id: str) -> dict[str, object]:
-    task = get_task(conn, task_id)
-    teams = list_worker_teams(conn, task_id=task_id)
-    return {
-        "task_status": task["status"],
-        "worker_teams": [
-            {
-                "id": team["id"],
-                "status": team["status"],
-                "metadata_keys": sorted(team["metadata"].keys()),
-                "terminal_escalation": team["metadata"].get("terminal_escalation"),
-                "contract_repair_escalation": team["metadata"].get("contract_repair_escalation"),
-                "tasks": [
-                    {
-                        "id": team_task["id"],
-                        "title": team_task["title"],
-                        "status": team_task["status"],
-                        "worker_subloop_id": team_task["worker_subloop_id"],
-                        "blocker": team_task["blocker"],
-                        "escalation": (
-                            team_task["metadata"].get("escalation")
-                            if isinstance(team_task.get("metadata"), dict)
-                            else None
-                        ),
-                    }
-                    for team_task in list_worker_team_tasks(conn, team["id"])
-                ],
-            }
-            for team in teams
-        ],
-    }
-
-
-def _copy_live_target_repo(root: Path, fixture_name: str) -> Path:
+def _copy_live_target_repo(root: Path, fixture_name: str, *, trial: int = 1) -> Path:
     source = FIXTURE_ROOT / fixture_name / "target_repo"
-    target = root / f"live_benchmark_{fixture_name}_repo"
+    target = root / f"live_benchmark_{fixture_name}_trial_{trial}_repo"
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
     runtime_python = target / ".asec" / "runtime" / ".venv" / "bin" / "python"
     runtime_python.parent.mkdir(parents=True, exist_ok=True)
@@ -535,6 +438,13 @@ def _copy_live_target_repo(root: Path, fixture_name: str) -> Path:
     runtime_python.chmod(0o755)
     _init_git_repo(target)
     return target
+
+
+def _materialize_verifier_specs(fixture_name: str, target_repo: Path) -> None:
+    """Expose held-out checks only after the worker has finished editing."""
+    source = FIXTURE_ROOT / fixture_name / "verifier_specs"
+    if source.is_dir():
+        shutil.copytree(source, target_repo / "specs", dirs_exist_ok=True)
 
 
 def _init_git_repo(target: Path) -> None:
@@ -547,12 +457,6 @@ def _init_git_repo(target: Path) -> None:
     ]
     for command in commands:
         subprocess.run(command, cwd=target, text=True, capture_output=True, check=True)
-
-
-def _worker_team_task_validation_scope(conn, task_result) -> str:
-    if task_result.worker_team_task_id is None:
-        return "parent"
-    return str(get_worker_team_task(conn, task_result.worker_team_task_id)["metadata"].get("validation_scope") or "slice")
 
 
 def _expected_owned_artifacts(fixture: dict, produced_files: list[str]) -> bool:
@@ -586,45 +490,4 @@ def _repo_changed_files(target_repo: Path) -> list[str]:
     return sorted(line.strip() for line in completed.stdout.splitlines() if line.strip())
 
 
-def _accept_reviewable_worker_runs(conn, config, task_id: str, task_results: list) -> set[str]:
-    task_worker_run_ids = {
-        str(item.worker_run_id)
-        for item in task_results
-        if item.worker_run_id is not None
-    }
-    task_worker_run_ids.update(
-        str(run["id"])
-        for run in list_worker_runs(conn, task_id=task_id)
-        if run["status"] in {"submitted_for_review", "reviewed", "accepted"}
-    )
-
-    accepted_worker_run_ids = set()
-    for worker_run_id in sorted(task_worker_run_ids):
-        worker_run = get_worker_run(conn, worker_run_id)
-        if worker_run["status"] == "submitted_for_review":
-            create_worker_review(
-                conn,
-                config,
-                WorkerReviewCreate(
-                    worker_run_id=worker_run_id,
-                    verdict="approve",
-                    findings=["live benchmark fixture output passed repository specs"],
-                    tests_reviewed=["python -m pytest specs"],
-                ),
-            )
-        worker_run = get_worker_run(conn, worker_run_id)
-        review = worker_review_for_run(conn, worker_run_id)
-        can_accept = review is not None and policy_kind(review.get("policy_outcome")) == "accept"
-        if worker_run["status"] == "accepted":
-            accepted_worker_run_ids.add(worker_run_id)
-        elif worker_run["status"] == "reviewed" and can_accept:
-            apply_worker_run_decision(
-                conn,
-                config,
-                worker_run_id=worker_run_id,
-                decision="accept",
-                reason="live benchmark fixture passed repository specs",
-                actor="operator",
-            )
-            accepted_worker_run_ids.add(worker_run_id)
-    return accepted_worker_run_ids
+# End of serial benchmark helpers.

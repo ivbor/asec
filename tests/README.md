@@ -53,6 +53,13 @@ Fast local gate:
 .venv/bin/python -m pytest -m "unit or contract" -q
 ```
 
+Execution-kernel cutover gate:
+
+```bash
+make test-collect
+make kernel-contracts
+```
+
 Core gate:
 
 ```bash

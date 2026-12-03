@@ -335,7 +335,7 @@ def test_worker_triage_classifies_transport_and_pre_structured_ownership_failure
     assert transport["action_label"] == "worker_attempt_rejected"
     assert transport["recommended_operator_decision"] == "reject"
     assert transport["policy_outcome"]["kind"] == "failed"
-    assert transport["policy_outcome"]["owner"] == "worker_team"
+    assert transport["policy_outcome"]["owner"] == "worker"
     assert transport["policy_outcome"]["retryable"] is False
 
     conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (task_id,))
@@ -362,7 +362,7 @@ def test_worker_triage_classifies_transport_and_pre_structured_ownership_failure
     assert timeout["action_label"] == "retryable_model_invocation"
     assert timeout["recommended_operator_decision"] == "request_changes"
     assert timeout["policy_outcome"]["kind"] == "retryable_block"
-    assert timeout["policy_outcome"]["owner"] == "worker_team"
+    assert timeout["policy_outcome"]["owner"] == "worker"
     assert timeout["policy_outcome"]["retryable"] is True
 
     # Reset task status to allow a second attempt in the same compact fixture.
@@ -394,7 +394,7 @@ def test_worker_triage_classifies_transport_and_pre_structured_ownership_failure
     assert ownership["action_label"] == "structured_blocker_required"
     assert ownership["recommended_operator_decision"] == "request_changes"
     assert ownership["policy_outcome"]["kind"] == "request_changes"
-    assert ownership["policy_outcome"]["owner"] == "worker_team"
+    assert ownership["policy_outcome"]["owner"] == "worker"
     assert ownership["policy_outcome"]["retryable"] is True
     same_task = [
         item
